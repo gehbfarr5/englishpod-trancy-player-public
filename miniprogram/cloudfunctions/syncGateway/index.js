@@ -15,8 +15,8 @@
 
 const crypto = require('node:crypto');
 
-const MAX_BODY_BYTES = 64 * 1024;
-const REQUEST_TIMEOUT_MS = 10000;
+const MAX_BODY_BYTES = 256 * 1024;
+const REQUEST_TIMEOUT_MS = 15000;
 const PAIRING_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ-]{8,9}$/i;
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const TOKEN_RE = /^[0-9a-fA-F]{32,128}$/;
@@ -103,6 +103,10 @@ function resolveAllowlistedRoute(rawMethod, rawPath, rawQuery) {
     return { method, pathAndQuery: path, authMode: 'optional', hasBody: true };
   }
 
+  if (method === 'POST' && path === '/api/sync/v1/sync') {
+    return { method, pathAndQuery: path, authMode: 'required', hasBody: true };
+  }
+
   if (method === 'POST' && path === '/api/sync/v1/sync/push') {
     return { method, pathAndQuery: path, authMode: 'required', hasBody: true };
   }
@@ -116,12 +120,28 @@ function resolveAllowlistedRoute(rawMethod, rawPath, rawQuery) {
       }
       sinceSeq = parsed;
     }
+    const params = [`since_seq=${sinceSeq}`];
+    if (query.limit !== undefined && query.limit !== null && query.limit !== '') {
+      const lim = Number(query.limit);
+      if (!Number.isInteger(lim) || lim <= 0 || lim > 500) {
+        return null;
+      }
+      params.push(`limit=${lim}`);
+    }
     return {
       method,
-      pathAndQuery: `${path}?since_seq=${sinceSeq}`,
+      pathAndQuery: `${path}?${params.join('&')}`,
       authMode: 'required',
       hasBody: false,
     };
+  }
+
+  if (method === 'POST' && path === '/api/sync/v1/handoff') {
+    return { method, pathAndQuery: path, authMode: 'required', hasBody: true };
+  }
+
+  if (method === 'GET' && path === '/api/sync/v1/handoff') {
+    return { method, pathAndQuery: path, authMode: 'required', hasBody: false };
   }
 
   if (method === 'GET' && path === '/api/sync/v1/devices') {
@@ -219,7 +239,7 @@ function createSyncGatewayHandler(deps = {}) {
       }
       bodyBuf = Buffer.from(JSON.stringify(event.body), 'utf8');
       if (bodyBuf.length > MAX_BODY_BYTES) {
-        return errorResponse(413, 'PAYLOAD_TOO_LARGE', '单次同步请求超过 64 KB 上限');
+        return errorResponse(413, 'PAYLOAD_TOO_LARGE', '单次同步请求超过 256 KB 上限');
       }
     }
 

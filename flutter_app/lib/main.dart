@@ -4467,6 +4467,47 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   double _themeRevealMaxRadius = 1.0;
   bool _themeRevealIsForward = true;
   bool _isThemeRevealing = false;
+  String? _pendingNativeThemePref;
+
+  Future<ui.Image?> _captureThemeSnapshot(
+    RenderRepaintBoundary boundary,
+    double devicePixelRatio,
+  ) async {
+    // Cap snapshot pixelRatio to keep first-time GPU texture allocation fast on
+    // cold start (especially 3x mobile screens and HarmonyOS/Web CanvasKit).
+    final double targetRatio = math.min(
+      devicePixelRatio,
+      kIsWeb ? 1.5 : 2.0,
+    ).clamp(1.0, 2.0);
+
+    if (boundary.debugNeedsPaint) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+
+    try {
+      return await boundary.toImage(pixelRatio: targetRatio);
+    } catch (e) {
+      debugPrint('Theme reveal snapshot first attempt failed: $e');
+    }
+
+    // Retry once after next frame at 1.0x so cold-start first toggle never drops animation.
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return null;
+      return await boundary.toImage(pixelRatio: 1.0);
+    } catch (e) {
+      debugPrint('Theme reveal snapshot retry failed: $e');
+      return null;
+    }
+  }
+
+  void _syncNativeThemePreference(String prefName) {
+    try {
+      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {
+        'preference': prefName,
+      }).catchError((_) {}));
+    } catch (_) {}
+  }
 
   // Hand-Drawn Splash Screen Animation State
   late final AnimationController _splashAnimationController;
@@ -4533,16 +4574,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // When retracting to Light -> Reverse (1.0 -> 0.0, dark circle shrinks back into switch)
     final bool isForward = nextDark;
 
-    // Persist preference
+    // Persist preference locally first; defer native window theme override until
+    // AFTER the circular reveal completes so Android/iOS uiMode change never
+    // interrupts or tears the cold-start reveal snapshot.
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kThemePrefKey, nextPref.name);
-      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {
-        'preference': nextPref.name,
-      }));
     } catch (_) {}
 
-    // Capture snapshot of current screen
+    // Capture snapshot of current screen BEFORE mutating theme state
     final boundary = _appRepaintKey.currentContext?.findRenderObject()
         as RenderRepaintBoundary?;
 
@@ -4554,20 +4594,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
       }
       _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+      _syncNativeThemePreference(nextPref.name);
       _isThemeRevealing = false;
       return;
     }
 
-    if (boundary.debugNeedsPaint) {
-      await WidgetsBinding.instance.endOfFrame;
-    }
-
-    ui.Image? image;
-    try {
-      image = await boundary.toImage(pixelRatio: pixelRatio);
-    } catch (e) {
-      debugPrint('Theme reveal snapshot error: $e');
-    }
+    final ui.Image? image = await _captureThemeSnapshot(boundary, pixelRatio);
 
     if (image == null || !mounted) {
       if (mounted) {
@@ -4577,6 +4609,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
       }
       _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+      _syncNativeThemePreference(nextPref.name);
       _isThemeRevealing = false;
       return;
     }
@@ -4586,9 +4619,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _themeRevealCenter = center;
     _themeRevealMaxRadius = maxRadius;
     _themeRevealIsForward = isForward;
+    _pendingNativeThemePref = nextPref.name;
     _themePreference = nextPref;
     _isDarkTheme = nextDark;
     _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+
+    // Prime controller to the exact starting value BEFORE setState so frame 0
+    // of the new theme is 100% masked by the old snapshot (fixes cold-start
+    // dark->light first toggle flashing straight to light with radius 0).
+    _themeRevealController.stop();
+    _themeRevealController.value = isForward ? 0.0 : 1.0;
 
     setState(() {});
 
@@ -4620,9 +4660,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kThemePrefKey, 'system');
-      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {
-        'preference': 'system',
-      }));
     } catch (_) {}
 
     final bool targetDark = _systemIsDark;
@@ -4632,6 +4669,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           _themePreference = AppThemePreference.system;
         });
       }
+      _syncNativeThemePreference('system');
       return;
     }
 
@@ -4645,19 +4683,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
       }
       _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+      _syncNativeThemePreference('system');
       return;
     }
 
-    if (boundary.debugNeedsPaint) {
-      await WidgetsBinding.instance.endOfFrame;
-    }
-
-    ui.Image? image;
-    try {
-      image = await boundary.toImage(pixelRatio: pixelRatio);
-    } catch (e) {
-      debugPrint('Theme reveal snapshot error: $e');
-    }
+    final ui.Image? image = await _captureThemeSnapshot(boundary, pixelRatio);
 
     if (image == null || !mounted) {
       if (mounted) {
@@ -4667,6 +4697,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
       }
       _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+      _syncNativeThemePreference('system');
       return;
     }
 
@@ -4678,9 +4709,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _themeRevealCenter = center;
     _themeRevealMaxRadius = maxRadius;
     _themeRevealIsForward = isForward;
+    _pendingNativeThemePref = 'system';
     _themePreference = AppThemePreference.system;
     _isDarkTheme = targetDark;
     _audioHandler.setDefaultArtUri(_currentBrandArtUri);
+
+    _themeRevealController.stop();
+    _themeRevealController.value = isForward ? 0.0 : 1.0;
 
     setState(() {});
     if (isForward) {
@@ -4863,13 +4898,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prevState = _appLifecycleState;
     _appLifecycleState = state;
     _syncKeepScreenOn(force: state == AppLifecycleState.resumed);
     if (_useWeb && state != AppLifecycleState.resumed) unawaited(_web?.checkpoint());
     if (state != AppLifecycleState.resumed) {
-      unawaited(_syncEngine?.flushPending().catchError((_) {}));
+      // Only flush & pause realtime once when leaving resumed state (avoids 3x duplicate flush on inactive->hidden->paused).
+      if (prevState == AppLifecycleState.resumed) {
+        _syncEngine?.stopRealtime();
+        unawaited(_syncEngine?.flushPending().catchError((_) {}));
+      }
     } else {
       unawaited(_syncSystemAppearanceFromPlatform());
+      _syncEngine?.startRealtime();
       unawaited(_syncEngine?.pullIfDue().catchError((_) {}));
     }
   }
@@ -4925,7 +4966,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _themeRevealController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 440),
-      value: 0.0,
+      value: _isDarkTheme ? 1.0 : 0.0,
     );
     _themeRevealAnimation = CurvedAnimation(
       parent: _themeRevealController,
@@ -4933,11 +4974,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       reverseCurve: Curves.easeInOutCubic,
     );
     _themeRevealController.addStatusListener((status) {
-      if (status == AnimationStatus.completed ||
-          status == AnimationStatus.dismissed) {
+      if (!_isThemeRevealing) return;
+      final bool finished = _themeRevealIsForward
+          ? status == AnimationStatus.completed
+          : status == AnimationStatus.dismissed;
+      if (finished) {
         _themeSnapshot?.dispose();
         _themeSnapshot = null;
         _isThemeRevealing = false;
+        final pendingPref = _pendingNativeThemePref;
+        _pendingNativeThemePref = null;
+        if (pendingPref != null) {
+          _syncNativeThemePreference(pendingPref);
+        }
         if (mounted) {
           setState(() {});
         }
@@ -5239,6 +5288,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
     if (mounted) setState(() {});
     if (engine.isLinked && engine.isConfigured) {
+      engine.startRealtime();
       unawaited(engine.pullIfDue().catchError((_) {}));
     }
   }

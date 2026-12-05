@@ -52,14 +52,14 @@ func main() {
 		Handler:           srv,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		WriteTimeout:      45 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go runMaintenanceLoop(ctx, cfg.CleanupInterval, st, limiter, logger)
+	go runMaintenanceLoop(ctx, cfg.CleanupInterval, cfg.LastSeenFlush, st, limiter, srv, logger)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -84,19 +84,32 @@ func main() {
 
 func runMaintenanceLoop(
 	ctx context.Context,
-	interval time.Duration,
+	cleanupInterval time.Duration,
+	lastSeenInterval time.Duration,
 	st *store.Store,
 	limiter *ratelimit.Limiter,
+	srv *api.Server,
 	logger *log.Logger,
 ) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	if lastSeenInterval <= 0 {
+		lastSeenInterval = config.DefaultLastSeenFlushSeconds * time.Second
+	}
+	cleanupTicker := time.NewTicker(cleanupInterval)
+	defer cleanupTicker.Stop()
+
+	flushTicker := time.NewTicker(lastSeenInterval)
+	defer flushTicker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-flushTicker.C:
+			if err := st.FlushLastSeen(ctx); err != nil {
+				logger.Printf("last_seen flush error: %v", err)
+			}
+			srv.Broker().EvictExpiredHandoffs()
+		case <-cleanupTicker.C:
 			limiter.EvictExpired()
 			stats, err := st.Cleanup(ctx)
 			if err != nil {

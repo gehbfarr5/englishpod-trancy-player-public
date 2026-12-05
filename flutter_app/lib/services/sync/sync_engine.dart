@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'sync_api_client.dart';
 import 'sync_models.dart';
+import 'sync_sse_client.dart';
 import 'sync_storage_bridge.dart';
 
 class SyncEngine extends ChangeNotifier {
@@ -28,8 +29,12 @@ class SyncEngine extends ChangeNotifier {
 
   Timer? _seekDebounceTimer;
   Timer? _pairingPollTimer;
+  bool _pairingLongPollActive = false;
+  SyncSseClient? _realtimeClient;
+  SyncHandoffState? _activeHandoff;
   Future<void>? _inFlightSync;
   bool _resyncRequested = false;
+  bool _pendingForcePull = false;
   int _lastPeriodicPushAttemptMs = 0;
   int _lastPullAttemptMs = 0;
   bool _disposed = false;
@@ -63,6 +68,7 @@ class SyncEngine extends ChangeNotifier {
       _state.deviceName.isNotEmpty ? _state.deviceName : defaultDeviceName;
   int get lastServerSeq => _state.lastServerSeq;
   int get lastSyncedAtMs => _state.lastSyncedAtMs;
+  SyncHandoffState? get activeHandoff => _activeHandoff;
   List<SyncDeviceSummary> get devices =>
       List.unmodifiable(_state.devices);
 
@@ -162,17 +168,158 @@ class SyncEngine extends ChangeNotifier {
     return ticket;
   }
 
+  void startRealtime() {
+    if (_disposed || !_state.isLinked || !isConfigured) return;
+    if (apiClient is! SyncApiClientV2) return;
+    if (_realtimeClient != null) return;
+    _realtimeClient = SyncSseClient(
+      baseUrl: baseUrl,
+      bearerToken: _state.deviceToken,
+      currentServerSeq: () => _state.lastServerSeq,
+      onEvent: _handleRealtimeEvent,
+      onRevoked: () {
+        unawaited(_handleRevoked());
+      },
+    )..start();
+  }
+
+  void stopRealtime() {
+    _realtimeClient?.close();
+    _realtimeClient = null;
+  }
+
+  void _handleRealtimeEvent(SyncRealtimeEvent ev) {
+    if (_disposed || !_state.isLinked) return;
+    switch (ev.type) {
+      case 'progress_updated':
+        if (ev.sourceDeviceId != _state.deviceId &&
+            (ev.serverSeq == 0 || ev.serverSeq > _state.lastServerSeq)) {
+          unawaited(syncNow(forcePull: true).catchError((_) {}));
+        }
+      case 'devices_changed':
+        unawaited(refreshDevices().catchError((_) {}));
+      case 'pair_consumed':
+        if (_activeTicket != null &&
+            (ev.code.isEmpty || ev.code == _activeTicket!.code)) {
+          unawaited(_pollTicketOnce());
+        }
+      case 'handoff_updated':
+        if (ev.payload != null) {
+          final parsed = SyncHandoffState.fromJson(ev.payload!);
+          if (parsed.deviceId != _state.deviceId && parsed.lessonId.isNotEmpty) {
+            _activeHandoff = parsed;
+            _safeNotify();
+          }
+        }
+    }
+  }
+
+  Future<void> reportHandoff({
+    required String lessonId,
+    required String track,
+    required int positionMs,
+    required bool isPlaying,
+  }) async {
+    if (!_state.isLinked || !isConfigured || apiClient is! SyncApiClientV2) {
+      return;
+    }
+    if (!isValidCanonicalLessonId(lessonId)) return;
+    try {
+      await (apiClient as SyncApiClientV2).setHandoff(
+        bearerToken: _state.deviceToken,
+        lessonId: lessonId,
+        track: track,
+        positionMs: positionMs.clamp(0, 7200000),
+        isPlaying: isPlaying,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> refreshHandoff() async {
+    if (!_state.isLinked || !isConfigured || apiClient is! SyncApiClientV2) {
+      return;
+    }
+    try {
+      final h = await (apiClient as SyncApiClientV2).getHandoff(
+        bearerToken: _state.deviceToken,
+      );
+      if (h != null && h.deviceId != _state.deviceId) {
+        _activeHandoff = h;
+      } else {
+        _activeHandoff = null;
+      }
+      _safeNotify();
+    } catch (_) {}
+  }
+
   void startPairingPoll() {
     _pairingPollTimer?.cancel();
+    _pairingLongPollActive = false;
     if (_activeTicket == null || !_state.isLinked) return;
+    if (apiClient is SyncApiClientV2) {
+      _pairingLongPollActive = true;
+      unawaited(_runPairingLongPollLoop());
+      return;
+    }
     _pairingPollTimer = Timer.periodic(pollInterval, (_) {
       unawaited(_pollTicketOnce());
     });
   }
 
   void stopPairingPoll() {
+    _pairingLongPollActive = false;
     _pairingPollTimer?.cancel();
     _pairingPollTimer = null;
+  }
+
+  Future<void> _runPairingLongPollLoop() async {
+    final v2 = apiClient as SyncApiClientV2;
+    while (_pairingLongPollActive &&
+        _activeTicket != null &&
+        _state.isLinked &&
+        !_disposed) {
+      final ticket = _activeTicket!;
+      try {
+        final st = await v2.getPairingStatusLongPoll(
+          bearerToken: _state.deviceToken,
+          code: ticket.code,
+          waitSeconds: 20,
+        );
+        if (!_pairingLongPollActive || _disposed) return;
+        await _applyPairingStatus(st);
+        if (st.status == 'consumed' || st.status == 'expired') {
+          return;
+        }
+      } on SyncApiException catch (e) {
+        if (e.code == 'DEVICE_REVOKED') {
+          await _handleRevoked();
+          return;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+  }
+
+  Future<void> _applyPairingStatus(SyncPairingStatus st) async {
+    _updateClockOffset(st.serverTimeMs);
+    if (st.status == 'consumed') {
+      stopPairingPoll();
+      _activeTicket = null;
+      _lastPairingStatus = st;
+      _statusMessage = st.claimedDeviceName != null
+          ? '已连接：${st.claimedDeviceName}，正在同步进度'
+          : '新设备已加入，正在同步进度';
+      _safeNotify();
+      await syncNow(forcePull: true);
+      await refreshDevices();
+      startRealtime();
+    } else if (st.status == 'expired') {
+      stopPairingPoll();
+      _lastPairingStatus = st;
+      _safeNotify();
+    }
   }
 
   Future<void> _pollTicketOnce() async {
@@ -186,22 +333,7 @@ class SyncEngine extends ChangeNotifier {
         bearerToken: _state.deviceToken,
         code: ticket.code,
       );
-      _updateClockOffset(st.serverTimeMs);
-      if (st.status == 'consumed') {
-        stopPairingPoll();
-        _activeTicket = null;
-        _lastPairingStatus = st;
-        _statusMessage = st.claimedDeviceName != null
-            ? '已连接：${st.claimedDeviceName}，正在同步进度'
-            : '新设备已加入，正在同步进度';
-        _safeNotify();
-        await syncNow(forcePull: true);
-        await refreshDevices();
-      } else if (st.status == 'expired') {
-        stopPairingPoll();
-        _lastPairingStatus = st;
-        _safeNotify();
-      }
+      await _applyPairingStatus(st);
     } on SyncApiException catch (e) {
       if (e.code == 'DEVICE_REVOKED') {
         await _handleRevoked();
@@ -267,6 +399,7 @@ class SyncEngine extends ChangeNotifier {
       await _persistState();
 
       await syncNow(forcePull: true);
+      startRealtime();
       if (res.alreadyInGroup) {
         _statusMessage = '当前设备已在该同步组中';
       } else if (res.merged && prevDeviceCount >= 2) {
@@ -429,6 +562,7 @@ class SyncEngine extends ChangeNotifier {
     if (!_state.isLinked || !isConfigured) return;
     if (_inFlightSync != null) {
       _resyncRequested = true;
+      if (forcePull) _pendingForcePull = true;
       return _inFlightSync!;
     }
 
@@ -436,9 +570,13 @@ class SyncEngine extends ChangeNotifier {
     _inFlightSync = completer.future;
 
     try {
+      var nextForcePull = forcePull;
       do {
         _resyncRequested = false;
-        await _executeSyncPass(forcePull: forcePull);
+        final runForcePull = nextForcePull || _pendingForcePull;
+        _pendingForcePull = false;
+        nextForcePull = false;
+        await _executeSyncPass(forcePull: runForcePull);
       } while (_resyncRequested && _state.isLinked && !_disposed);
       completer.complete();
     } catch (e, st) {
@@ -449,94 +587,192 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  void _reconcileGroupMetadata({
+    required String remoteGroupId,
+    required int remoteDevicesRev,
+  }) {
+    var shouldRefreshDevices = false;
+    if (remoteGroupId.isNotEmpty && remoteGroupId != _state.groupId) {
+      _state.groupId = remoteGroupId;
+      _state.lastEtag = '';
+      shouldRefreshDevices = true;
+    }
+    if (remoteDevicesRev > 0 && remoteDevicesRev != _state.devicesRev) {
+      final prev = _state.devicesRev;
+      _state.devicesRev = remoteDevicesRev;
+      if (prev > 0) {
+        shouldRefreshDevices = true;
+      }
+    }
+    if (shouldRefreshDevices) {
+      unawaited(refreshDevices().catchError((_) {}));
+    }
+  }
+
+  Future<void> _applyPulledDelta({
+    required int serverTimeMs,
+    required int serverSeq,
+    required String groupId,
+    required int devicesRev,
+    required String etag,
+    required List<SyncLessonDelta> lessons,
+    required SyncLastOpened? lastOpened,
+  }) async {
+    _updateClockOffset(serverTimeMs);
+    if (etag.isNotEmpty) {
+      _state.lastEtag = etag;
+    }
+    _reconcileGroupMetadata(
+      remoteGroupId: groupId,
+      remoteDevicesRev: devicesRev,
+    );
+
+    final remoteLessonsToApply = <SyncLessonDelta>[];
+    for (final item in lessons) {
+      if (item.pb != null) {
+        _state.trackBaseSeq['${item.lessonId}:pb'] = item.pb!.seq;
+      }
+      if (item.dg != null) {
+        _state.trackBaseSeq['${item.lessonId}:dg'] = item.dg!.seq;
+      }
+      // Skip overwriting a dirty track still queued locally.
+      final localDirty = _state.dirtyLessons[item.lessonId];
+      if (localDirty != null) {
+        remoteLessonsToApply.add(SyncLessonDelta(
+          lessonId: item.lessonId,
+          lessonCompleted: item.lessonCompleted,
+          completedAtMs: item.completedAtMs,
+          pb: localDirty.pb == null ? item.pb : null,
+          dg: localDirty.dg == null ? item.dg : null,
+          seq: item.seq,
+        ));
+      } else {
+        remoteLessonsToApply.add(item);
+      }
+    }
+
+    if (lastOpened != null) {
+      _state.lastOpenedBaseSeq = lastOpened.seq;
+    }
+    final remoteAnchor = _state.dirtyLastOpened == null ? lastOpened : null;
+
+    if (remoteLessonsToApply.isNotEmpty || remoteAnchor != null) {
+      await bridge.applyRemoteDelta(
+        lessons: remoteLessonsToApply,
+        lastOpened: remoteAnchor,
+      );
+    }
+    if (serverSeq > _state.lastServerSeq) {
+      _state.lastServerSeq = serverSeq;
+    }
+  }
+
   Future<void> _executeSyncPass({required bool forcePull}) async {
     _errorMessage = null;
     _status = SyncStatus.syncing;
     _safeNotify();
 
     try {
-      // 1. Push dirty lessons in bounded batches (<= 80 lessons to stay well under 64 KB).
       final dirtyKeys = _state.dirtyLessons.keys.toList()..sort();
-      var anchorPending = _state.dirtyLastOpened;
+      final anchorPending = _state.dirtyLastOpened;
+      final hasDirty = dirtyKeys.isNotEmpty || anchorPending != null;
 
-      if (dirtyKeys.isEmpty && anchorPending != null) {
-        final res = await apiClient.push(
-          bearerToken: _state.deviceToken,
-          lessons: const [],
-          lastOpened: anchorPending,
-        );
-        await _handlePushResponse(res, sentLastOpened: anchorPending);
-      } else {
-        for (var i = 0; i < dirtyKeys.length; i += kSyncMaxPushBatchLessons) {
-          final end = (i + kSyncMaxPushBatchLessons > dirtyKeys.length)
-              ? dirtyKeys.length
-              : i + kSyncMaxPushBatchLessons;
-          final chunkKeys = dirtyKeys.sublist(i, end);
-          final chunk = [
-            for (final id in chunkKeys)
-              if (_state.dirtyLessons[id] != null) _state.dirtyLessons[id]!,
-          ];
-          final includeAnchor = end == dirtyKeys.length ? anchorPending : null;
-          final res = await apiClient.push(
-            bearerToken: _state.deviceToken,
-            lessons: chunk,
-            lastOpened: includeAnchor,
-          );
-          await _handlePushResponse(
-            res,
-            sentLessons: chunk,
-            sentLastOpened: includeAnchor,
-          );
-        }
-      }
-
-      // 2. Pull remote delta if requested or on initial link.
-      if (forcePull) {
+      // Fast path (v2.0): Single-RTT bidirectional POST /sync when pushing + pulling together.
+      if (forcePull &&
+          hasDirty &&
+          apiClient is SyncApiClientV2 &&
+          dirtyKeys.length <= kSyncMaxPushBatchLessons) {
+        final v2 = apiClient as SyncApiClientV2;
+        final chunk = [
+          for (final id in dirtyKeys)
+            if (_state.dirtyLessons[id] != null) _state.dirtyLessons[id]!,
+        ];
         _lastPullAttemptMs = _clock().millisecondsSinceEpoch;
-        final pullRes = await apiClient.pull(
+        final res = await v2.sync(
           bearerToken: _state.deviceToken,
           sinceSeq: _state.lastServerSeq,
+          lessons: chunk,
+          lastOpened: anchorPending,
         );
-        _updateClockOffset(pullRes.serverTimeMs);
-
-        final remoteLessonsToApply = <SyncLessonDelta>[];
-        for (final item in pullRes.lessons) {
-          if (item.pb != null) {
-            _state.trackBaseSeq['${item.lessonId}:pb'] = item.pb!.seq;
-          }
-          if (item.dg != null) {
-            _state.trackBaseSeq['${item.lessonId}:dg'] = item.dg!.seq;
-          }
-          // Skip overwriting a dirty track still queued locally.
-          final localDirty = _state.dirtyLessons[item.lessonId];
-          if (localDirty != null) {
-            remoteLessonsToApply.add(SyncLessonDelta(
-              lessonId: item.lessonId,
-              lessonCompleted: item.lessonCompleted,
-              completedAtMs: item.completedAtMs,
-              pb: localDirty.pb == null ? item.pb : null,
-              dg: localDirty.dg == null ? item.dg : null,
-              seq: item.seq,
-            ));
-          } else {
-            remoteLessonsToApply.add(item);
-          }
-        }
-
-        if (pullRes.lastOpened != null) {
-          _state.lastOpenedBaseSeq = pullRes.lastOpened!.seq;
-        }
-        final remoteAnchor =
-            _state.dirtyLastOpened == null ? pullRes.lastOpened : null;
-
-        if (remoteLessonsToApply.isNotEmpty || remoteAnchor != null) {
-          await bridge.applyRemoteDelta(
-            lessons: remoteLessonsToApply,
-            lastOpened: remoteAnchor,
+        await _handlePushResponse(
+          SyncPushResponse(
+            groupId: res.groupId,
+            serverTimeMs: res.serverTimeMs,
+            serverSeq: res.serverSeq,
+            devicesRev: res.devicesRev,
+            acceptedLessons: res.acceptedLessons,
+            rejectedConflicts: res.rejectedConflicts,
+            lastOpened: res.lastOpened,
+          ),
+          sentLessons: chunk,
+          sentLastOpened: anchorPending,
+        );
+        await _applyPulledDelta(
+          serverTimeMs: res.serverTimeMs,
+          serverSeq: res.serverSeq,
+          groupId: res.groupId,
+          devicesRev: res.devicesRev,
+          etag: res.etag,
+          lessons: res.lessons,
+          lastOpened: res.lastOpened,
+        );
+      } else {
+        // 1. Push dirty lessons in bounded batches.
+        if (dirtyKeys.isEmpty && anchorPending != null) {
+          final res = await apiClient.push(
+            bearerToken: _state.deviceToken,
+            lessons: const [],
+            lastOpened: anchorPending,
           );
+          await _handlePushResponse(res, sentLastOpened: anchorPending);
+        } else {
+          for (var i = 0; i < dirtyKeys.length; i += kSyncMaxPushBatchLessons) {
+            final end = (i + kSyncMaxPushBatchLessons > dirtyKeys.length)
+                ? dirtyKeys.length
+                : i + kSyncMaxPushBatchLessons;
+            final chunkKeys = dirtyKeys.sublist(i, end);
+            final chunk = [
+              for (final id in chunkKeys)
+                if (_state.dirtyLessons[id] != null) _state.dirtyLessons[id]!,
+            ];
+            final includeAnchor = end == dirtyKeys.length ? anchorPending : null;
+            final res = await apiClient.push(
+              bearerToken: _state.deviceToken,
+              lessons: chunk,
+              lastOpened: includeAnchor,
+            );
+            await _handlePushResponse(
+              res,
+              sentLessons: chunk,
+              sentLastOpened: includeAnchor,
+            );
+          }
         }
-        if (pullRes.serverSeq > _state.lastServerSeq) {
-          _state.lastServerSeq = pullRes.serverSeq;
+
+        // 2. Pull remote delta if requested (using ETag/304 conditional pull when v2.0 available).
+        if (forcePull) {
+          _lastPullAttemptMs = _clock().millisecondsSinceEpoch;
+          final pullRes = apiClient is SyncApiClientV2
+              ? await (apiClient as SyncApiClientV2).pullConditional(
+                  bearerToken: _state.deviceToken,
+                  sinceSeq: _state.lastServerSeq,
+                  ifNoneMatch: _state.lastEtag,
+                )
+              : await apiClient.pull(
+                  bearerToken: _state.deviceToken,
+                  sinceSeq: _state.lastServerSeq,
+                );
+          if (!pullRes.notModified) {
+            await _applyPulledDelta(
+              serverTimeMs: pullRes.serverTimeMs,
+              serverSeq: pullRes.serverSeq,
+              groupId: pullRes.groupId,
+              devicesRev: pullRes.devicesRev,
+              etag: pullRes.etag,
+              lessons: pullRes.lessons,
+              lastOpened: pullRes.lastOpened,
+            );
+          }
         }
       }
 
@@ -732,10 +968,12 @@ class SyncEngine extends ChangeNotifier {
     required SyncStatus nextStatus,
     String? message,
   }) async {
+    stopRealtime();
     stopPairingPoll();
     _seekDebounceTimer?.cancel();
     _activeTicket = null;
     _lastPairingStatus = null;
+    _activeHandoff = null;
     _errorMessage = null;
     _statusMessage = message;
     _state = SyncStateSnapshot(
@@ -777,8 +1015,9 @@ class SyncEngine extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    stopRealtime();
+    stopPairingPoll();
     _seekDebounceTimer?.cancel();
-    _pairingPollTimer?.cancel();
     super.dispose();
   }
 }

@@ -13,9 +13,10 @@ import { AudioTrackKey } from './types';
 export const SYNC_SCHEMA_VERSION = 1;
 export const SYNC_STATE_STORAGE_KEY = 'ep_sync_v1_state';
 export const CANONICAL_LESSON_COUNT = 335;
-export const SYNC_PUSH_CHUNK_SIZE = 80;
+export const SYNC_PUSH_CHUNK_SIZE = 335;
 export const SYNC_DEBOUNCE_MS = 2000;
 export const SYNC_HEARTBEAT_INTERVAL_MS = 45000;
+export const SYNC_IDLE_PULL_INTERVAL_MS = 180000;
 export const SYNC_PAIR_POLL_INTERVAL_MS = 2000;
 export const SYNC_PULL_MIN_INTERVAL_MS = 10000;
 export const MAX_TRACK_DURATION_MS = 7_200_000;
@@ -135,7 +136,9 @@ export interface SyncRejectedConflict {
 }
 
 export interface SyncPushResult {
+  readonly groupId?: string;
   readonly serverSeq: number;
+  readonly devicesRev?: number;
   readonly serverTimeMs: number;
   readonly acceptedLessons: readonly string[];
   readonly rejectedConflicts: readonly SyncRejectedConflict[];
@@ -152,9 +155,30 @@ export interface SyncLessonPullOutput {
 }
 
 export interface SyncPullResult {
+  readonly groupId?: string;
   readonly serverSeq: number;
+  readonly devicesRev?: number;
   readonly serverTimeMs: number;
   readonly hasMore: boolean;
+  readonly lastOpened: SyncLastOpenedOutput | null;
+  readonly lessons: readonly SyncLessonPullOutput[];
+}
+
+export interface SyncBidirectionalRequest {
+  readonly sinceSeq: number;
+  readonly limit?: number;
+  readonly lessons?: readonly SyncLessonPushInput[];
+  readonly lastOpened?: SyncLastOpenedInput;
+}
+
+export interface SyncBidirectionalResult {
+  readonly groupId: string;
+  readonly serverSeq: number;
+  readonly devicesRev: number;
+  readonly serverTimeMs: number;
+  readonly hasMore: boolean;
+  readonly acceptedLessons: readonly string[];
+  readonly rejectedConflicts: readonly SyncRejectedConflict[];
   readonly lastOpened: SyncLastOpenedOutput | null;
   readonly lessons: readonly SyncLessonPullOutput[];
 }
@@ -230,6 +254,7 @@ export interface SyncTransport {
   }): Promise<ClaimPairResult>;
   push(params: { token: string; payload: SyncPushRequest }): Promise<SyncPushResult>;
   pull(params: { token: string; sinceSeq: number }): Promise<SyncPullResult>;
+  sync?(params: { token: string; payload: SyncBidirectionalRequest }): Promise<SyncBidirectionalResult>;
   listDevices(params: { token: string }): Promise<{
     serverTimeMs: number;
     devices: readonly SyncDeviceSummary[];

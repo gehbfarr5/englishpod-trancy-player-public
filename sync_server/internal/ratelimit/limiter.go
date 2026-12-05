@@ -17,8 +17,14 @@ const (
 	createLimit  = 10
 	createWindow = time.Hour
 
-	syncLimit  = 30
+	syncLimit  = 120
 	syncWindow = time.Minute
+
+	statusLimit  = 60
+	statusWindow = time.Minute
+
+	deviceLimit  = 60
+	deviceWindow = time.Minute
 )
 
 type failureState struct {
@@ -28,13 +34,15 @@ type failureState struct {
 
 // Limiter enforces per-subject pairing limits and per-device sync limits.
 type Limiter struct {
-	mu        sync.Mutex
-	now       func() time.Time
-	claimHits map[string][]time.Time
-	failures  map[string]failureState
-	cooldowns map[string]time.Time
-	createHit map[string][]time.Time
-	syncHits  map[string][]time.Time
+	mu         sync.Mutex
+	now        func() time.Time
+	claimHits  map[string][]time.Time
+	failures   map[string]failureState
+	cooldowns  map[string]time.Time
+	createHit  map[string][]time.Time
+	syncHits   map[string][]time.Time
+	statusHits map[string][]time.Time
+	deviceHits map[string][]time.Time
 }
 
 // New constructs a Limiter using time.Now, or a custom clock when non-nil.
@@ -43,12 +51,14 @@ func New(now func() time.Time) *Limiter {
 		now = time.Now
 	}
 	return &Limiter{
-		now:       now,
-		claimHits: make(map[string][]time.Time),
-		failures:  make(map[string]failureState),
-		cooldowns: make(map[string]time.Time),
-		createHit: make(map[string][]time.Time),
-		syncHits:  make(map[string][]time.Time),
+		now:        now,
+		claimHits:  make(map[string][]time.Time),
+		failures:   make(map[string]failureState),
+		cooldowns:  make(map[string]time.Time),
+		createHit:  make(map[string][]time.Time),
+		syncHits:   make(map[string][]time.Time),
+		statusHits: make(map[string][]time.Time),
+		deviceHits: make(map[string][]time.Time),
 	}
 }
 
@@ -103,11 +113,25 @@ func (l *Limiter) AllowCreate(subject string) (bool, int) {
 	return allowWindow(l.createHit, subject, createLimit, createWindow, l.now())
 }
 
-// AllowSync checks whether an authenticated device may call push/pull (30 req/minute).
+// AllowSync checks whether an authenticated device may call push/pull/sync (120 req/minute).
 func (l *Limiter) AllowSync(deviceID string) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return allowWindow(l.syncHits, deviceID, syncLimit, syncWindow, l.now())
+}
+
+// AllowPairStatus checks whether an authenticated device may poll GET /pair/status (60 req/minute).
+func (l *Limiter) AllowPairStatus(deviceID string) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return allowWindow(l.statusHits, deviceID, statusLimit, statusWindow, l.now())
+}
+
+// AllowDeviceOp checks whether an authenticated device may call device management endpoints (60 req/minute).
+func (l *Limiter) AllowDeviceOp(deviceID string) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return allowWindow(l.deviceHits, deviceID, deviceLimit, deviceWindow, l.now())
 }
 
 // EvictExpired removes expired window buckets, cooldowns, and stale failure entries.
@@ -119,6 +143,8 @@ func (l *Limiter) EvictExpired() {
 	pruneBucketMap(l.claimHits, claimWindow, now)
 	pruneBucketMap(l.createHit, createWindow, now)
 	pruneBucketMap(l.syncHits, syncWindow, now)
+	pruneBucketMap(l.statusHits, statusWindow, now)
+	pruneBucketMap(l.deviceHits, deviceWindow, now)
 
 	for k, until := range l.cooldowns {
 		if !until.After(now) {

@@ -11,14 +11,16 @@ import (
 )
 
 const (
-	DefaultListenAddr         = "127.0.0.1:8787"
-	DefaultDBPath             = "./data/ep-sync.db"
-	DefaultCORSOrigins        = "*"
-	DefaultTrustedProxyCIDRs  = "127.0.0.1/32,::1/128"
-	DefaultMaxDevicesPerGroup = 10
-	DefaultPairTTLSeconds     = 300
-	DefaultCleanupSeconds     = 3600
-	DefaultMaxBodyBytes       = 64 * 1024
+	DefaultListenAddr           = "127.0.0.1:8787"
+	DefaultDBPath               = "./data/ep-sync.db"
+	DefaultCORSOrigins          = "*"
+	DefaultTrustedProxyCIDRs    = "127.0.0.1/32,::1/128"
+	DefaultMaxDevicesPerGroup   = 10
+	DefaultPairTTLSeconds       = 300
+	DefaultCleanupSeconds       = 3600
+	DefaultMaxBodyBytes         = 256 * 1024
+	DefaultLastSeenFlushSeconds = 30
+	DefaultMaxLongPollSeconds   = 25
 )
 
 // Config holds runtime settings for the sync server.
@@ -31,6 +33,8 @@ type Config struct {
 	MaxDevicesPerGroup int
 	PairTTL            time.Duration
 	CleanupInterval    time.Duration
+	LastSeenFlush      time.Duration
+	MaxLongPoll        time.Duration
 	MaxBodyBytes       int64
 }
 
@@ -44,7 +48,33 @@ func LoadFromEnv() (Config, error) {
 		MaxDevicesPerGroup: DefaultMaxDevicesPerGroup,
 		PairTTL:            DefaultPairTTLSeconds * time.Second,
 		CleanupInterval:    DefaultCleanupSeconds * time.Second,
+		LastSeenFlush:      DefaultLastSeenFlushSeconds * time.Second,
+		MaxLongPoll:        DefaultMaxLongPollSeconds * time.Second,
 		MaxBodyBytes:       DefaultMaxBodyBytes,
+	}
+
+	if v := strings.TrimSpace(os.Getenv("SYNC_MAX_BODY_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 4096 || n > 4*1024*1024 {
+			return Config{}, fmt.Errorf("invalid SYNC_MAX_BODY_BYTES %q", v)
+		}
+		cfg.MaxBodyBytes = n
+	}
+
+	if v := strings.TrimSpace(os.Getenv("SYNC_LAST_SEEN_FLUSH_SECONDS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 5 || n > 600 {
+			return Config{}, fmt.Errorf("invalid SYNC_LAST_SEEN_FLUSH_SECONDS %q", v)
+		}
+		cfg.LastSeenFlush = time.Duration(n) * time.Second
+	}
+
+	if v := strings.TrimSpace(os.Getenv("SYNC_MAX_LONG_POLL_SECONDS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 5 || n > 60 {
+			return Config{}, fmt.Errorf("invalid SYNC_MAX_LONG_POLL_SECONDS %q", v)
+		}
+		cfg.MaxLongPoll = time.Duration(n) * time.Second
 	}
 
 	if v := strings.TrimSpace(os.Getenv("SYNC_MAX_DEVICES_PER_GROUP")); v != "" {

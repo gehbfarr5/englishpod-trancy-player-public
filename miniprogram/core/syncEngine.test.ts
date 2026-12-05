@@ -376,12 +376,12 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
 
     const ticket = await engine.createPairingCode();
     assert.equal(ticket?.code, 'K7M9P2XR');
-    // 170 lessons -> chunks of 80, 80, 10
+    // v2.0 raises chunk cap to 335 lessons so 170 lessons push in a single batch.
     assert.deepEqual(
       transport.pushCalls.map((c) => c.lessons.length),
-      [80, 80, 10],
+      [170],
     );
-    assert.equal(transport.pushCalls[2].lastOpened?.lessonId, '0200');
+    assert.equal(transport.pushCalls[0].lastOpened?.lessonId, '0200');
     assert.equal(engine.getSnapshot().pendingCount, 0);
 
     // Advance 2s pairing status poll and mark consumed

@@ -159,7 +159,7 @@ describe('syncGateway · configuration, HMAC signing & error passthrough', () =>
     );
   });
 
-  test('requires OPENID, enforces 64KB cap, and preserves upstream 401/429 errors', async () => {
+  test('requires OPENID, enforces 256KB cap, and preserves upstream 401/429 errors', async () => {
     const noOpenId = createSyncGatewayHandler({
       env: { SYNC_BASE_URL: 'https://sync.example.invalid', SYNC_GATEWAY_SECRET: TEST_SECRET },
       getWXContext: () => ({}),
@@ -178,7 +178,7 @@ describe('syncGateway · configuration, HMAC signing & error passthrough', () =>
       method: 'POST',
       path: '/api/sync/v1/sync/push',
       token: TEST_TOKEN,
-      body: { blob: 'x'.repeat(70000) },
+      body: { blob: 'x'.repeat(270000) },
     });
     assert.equal(bigRes.status, 413);
     assert.equal(bigRes.data.error.code, 'PAYLOAD_TOO_LARGE');

@@ -18,6 +18,7 @@ import {
   PersistedSyncState,
   SYNC_DEBOUNCE_MS,
   SYNC_HEARTBEAT_INTERVAL_MS,
+  SYNC_IDLE_PULL_INTERVAL_MS,
   SYNC_PAIR_POLL_INTERVAL_MS,
   SYNC_PULL_MIN_INTERVAL_MS,
   SYNC_PUSH_CHUNK_SIZE,
@@ -86,6 +87,7 @@ export class SyncEngine {
   private foreground = true;
   private syncChain: Promise<void> = Promise.resolve();
   private lastPullCheckMs = 0;
+  private lastKnownDevicesRev = 0;
 
   private debounceTimer: SyncTimerHandle | null = null;
   private pollTimer: SyncTimerHandle | null = null;
@@ -546,13 +548,39 @@ export class SyncEngine {
     }
   }
 
+  private reconcileGroupMetadata(groupId?: string, devicesRev?: number): void {
+    let shouldRefresh = false;
+    if (groupId && groupId !== this.state.groupId) {
+      this.state.groupId = groupId;
+      shouldRefresh = true;
+    }
+    if (typeof devicesRev === 'number' && devicesRev > 0 && devicesRev !== this.lastKnownDevicesRev) {
+      const prev = this.lastKnownDevicesRev;
+      this.lastKnownDevicesRev = devicesRev;
+      if (prev > 0) {
+        shouldRefresh = true;
+      }
+    }
+    if (shouldRefresh) {
+      void this.refreshDevices();
+    }
+  }
+
   private async syncCycleInternal(): Promise<void> {
     if (!this.isLinked()) return;
     this.status = 'syncing';
     this.emit();
     try {
-      await this.pushDirtyChunksLocked();
-      await this.pullPagesLocked(this.state.lastSyncedSeq);
+      // Fast path (v2.0): Single cloud-function round-trip via POST /api/sync/v1/sync.
+      if (
+        typeof this.transport.sync === 'function' &&
+        this.state.dirtyLessonIds.length <= SYNC_PUSH_CHUNK_SIZE
+      ) {
+        await this.bidirectionalSyncLocked(this.state.lastSyncedSeq);
+      } else {
+        await this.pushDirtyChunksLocked();
+        await this.pullPagesLocked(this.state.lastSyncedSeq);
+      }
       this.status = 'synced';
       this.errorMessage = '';
       this.errorCode = '';
@@ -561,6 +589,120 @@ export class SyncEngine {
       this.emit();
     } catch (err) {
       this.handleTransportFailure(err);
+    }
+  }
+
+  private async bidirectionalSyncLocked(startSinceSeq: number): Promise<void> {
+    const dirtyIds = this.state.dirtyLessonIds.filter(isValidCanonicalLessonId);
+    const hasLastOpened = this.state.dirtyLastOpened;
+    const lastOpenedId = this.bridge.lastOpenedLessonId();
+    const validLastOpened = hasLastOpened && isValidCanonicalLessonId(lastOpenedId);
+
+    const lessons: SyncLessonPushInput[] = [];
+    const sentUpdatedAt = new Map<string, number>();
+    for (const lessonId of dirtyIds) {
+      const rec = this.bridge.readRecord(lessonId);
+      sentUpdatedAt.set(lessonId, rec.updatedAtMs);
+      const input = this.toLessonPushInput(rec);
+      if (input) {
+        lessons.push(input);
+      }
+    }
+
+    const res = await this.transport.sync!({
+      token: this.state.deviceToken,
+      payload: {
+        sinceSeq: Math.max(0, startSinceSeq),
+        lessons,
+        lastOpened: validLastOpened
+          ? {
+              lessonId: lastOpenedId,
+              updatedAtMs: this.compensatedNowMs(this.now()),
+              baseSeq: this.state.lastOpenedSeq,
+            }
+          : undefined,
+      },
+    });
+    this.recordClockOffset(res.serverTimeMs);
+    this.reconcileGroupMetadata(res.groupId, res.devicesRev);
+
+    const acceptedSet = new Set(res.acceptedLessons);
+    const rejectedTracksByLesson = new Map<string, Set<'pb' | 'dg'>>();
+    const remoteUpdates: SyncLessonPullOutput[] = [];
+
+    for (const conflict of res.rejectedConflicts) {
+      if (!rejectedTracksByLesson.has(conflict.lessonId)) {
+        rejectedTracksByLesson.set(conflict.lessonId, new Set());
+      }
+      rejectedTracksByLesson.get(conflict.lessonId)!.add(conflict.track);
+      this.state.trackBaseSeq[trackBaseKey(conflict.lessonId, conflict.track)] =
+        conflict.serverTrack.seq;
+      const existing = this.bridge.readRecord(conflict.lessonId);
+      remoteUpdates.push({
+        lessonId: conflict.lessonId,
+        lessonCompleted: existing.lessonCompleted,
+        completedAtMs: existing.updatedAtMs,
+        seq: conflict.serverTrack.seq,
+        pb: conflict.track === 'pb' ? conflict.serverTrack : null,
+        dg: conflict.track === 'dg' ? conflict.serverTrack : null,
+      });
+    }
+
+    for (const lesson of lessons) {
+      const conflictTracks = rejectedTracksByLesson.get(lesson.lessonId);
+      if (acceptedSet.has(lesson.lessonId)) {
+        if (lesson.pb && !conflictTracks?.has('pb')) {
+          this.state.trackBaseSeq[trackBaseKey(lesson.lessonId, 'pb')] = res.serverSeq;
+        }
+        if (lesson.dg && !conflictTracks?.has('dg')) {
+          this.state.trackBaseSeq[trackBaseKey(lesson.lessonId, 'dg')] = res.serverSeq;
+        }
+      }
+    }
+
+    // Only dequeue dirty lessons that were not modified locally while the request was in flight.
+    this.state.dirtyLessonIds = this.state.dirtyLessonIds.filter((id) => {
+      if (!sentUpdatedAt.has(id)) return true;
+      const cur = this.bridge.readRecord(id);
+      return cur.updatedAtMs > (sentUpdatedAt.get(id) ?? 0);
+    });
+    if (validLastOpened && this.bridge.lastOpenedLessonId() === lastOpenedId) {
+      this.state.dirtyLastOpened = false;
+    }
+
+    for (const lesson of res.lessons) {
+      if (!isValidCanonicalLessonId(lesson.lessonId)) continue;
+      if (lesson.pb) {
+        this.state.trackBaseSeq[trackBaseKey(lesson.lessonId, 'pb')] = lesson.pb.seq;
+      }
+      if (lesson.dg) {
+        this.state.trackBaseSeq[trackBaseKey(lesson.lessonId, 'dg')] = lesson.dg.seq;
+      }
+      if (!this.state.dirtyLessonIds.includes(lesson.lessonId)) {
+        remoteUpdates.push(lesson);
+      }
+    }
+
+    let remoteLastOpened: SyncPullResult['lastOpened'] = null;
+    if (res.lastOpened && isValidCanonicalLessonId(res.lastOpened.lessonId)) {
+      this.state.lastOpenedSeq = Math.max(this.state.lastOpenedSeq, res.lastOpened.seq);
+      if (!this.state.dirtyLastOpened) {
+        remoteLastOpened = res.lastOpened;
+      }
+    }
+
+    if (remoteUpdates.length > 0 || remoteLastOpened) {
+      this.bridge.applyRemoteSync({
+        lessons: remoteUpdates,
+        lastOpened: remoteLastOpened,
+      });
+    }
+
+    this.state.lastSyncedSeq = Math.max(this.state.lastSyncedSeq, res.serverSeq);
+    this.state.lastSyncedAtMs = res.serverTimeMs || this.now();
+
+    if (res.hasMore) {
+      await this.pullPagesLocked(this.state.lastSyncedSeq);
     }
   }
 
@@ -589,9 +731,11 @@ export class SyncEngine {
     for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx += 1) {
       const chunkIds = chunks[chunkIdx];
       const lessons: SyncLessonPushInput[] = [];
+      const sentUpdatedAt = new Map<string, number>();
 
       for (const lessonId of chunkIds) {
         const rec = this.bridge.readRecord(lessonId);
+        sentUpdatedAt.set(lessonId, rec.updatedAtMs);
         const input = this.toLessonPushInput(rec);
         if (input) {
           lessons.push(input);
@@ -600,7 +744,12 @@ export class SyncEngine {
 
       const includeLastOpened = chunkIdx === chunks.length - 1 && validLastOpened;
       if (lessons.length === 0 && !includeLastOpened) {
-        this.state.dirtyLessonIds = this.state.dirtyLessonIds.filter((id) => !chunkIds.includes(id));
+        // Preserve any lesson that received newer local writes while push was in flight.
+      this.state.dirtyLessonIds = this.state.dirtyLessonIds.filter((id) => {
+        if (!sentUpdatedAt.has(id)) return true;
+        const cur = this.bridge.readRecord(id);
+        return cur.updatedAtMs > (sentUpdatedAt.get(id) ?? 0);
+      });
         if (chunkIdx === chunks.length - 1) {
           this.state.dirtyLastOpened = false;
         }
@@ -657,7 +806,12 @@ export class SyncEngine {
         }
       }
 
-      this.state.dirtyLessonIds = this.state.dirtyLessonIds.filter((id) => !chunkIds.includes(id));
+      // Preserve any lesson that received newer local writes while push was in flight.
+      this.state.dirtyLessonIds = this.state.dirtyLessonIds.filter((id) => {
+        if (!sentUpdatedAt.has(id)) return true;
+        const cur = this.bridge.readRecord(id);
+        return cur.updatedAtMs > (sentUpdatedAt.get(id) ?? 0);
+      });
       if (includeLastOpened) {
         this.state.dirtyLastOpened = false;
         if (res.lastOpened) {
@@ -692,6 +846,7 @@ export class SyncEngine {
         sinceSeq: cursor,
       });
       this.recordClockOffset(res.serverTimeMs);
+      this.reconcileGroupMetadata(res.groupId, res.devicesRev);
       finalServerTimeMs = res.serverTimeMs;
       finalServerSeq = Math.max(finalServerSeq, res.serverSeq);
 
@@ -856,11 +1011,17 @@ export class SyncEngine {
     this.heartbeatTimer = this.setTimerFn(() => {
       this.heartbeatTimer = null;
       if (this.foreground && this.isLinked()) {
-        void this.enqueueSync(() => this.syncCycleInternal()).finally(() => {
-          if (this.foreground && this.isLinked()) {
-            this.startHeartbeat();
-          }
-        });
+        const hasDirty = this.state.dirtyLessonIds.length > 0 || this.state.dirtyLastOpened;
+        const idlePullDue = this.now() - this.lastPullCheckMs >= SYNC_IDLE_PULL_INTERVAL_MS;
+        if (hasDirty || idlePullDue) {
+          void this.enqueueSync(() => this.syncCycleInternal()).finally(() => {
+            if (this.foreground && this.isLinked()) {
+              this.startHeartbeat();
+            }
+          });
+        } else {
+          this.startHeartbeat();
+        }
       }
     }, SYNC_HEARTBEAT_INTERVAL_MS);
   }
