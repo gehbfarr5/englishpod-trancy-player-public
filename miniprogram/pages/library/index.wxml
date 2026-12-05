@@ -10,6 +10,7 @@
     app-name="{{appName}}"
     subtitle="{{subtitle}}"
     completion-text="{{completionText}}"
+    sync-enabled="{{syncEnabled}}"
     sync-status="{{syncStatus}}"
     safe-top-px="{{safeTopPx}}"
     nav-bar-px="{{navBarPx}}"
@@ -88,6 +89,7 @@
   </scroll-view>
 
   <sync-modal
+    wx:if="{{syncEnabled}}"
     visible="{{syncModalVisible}}"
     completed-count="{{completedCount}}"
     total-count="{{totalLessonCount || 335}}"

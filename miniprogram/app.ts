@@ -1,5 +1,5 @@
 import { LearningStore } from './adapters/wechat/learningStore';
-import { CLOUD_ENV_ID } from './config/env';
+import { CLOUD_ENV_ID, ENABLE_MULTI_DEVICE_SYNC } from './config/env';
 import { entitlementService } from './services/entitlementService';
 import { syncService } from './services/syncService';
 
@@ -73,17 +73,23 @@ App<IAppOption>({
       console.info(`[app] 云开发初始化完成，envId=${CLOUD_ENV_ID}`);
       // 启动时后台异步对账云端 VIP 权益（跨设备与重装恢复）
       void entitlementService.refreshFromCloud();
-      syncService.init();
+      if (ENABLE_MULTI_DEVICE_SYNC) {
+        syncService.init();
+      }
     } catch (err) {
       console.error('[app] 云开发初始化失败：', err);
     }
   },
 
   onShow(): void {
-    syncService.onAppShow();
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      syncService.onAppShow();
+    }
   },
 
   onHide(): void {
-    syncService.onAppHide();
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      syncService.onAppHide();
+    }
   },
 });

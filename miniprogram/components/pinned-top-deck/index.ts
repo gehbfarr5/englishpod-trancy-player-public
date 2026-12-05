@@ -17,6 +17,8 @@ Component({
     completionText: { type: String, value: '' },
     /** 多端同步连接状态：unlinked | synced | syncing | offline | error。 */
     syncStatus: { type: String, value: 'unlinked' },
+    /** 是否启用多设备同步入口。 */
+    syncEnabled: { type: Boolean, value: false },
     /** 状态栏高度（px，运行时计算）。 */
     safeTopPx: { type: Number, value: 0 },
     /** 导航栏高度（px，运行时计算，用于给右上角胶囊按钮预留透明安全区）。 */
@@ -27,6 +29,9 @@ Component({
 
   methods: {
     onCompletionTap(): void {
+      if (!this.data.syncEnabled) {
+        return;
+      }
       this.triggerEvent('completiontap');
     },
   },

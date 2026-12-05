@@ -15,7 +15,7 @@ import { WechatCloudAdapter } from '../../adapters/wechat/cloud';
 import { createPlayerAudio } from '../../adapters/wechat/playerAudio';
 import { prefetchPlayableUrls } from '../../adapters/wechat/cloudAudioUrl';
 import { PlaybackDiagnosticSession } from '../../core/playbackDiagnostics';
-import { APP_DISPLAY_NAME, USE_MOCK_DATA } from '../../config/env';
+import { APP_DISPLAY_NAME, ENABLE_MULTI_DEVICE_SYNC, USE_MOCK_DATA } from '../../config/env';
 import { HighlightCursorTracker } from '../../core/highlightCursor';
 import { formatLessonAttributes } from '../../core/lessonAttributes';
 import { isWithinFocusViewport } from '../../core/locateBar';
@@ -572,7 +572,9 @@ Page<PageData, PageCustom>({
     // §4.1.1：页面隐藏立即尝试保存；§4.1.7 锚点已在打开课程时写入，这里不动。
     this.commitProgress('appHide');
     this.flushStorage();
-    void syncService.flushSoon();
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      void syncService.flushSoon();
+    }
     // 退到后台后由会话接管后台周期提交（若平台仍给 timeUpdate）。
     playbackSession.setForegroundOwner(false);
   },
@@ -586,7 +588,9 @@ Page<PageData, PageCustom>({
     progressJournal.setHoldListener(null);
     this.commitProgress('lessonSwitch');
     this.flushStorage();
-    void syncService.flushSoon();
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      void syncService.flushSoon();
+    }
     playbackSession.setForegroundOwner(false);
     this.setKeepScreenOn(false);
   },

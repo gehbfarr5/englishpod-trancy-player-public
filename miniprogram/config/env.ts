@@ -95,3 +95,10 @@ export const LESSON_DETAIL_PATH_TEMPLATE = 'lessons/{lessonId}.json.gz';
 
 /** 课程库列表默认分页大小（首版 335 门课程一次性拉取）。 */
 export const LESSON_INDEX_PAGE_SIZE = 335;
+
+/**
+ * 多设备学习进度同步功能开关（EP-SYNC-001）。
+ * - `false`：关闭多设备同步（隐藏顶部同步状态点与弹窗入口，不初始化同步引擎、不触发云端同步请求）；
+ * - `true` ：开启多设备同步。
+ */
+export const ENABLE_MULTI_DEVICE_SYNC: boolean = false;

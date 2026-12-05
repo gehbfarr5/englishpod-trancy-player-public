@@ -11,7 +11,7 @@
  */
 
 import { WechatCloudAdapter } from '../../adapters/wechat/cloud';
-import { APP_DISPLAY_NAME, USE_MOCK_DATA } from '../../config/env';
+import { APP_DISPLAY_NAME, ENABLE_MULTI_DEVICE_SYNC, USE_MOCK_DATA } from '../../config/env';
 import { isLessonLocked } from '../../core/entitlement';
 import {
   countByFilter,
@@ -64,6 +64,7 @@ interface PageData {
   subtitle: string;
   completionText: string;
   completedCount: number;
+  syncEnabled: boolean;
   syncStatus: string;
   syncModalVisible: boolean;
   safeTopPx: number;
@@ -121,6 +122,7 @@ Page<PageData, PageCustom>({
     subtitle: 'Elementary · 335 Lessons',
     completionText: '0 / 335 Done',
     completedCount: 0,
+    syncEnabled: ENABLE_MULTI_DEVICE_SYNC,
     syncStatus: 'unlinked',
     syncModalVisible: false,
     safeTopPx: 44,
@@ -177,23 +179,25 @@ Page<PageData, PageCustom>({
       }
     });
 
-    // 订阅多端进度同步状态与远端合并：保持顶部胶囊状态点与课程列表实时一致
-    const initialSync = syncService.init();
-    const resolvePillStatus = (snap: { hasLinkedPeers: boolean; status: string }) =>
-      snap.hasLinkedPeers ? snap.status : 'unlinked';
-    this.setData({ syncStatus: resolvePillStatus(initialSync) });
-    this.unsubscribeSync = syncService.subscribe((snap) => {
-      const nextPillStatus = resolvePillStatus(snap);
-      if (this.data.syncStatus !== nextPillStatus) {
-        this.setData({ syncStatus: nextPillStatus });
-      }
-    });
-    this.unsubscribeJournalChange = progressJournal.subscribeChanges((ev) => {
-      if (ev.kind === 'remoteMerge' && this.isPageVisible) {
-        this.reloadFromStorage();
-        this.refreshLibraryView();
-      }
-    });
+    // 订阅多端进度同步状态与远端合并：仅在多设备同步启用时挂载
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      const initialSync = syncService.init();
+      const resolvePillStatus = (snap: { hasLinkedPeers: boolean; status: string }) =>
+        snap.hasLinkedPeers ? snap.status : 'unlinked';
+      this.setData({ syncStatus: resolvePillStatus(initialSync) });
+      this.unsubscribeSync = syncService.subscribe((snap) => {
+        const nextPillStatus = resolvePillStatus(snap);
+        if (this.data.syncStatus !== nextPillStatus) {
+          this.setData({ syncStatus: nextPillStatus });
+        }
+      });
+      this.unsubscribeJournalChange = progressJournal.subscribeChanges((ev) => {
+        if (ev.kind === 'remoteMerge' && this.isPageVisible) {
+          this.reloadFromStorage();
+          this.refreshLibraryView();
+        }
+      });
+    }
 
     // 1. 同步尝试从 Storage 读取已缓存的 335 课索引，实现 0ms 秒开呈现
     try {
@@ -218,15 +222,23 @@ Page<PageData, PageCustom>({
     if (session.lessonId) {
       this.lastPlayedId = session.lessonId;
     }
-    const syncSnap = syncService.getSnapshot();
-    this.setData({
-      isPlaying: session.isPlaying,
-      syncStatus: syncSnap.hasLinkedPeers ? syncSnap.status : 'unlinked',
-    });
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      const syncSnap = syncService.getSnapshot();
+      this.setData({
+        isPlaying: session.isPlaying,
+        syncStatus: syncSnap.hasLinkedPeers ? syncSnap.status : 'unlinked',
+      });
+    } else {
+      this.setData({
+        isPlaying: session.isPlaying,
+      });
+    }
     if (this.lessons && this.lessons.length > 0) {
       this.refreshLibraryView();
     }
-    void syncService.pullIfDue();
+    if (ENABLE_MULTI_DEVICE_SYNC) {
+      void syncService.pullIfDue();
+    }
   },
 
   onHide() {
@@ -336,6 +348,7 @@ Page<PageData, PageCustom>({
   },
 
   onCompletionTap(): void {
+    if (!ENABLE_MULTI_DEVICE_SYNC) return;
     this.setData({ syncModalVisible: true });
   },
 

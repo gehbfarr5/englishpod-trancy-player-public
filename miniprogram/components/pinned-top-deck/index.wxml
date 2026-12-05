@@ -9,13 +9,13 @@
       <text class="deck__brand-sub">{{subtitle}}</text>
     </view>
     <view
-      class="deck__completion {{syncStatus !== 'unlinked' ? 'is-linked' : ''}}"
-      hover-class="deck__completion--hover"
+      class="deck__completion {{syncEnabled && syncStatus !== 'unlinked' ? 'is-linked' : ''}}"
+      hover-class="{{syncEnabled ? 'deck__completion--hover' : 'none'}}"
       hover-stay-time="120"
       bindtap="onCompletionTap"
     >
       <view
-        wx:if="{{syncStatus !== 'unlinked'}}"
+        wx:if="{{syncEnabled && syncStatus !== 'unlinked'}}"
         class="deck__sync-dot deck__sync-dot--{{syncStatus}}"
       ></view>
       <text class="deck__completion-text">{{completionText}}</text>
