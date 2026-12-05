@@ -29,6 +29,7 @@ import 'services/sync/sync_models.dart';
 import 'services/sync/sync_platform.dart';
 import 'services/sync/sync_storage_bridge.dart';
 import 'widgets/player_transport_icons.dart';
+import 'widgets/optical_capsule.dart';
 import 'widgets/sync/sync_modal.dart';
 import 'widgets/sync/sync_progress_pill.dart';
 import 'widgets/sync/sync_theme.dart';
@@ -2322,10 +2323,15 @@ class _HoldToReplayCourseCardState extends State<_HoldToReplayCourseCard>
       ],
     );
 
+    final double statusPadH = OpticalCapsuleMetrics.resolve(
+      height: 17.0,
+      fontSize: 10.5,
+    ).paddingLeft;
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: _M3Motion.easeSmoothOut,
-      padding: const EdgeInsets.symmetric(horizontal: 7.0, vertical: 2.0),
+      padding: EdgeInsets.symmetric(horizontal: statusPadH, vertical: 2.0),
       decoration: BoxDecoration(
         color: pillBg,
         borderRadius: BorderRadius.circular(9999),
@@ -3272,11 +3278,20 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
       ),
     );
 
+    final topLiveMetrics = OpticalCapsuleMetrics.resolve(
+      height: 20.0,
+      fontSize: 9.5,
+      leading: _showingHoldContent
+          ? OpticalCapsuleAdornment.none
+          : OpticalCapsuleAdornment.dot,
+      leadingSize: 6.0,
+    );
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: _M3Motion.easeSmoothOut,
       height: 20,
-      padding: const EdgeInsets.symmetric(horizontal: 9.0),
+      padding: topLiveMetrics.padding,
       decoration: BoxDecoration(
         color: pillBg,
         borderRadius: BorderRadius.circular(9999),
@@ -4744,7 +4759,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           child: Container(
             key: _libraryThemeSwitchKey,
             height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: p.surfaceInset,
@@ -4756,48 +4770,48 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 width: 1.0,
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
-                  transitionBuilder: (child, anim) {
-                    return ScaleTransition(
-                      scale: anim,
-                      child: RotationTransition(
-                        turns: anim.drive(
-                          Tween<double>(
-                            begin: _isDarkTheme ? -0.2 : 0.2,
-                            end: 0.0,
-                          ),
+            child: OpticalCapsuleContent(
+              height: 28,
+              fontSize: 11.5,
+              leading: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                transitionBuilder: (child, anim) {
+                  return ScaleTransition(
+                    scale: anim,
+                    child: RotationTransition(
+                      turns: anim.drive(
+                        Tween<double>(
+                          begin: _isDarkTheme ? -0.2 : 0.2,
+                          end: 0.0,
                         ),
-                        child: child,
                       ),
-                    );
-                  },
-                  child: Icon(
-                    _isDarkTheme
-                        ? Icons.nightlight_round
-                        : Icons.wb_sunny_rounded,
-                    key: ValueKey('theme_icon_$_isDarkTheme'),
-                    size: 13.5,
-                    color: p.accent,
-                  ),
+                      child: child,
+                    ),
+                  );
+                },
+                child: Icon(
+                  _isDarkTheme
+                      ? Icons.nightlight_round
+                      : Icons.wb_sunny_rounded,
+                  key: ValueKey('theme_icon_$_isDarkTheme'),
+                  size: 13.5,
+                  color: p.accent,
                 ),
-                const SizedBox(width: 4.5),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: _themePreference == AppThemePreference.system
-                        ? FontWeight.w600
-                        : FontWeight.w700,
-                    color: _themePreference == AppThemePreference.system
-                        ? p.textPassed
-                        : p.textPrimary,
-                  ),
+              ),
+              leadingKind: OpticalCapsuleAdornment.icon,
+              leadingSize: 13.5,
+              label: OpticalCapsuleLabel(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: _themePreference == AppThemePreference.system
+                      ? FontWeight.w600
+                      : FontWeight.w700,
+                  color: _themePreference == AppThemePreference.system
+                      ? p.textPassed
+                      : p.textPrimary,
                 ),
-              ],
+              ),
             ),
           ),
         );
@@ -8294,33 +8308,37 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            // Left: Back to Course Library with tactile M3 scale
+            // Left: Back to Course Library with tactile M3 scale & Dynamic Island optical padding
             _M3TactileScale(
               pressedScale: 0.93,
               onTap: _returnToLibraryScreen,
               child: Container(
                 height: 36,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 13),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: p.surface2,
                   borderRadius: BorderRadius.circular(9999),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.arrow_back_rounded,
-                        size: 16, color: p.textPrimary),
-                    const SizedBox(width: 5),
-                    if (!compact)
-                      Text(
-                      'Library',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                  ],
+                child: OpticalCapsuleContent(
+                  height: 36,
+                  fontSize: 12.5,
+                  leading: Icon(Icons.arrow_back_rounded,
+                      size: 16, color: p.textPrimary),
+                  leadingKind: OpticalCapsuleAdornment.icon,
+                  leadingSize: 16.0,
+                  leadingOpticalOffset: compact
+                      ? Offset.zero
+                      : const Offset(-0.5, 0.0),
+                  label: compact
+                      ? null
+                      : OpticalCapsuleLabel(
+                          'Library',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
+                        ),
                 ),
               ),
             ),
@@ -8707,21 +8725,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           children: [
             Flexible(
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+                height: 20,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: p.accentSoft,
                   borderRadius: BorderRadius.circular(9999),
                 ),
-                child: Text(
-                  badgeText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                    color: p.accent,
+                child: OpticalCapsuleContent(
+                  height: 20,
+                  fontSize: 10.5,
+                  label: OpticalCapsuleLabel(
+                    badgeText,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: p.accent,
+                    ),
                   ),
                 ),
               ),
@@ -8831,21 +8851,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                           key: const ValueKey('loop_badge_on'),
                           padding: const EdgeInsets.only(left: 8),
                           child: Container(
-                            height: 16,
-                            padding: const EdgeInsets.symmetric(horizontal: 7),
+                            height: 17,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                               color: p.accentSoft,
                               borderRadius: BorderRadius.circular(9999),
                             ),
-                            child: Text(
-                              'LOOP 1',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                height: 1.0,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.5,
-                                color: p.accent,
+                            child: OpticalCapsuleContent(
+                              height: 17,
+                              fontSize: 9.5,
+                              label: OpticalCapsuleLabel(
+                                'LOOP 1',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                  color: p.accent,
+                                ),
                               ),
                             ),
                           ),
@@ -9189,19 +9211,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 ),
                 if (examples.isNotEmpty)
                   Container(
+                    height: 18,
                     margin: const EdgeInsets.only(right: 6),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 7, vertical: 2),
+                    alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: isOpen ? p.accentSoft : p.surface2,
                       borderRadius: BorderRadius.circular(9999),
                     ),
-                    child: Text(
-                      '${examples.length} in lesson',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: isOpen ? p.accent : p.textPassed,
+                    child: OpticalCapsuleContent(
+                      height: 18,
+                      fontSize: 10,
+                      label: OpticalCapsuleLabel(
+                        '${examples.length} in lesson',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: isOpen ? p.accent : p.textPassed,
+                        ),
                       ),
                     ),
                   ),
@@ -9735,18 +9761,22 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                       pressedScale: 0.92,
                       onTap: () => Navigator.pop(sheetContext),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
+                        height: 28,
+                        alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: p.surface2,
                           borderRadius: BorderRadius.circular(9999),
                         ),
-                        child: Text(
-                          'Close',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: p.textPrimary,
+                        child: OpticalCapsuleContent(
+                          height: 28,
+                          fontSize: 12,
+                          label: OpticalCapsuleLabel(
+                            'Close',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
                           ),
                         ),
                       ),
