@@ -69,13 +69,28 @@ func TestAllowCreateAndSyncWindowsAndEviction(t *testing.T) {
 		t.Fatalf("11th create within 1h = (%v, %d), want denied", ok, retry)
 	}
 
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 120; i++ {
 		if ok, _ := lim.AllowSync("dev-1"); !ok {
 			t.Fatalf("sync %d denied unexpectedly", i+1)
 		}
 	}
 	if ok, retry := lim.AllowSync("dev-1"); ok || retry <= 0 {
-		t.Fatalf("31st sync within 1m = (%v, %d), want denied", ok, retry)
+		t.Fatalf("121st sync within 1m = (%v, %d), want denied", ok, retry)
+	}
+
+	for i := 0; i < 60; i++ {
+		if ok, _ := lim.AllowPairStatus("dev-1"); !ok {
+			t.Fatalf("pair status %d denied unexpectedly", i+1)
+		}
+		if ok, _ := lim.AllowDeviceOp("dev-1"); !ok {
+			t.Fatalf("device op %d denied unexpectedly", i+1)
+		}
+	}
+	if ok, retry := lim.AllowPairStatus("dev-1"); ok || retry <= 0 {
+		t.Fatalf("61st pair status within 1m = (%v, %d), want denied", ok, retry)
+	}
+	if ok, retry := lim.AllowDeviceOp("dev-1"); ok || retry <= 0 {
+		t.Fatalf("61st device op within 1m = (%v, %d), want denied", ok, retry)
 	}
 
 	now = now.Add(2 * time.Hour)

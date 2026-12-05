@@ -139,7 +139,9 @@ type RejectedConflict struct {
 
 // PushResult summarizes the outcome of a transactional push merge.
 type PushResult struct {
+	GroupID           string             `json:"groupId,omitempty"`
 	ServerSeq         int64              `json:"serverSeq"`
+	DevicesRev        int64              `json:"devicesRev,omitempty"`
 	AcceptedLessons   []string           `json:"acceptedLessons"`
 	RejectedConflicts []RejectedConflict `json:"rejectedConflicts"`
 	LastOpened        *LastOpenedOutput  `json:"lastOpened,omitempty"`
@@ -157,10 +159,42 @@ type LessonPullOutput struct {
 
 // PullResult is the delta payload returned by GET /api/sync/v1/sync/pull.
 type PullResult struct {
+	GroupID    string             `json:"groupId,omitempty"`
 	ServerSeq  int64              `json:"serverSeq"`
+	DevicesRev int64              `json:"devicesRev,omitempty"`
 	HasMore    bool               `json:"hasMore"`
 	LastOpened *LastOpenedOutput  `json:"lastOpened"`
 	Lessons    []LessonPullOutput `json:"lessons"`
+}
+
+// SyncRequest is the bidirectional payload accepted by POST /api/sync/v1/sync.
+type SyncRequest struct {
+	SinceSeq   int64             `json:"sinceSeq"`
+	Limit      int               `json:"limit,omitempty"`
+	Lessons    []LessonPushInput `json:"lessons,omitempty"`
+	LastOpened *LastOpenedInput  `json:"lastOpened,omitempty"`
+}
+
+// SyncResult is the atomic push+pull response returned by POST /api/sync/v1/sync.
+type SyncResult struct {
+	GroupID           string             `json:"groupId"`
+	ServerSeq         int64              `json:"serverSeq"`
+	DevicesRev        int64              `json:"devicesRev"`
+	HasMore           bool               `json:"hasMore"`
+	AcceptedLessons   []string           `json:"acceptedLessons"`
+	RejectedConflicts []RejectedConflict `json:"rejectedConflicts"`
+	LastOpened        *LastOpenedOutput  `json:"lastOpened"`
+	Lessons           []LessonPullOutput `json:"lessons"`
+}
+
+// StoreStats reports in-memory cache and database metrics for observability.
+type StoreStats struct {
+	AuthCacheHits      int64 `json:"authCacheHits"`
+	AuthCacheMisses    int64 `json:"authCacheMisses"`
+	AuthCacheEntries   int   `json:"authCacheEntries"`
+	PullCacheShortHits int64 `json:"pullCacheShortHits"`
+	PendingLastSeen    int   `json:"pendingLastSeen"`
+	LastSeenFlushes    int64 `json:"lastSeenFlushes"`
 }
 
 // CleanupStats reports row counts removed by a background maintenance sweep.
