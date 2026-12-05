@@ -323,27 +323,29 @@ def patch_staged_app(stage_dir: Path) -> None:
         'font_family_roboto',
     )
 
-    # 2d. Guard _wakelockChannel calls for theme override against MissingPluginException
-    src = replace_once(
-        src,
-        "      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n"
-        "        'preference': nextPref.name,\n"
-        "      }));",
-        "      unawaited(_wakelockChannel.invokeMethod<void>('syncThemeOverride', {\n"
-        "        'preference': nextPref.name,\n"
-        "      }).catchError((_) {}));",
-        'guard_theme_override_1',
-    )
-    src = replace_once(
-        src,
-        "      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n"
-        "        'preference': 'system',\n"
-        "      }));",
-        "      unawaited(_wakelockChannel.invokeMethod<void>('syncThemeOverride', {\n"
-        "        'preference': 'system',\n"
-        "      }).catchError((_) {}));",
-        'guard_theme_override_2',
-    )
+    # 2d. Guard _wakelockChannel calls for theme override against MissingPluginException (already guarded in _syncNativeThemePreference on newer main)
+    if "unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n        'preference': nextPref.name,\n      }));" in src:
+        src = replace_once(
+            src,
+            "      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n"
+            "        'preference': nextPref.name,\n"
+            "      }));",
+            "      unawaited(_wakelockChannel.invokeMethod<void>('syncThemeOverride', {\n"
+            "        'preference': nextPref.name,\n"
+            "      }).catchError((_) {}));",
+            'guard_theme_override_1',
+        )
+    if "unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n        'preference': 'system',\n      }));" in src:
+        src = replace_once(
+            src,
+            "      unawaited(_wakelockChannel.invokeMethod('syncThemeOverride', {\n"
+            "        'preference': 'system',\n"
+            "      }));",
+            "      unawaited(_wakelockChannel.invokeMethod<void>('syncThemeOverride', {\n"
+            "        'preference': 'system',\n"
+            "      }).catchError((_) {}));",
+            'guard_theme_override_2',
+        )
 
     # 2e. Disable Flutter internal splash (rendered natively in ArkUI), remove swipe-back haptic, add [EP_BRIDGE] + JS command bridge
     src = replace_once(
