@@ -36,14 +36,30 @@ if [ "${SKIP_INSTALL:-0}" = "1" ]; then
   exit 0
 fi
 
-INSTALL_LOG="$(mktemp)"
-trap 'rm -f "${INSTALL_LOG}"' EXIT
-
-/Users/jin/HarmonySign/install_hap.sh "${UNSIGNED_HAP}" | tee "${INSTALL_LOG}"
-
-if ! grep -q "install bundle successfully\." "${INSTALL_LOG}"; then
-  echo "ERROR: hdc install did not report 'install bundle successfully.'" >&2
+HAPSIGN_BIN="${HAPSIGN_BIN:-${HOME}/Library/Application Support/HapSign/cli/v0.2.0-rc.2/external-toolchain/HapSign-CLI-ExternalToolchain/hapsign-cli}"
+if [ ! -x "${HAPSIGN_BIN}" ]; then
+  echo "ERROR: hapsign-cli not found at ${HAPSIGN_BIN}" >&2
   exit 1
 fi
 
-echo "SUCCESS: HAP built, signed, and installed."
+HDC_BIN="${HDC_BIN:-$(command -v hdc || echo "${DEVECO_HOME}/sdk/default/openharmony/toolchains/hdc")}"
+SERIAL="${HDC_SERIAL:-}"
+if [ -z "${SERIAL}" ]; then
+  SERIAL="$("${HDC_BIN}" list targets 2>/dev/null | grep -v '\[Empty\]' | grep -v '^$' | head -n 1 | tr -d '\r' || true)"
+fi
+if [ -z "${SERIAL}" ]; then
+  echo "ERROR: No connected HarmonyOS device found. Run 'hdc tconn <ip:port>' or pass HDC_SERIAL=<serial>." >&2
+  exit 1
+fi
+
+OUT_HAP="${HOME}/Library/Application Support/HapSign/signed_haps/EnglishPod-v1.0.2-b3-sync-com.jin.englishpod-unsigned_signed.hap"
+
+"${HAPSIGN_BIN}" deploy \
+  --hap "${UNSIGNED_HAP}" \
+  --bundle-name "com.jin.englishpod" \
+  --serial "${SERIAL}" \
+  --output "${OUT_HAP}" \
+  --overwrite-output \
+  --json
+
+echo "SUCCESS: com.jin.englishpod HAP built, signed via hapsign-cli, and installed to ${SERIAL}."
