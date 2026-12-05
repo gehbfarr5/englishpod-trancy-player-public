@@ -79,7 +79,7 @@ export const CLOUD_FUNCTION_NAMES = {
 } as const;
 
 /** 单次云函数调用的超时时间（毫秒）。 */
-export const CLOUD_CALL_TIMEOUT_MS = 8000;
+export const CLOUD_CALL_TIMEOUT_MS = 15000;
 
 /** 云函数调用失败时的最大重试次数（不含首次调用）。 */
 export const CLOUD_CALL_MAX_RETRIES = 2;
@@ -101,4 +101,4 @@ export const LESSON_INDEX_PAGE_SIZE = 335;
  * - `false`：关闭多设备同步（隐藏顶部同步状态点与弹窗入口，不初始化同步引擎、不触发云端同步请求）；
  * - `true` ：开启多设备同步。
  */
-export const ENABLE_MULTI_DEVICE_SYNC: boolean = false;
+export const ENABLE_MULTI_DEVICE_SYNC: boolean = true;

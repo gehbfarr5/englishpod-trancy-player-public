@@ -16,6 +16,8 @@ import {
   PairingStatusResult,
   PairingTicket,
   SyncApiError,
+  SyncBidirectionalRequest,
+  SyncBidirectionalResult,
   SyncDeviceSummary,
   SyncPlatform,
   SyncPullResult,
@@ -192,6 +194,18 @@ export class WechatSyncTransport implements SyncTransport {
         deviceName: params.deviceName,
         platform: params.platform,
       },
+    });
+  }
+
+  sync(params: {
+    token: string;
+    payload: SyncBidirectionalRequest;
+  }): Promise<SyncBidirectionalResult> {
+    return this.request<SyncBidirectionalResult>({
+      method: 'POST',
+      path: '/api/sync/v1/sync',
+      token: params.token,
+      body: params.payload,
     });
   }
 
