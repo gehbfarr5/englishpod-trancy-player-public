@@ -242,6 +242,25 @@ private final class EpQrScannerViewController: UIViewController, AVCaptureMetada
           result(self.lastConfirmedIsDark)
         }
 
+      case "syncThemeOverride":
+        let args = call.arguments as? [String: Any]
+        let pref = (args?["preference"] as? String) ?? "system"
+        DispatchQueue.main.async {
+          let style: UIUserInterfaceStyle
+          switch pref {
+          case "dark":
+            style = .dark
+          case "light":
+            style = .light
+          default:
+            style = .unspecified
+          }
+          if let window = self.activeKeyWindow() {
+            window.overrideUserInterfaceStyle = style
+          }
+        }
+        result(true)
+
       default:
         result(FlutterMethodNotImplemented)
       }
