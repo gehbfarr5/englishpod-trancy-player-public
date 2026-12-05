@@ -4863,13 +4863,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prevState = _appLifecycleState;
     _appLifecycleState = state;
     _syncKeepScreenOn(force: state == AppLifecycleState.resumed);
     if (_useWeb && state != AppLifecycleState.resumed) unawaited(_web?.checkpoint());
     if (state != AppLifecycleState.resumed) {
-      unawaited(_syncEngine?.flushPending().catchError((_) {}));
+      // Only flush & pause realtime once when leaving resumed state (avoids 3x duplicate flush on inactive->hidden->paused).
+      if (prevState == AppLifecycleState.resumed) {
+        _syncEngine?.stopRealtime();
+        unawaited(_syncEngine?.flushPending().catchError((_) {}));
+      }
     } else {
       unawaited(_syncSystemAppearanceFromPlatform());
+      _syncEngine?.startRealtime();
       unawaited(_syncEngine?.pullIfDue().catchError((_) {}));
     }
   }
@@ -5239,6 +5245,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
     if (mounted) setState(() {});
     if (engine.isLinked && engine.isConfigured) {
+      engine.startRealtime();
       unawaited(engine.pullIfDue().catchError((_) {}));
     }
   }

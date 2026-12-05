@@ -2,7 +2,7 @@
 
 const String kSyncPairingAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const String kSyncStorageKey = 'ep_sync_state_v1';
-const int kSyncMaxPushBatchLessons = 80;
+const int kSyncMaxPushBatchLessons = 335;
 
 enum SyncStatus {
   unlinked,
@@ -421,15 +421,19 @@ class SyncRejectedConflict {
 }
 
 class SyncPushResponse {
+  final String groupId;
   final int serverTimeMs;
   final int serverSeq;
+  final int devicesRev;
   final List<String> acceptedLessons;
   final List<SyncRejectedConflict> rejectedConflicts;
   final SyncLastOpened? lastOpened;
 
   const SyncPushResponse({
+    this.groupId = '',
     required this.serverTimeMs,
     required this.serverSeq,
+    this.devicesRev = 0,
     required this.acceptedLessons,
     required this.rejectedConflicts,
     this.lastOpened,
@@ -440,8 +444,10 @@ class SyncPushResponse {
     final rawConflicts =
         (json['rejectedConflicts'] as List<dynamic>?) ?? const [];
     return SyncPushResponse(
+      groupId: (json['groupId'] as String?) ?? '',
       serverTimeMs: (json['serverTimeMs'] as num?)?.toInt() ?? 0,
       serverSeq: (json['serverSeq'] as num?)?.toInt() ?? 0,
+      devicesRev: (json['devicesRev'] as num?)?.toInt() ?? 0,
       acceptedLessons: rawAccepted.whereType<String>().toList(),
       rejectedConflicts: rawConflicts
           .whereType<Map<String, dynamic>>()
@@ -455,26 +461,37 @@ class SyncPushResponse {
 }
 
 class SyncPullResponse {
+  final String groupId;
   final int serverTimeMs;
   final int serverSeq;
+  final int devicesRev;
   final bool hasMore;
+  final bool notModified;
+  final String etag;
   final SyncLastOpened? lastOpened;
   final List<SyncLessonDelta> lessons;
 
   const SyncPullResponse({
+    this.groupId = '',
     required this.serverTimeMs,
     required this.serverSeq,
+    this.devicesRev = 0,
     required this.hasMore,
+    this.notModified = false,
+    this.etag = '',
     this.lastOpened,
     required this.lessons,
   });
 
-  factory SyncPullResponse.fromJson(Map<String, dynamic> json) {
+  factory SyncPullResponse.fromJson(Map<String, dynamic> json, {String etag = ''}) {
     final rawLessons = (json['lessons'] as List<dynamic>?) ?? const [];
     return SyncPullResponse(
+      groupId: (json['groupId'] as String?) ?? '',
       serverTimeMs: (json['serverTimeMs'] as num?)?.toInt() ?? 0,
       serverSeq: (json['serverSeq'] as num?)?.toInt() ?? 0,
+      devicesRev: (json['devicesRev'] as num?)?.toInt() ?? 0,
       hasMore: json['hasMore'] == true,
+      etag: etag,
       lastOpened: json['lastOpened'] is Map<String, dynamic>
           ? SyncLastOpened.fromJson(json['lastOpened'] as Map<String, dynamic>)
           : null,
@@ -482,6 +499,131 @@ class SyncPullResponse {
           .whereType<Map<String, dynamic>>()
           .map(SyncLessonDelta.fromJson)
           .toList(),
+    );
+  }
+}
+
+class SyncBidirectionalResponse {
+  final String groupId;
+  final int serverTimeMs;
+  final int serverSeq;
+  final int devicesRev;
+  final bool hasMore;
+  final String etag;
+  final List<String> acceptedLessons;
+  final List<SyncRejectedConflict> rejectedConflicts;
+  final SyncLastOpened? lastOpened;
+  final List<SyncLessonDelta> lessons;
+
+  const SyncBidirectionalResponse({
+    this.groupId = '',
+    required this.serverTimeMs,
+    required this.serverSeq,
+    this.devicesRev = 0,
+    required this.hasMore,
+    this.etag = '',
+    required this.acceptedLessons,
+    required this.rejectedConflicts,
+    this.lastOpened,
+    required this.lessons,
+  });
+
+  factory SyncBidirectionalResponse.fromJson(
+    Map<String, dynamic> json, {
+    String etag = '',
+  }) {
+    final rawAccepted = (json['acceptedLessons'] as List<dynamic>?) ?? const [];
+    final rawConflicts =
+        (json['rejectedConflicts'] as List<dynamic>?) ?? const [];
+    final rawLessons = (json['lessons'] as List<dynamic>?) ?? const [];
+    return SyncBidirectionalResponse(
+      groupId: (json['groupId'] as String?) ?? '',
+      serverTimeMs: (json['serverTimeMs'] as num?)?.toInt() ?? 0,
+      serverSeq: (json['serverSeq'] as num?)?.toInt() ?? 0,
+      devicesRev: (json['devicesRev'] as num?)?.toInt() ?? 0,
+      hasMore: json['hasMore'] == true,
+      etag: etag,
+      acceptedLessons: rawAccepted.whereType<String>().toList(),
+      rejectedConflicts: rawConflicts
+          .whereType<Map<String, dynamic>>()
+          .map(SyncRejectedConflict.fromJson)
+          .toList(),
+      lastOpened: json['lastOpened'] is Map<String, dynamic>
+          ? SyncLastOpened.fromJson(json['lastOpened'] as Map<String, dynamic>)
+          : null,
+      lessons: rawLessons
+          .whereType<Map<String, dynamic>>()
+          .map(SyncLessonDelta.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class SyncHandoffState {
+  final String deviceId;
+  final String deviceName;
+  final String platform;
+  final String lessonId;
+  final String track; // pb | dg
+  final int positionMs;
+  final bool isPlaying;
+  final int updatedAtMs;
+
+  const SyncHandoffState({
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.lessonId,
+    required this.track,
+    required this.positionMs,
+    required this.isPlaying,
+    required this.updatedAtMs,
+  });
+
+  factory SyncHandoffState.fromJson(Map<String, dynamic> json) {
+    return SyncHandoffState(
+      deviceId: (json['deviceId'] as String?) ?? '',
+      deviceName: (json['deviceName'] as String?) ?? '',
+      platform: (json['platform'] as String?) ?? 'web',
+      lessonId: (json['lessonId'] as String?) ?? '',
+      track: (json['track'] as String?) ?? 'pb',
+      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+      isPlaying: json['isPlaying'] == true,
+      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class SyncRealtimeEvent {
+  final String type;
+  final String groupId;
+  final int serverSeq;
+  final int devicesRev;
+  final String sourceDeviceId;
+  final String code;
+  final Map<String, dynamic>? payload;
+
+  const SyncRealtimeEvent({
+    required this.type,
+    this.groupId = '',
+    this.serverSeq = 0,
+    this.devicesRev = 0,
+    this.sourceDeviceId = '',
+    this.code = '',
+    this.payload,
+  });
+
+  factory SyncRealtimeEvent.fromJson(String eventType, Map<String, dynamic> json) {
+    return SyncRealtimeEvent(
+      type: (json['type'] as String?) ?? eventType,
+      groupId: (json['groupId'] as String?) ?? '',
+      serverSeq: (json['serverSeq'] as num?)?.toInt() ?? 0,
+      devicesRev: (json['devicesRev'] as num?)?.toInt() ?? 0,
+      sourceDeviceId: (json['sourceDeviceId'] as String?) ?? '',
+      code: (json['code'] as String?) ?? '',
+      payload: json['payload'] is Map<String, dynamic>
+          ? json['payload'] as Map<String, dynamic>
+          : null,
     );
   }
 }
@@ -494,6 +636,8 @@ class SyncStateSnapshot {
   String platform;
   int lastServerSeq;
   int lastOpenedBaseSeq;
+  int devicesRev;
+  String lastEtag;
   int clockOffsetMs;
   int lastSyncedAtMs;
   Map<String, int> trackBaseSeq;
@@ -509,6 +653,8 @@ class SyncStateSnapshot {
     this.platform = 'web',
     this.lastServerSeq = 0,
     this.lastOpenedBaseSeq = 0,
+    this.devicesRev = 0,
+    this.lastEtag = '',
     this.clockOffsetMs = 0,
     this.lastSyncedAtMs = 0,
     Map<String, int>? trackBaseSeq,
@@ -522,7 +668,7 @@ class SyncStateSnapshot {
   bool get isLinked => groupId.isNotEmpty && deviceToken.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
-        'schema': 1,
+        'schema': 2,
         'groupId': groupId,
         'deviceId': deviceId,
         'deviceToken': deviceToken,
@@ -530,6 +676,8 @@ class SyncStateSnapshot {
         'platform': platform,
         'lastServerSeq': lastServerSeq,
         'lastOpenedBaseSeq': lastOpenedBaseSeq,
+        'devicesRev': devicesRev,
+        if (lastEtag.isNotEmpty) 'lastEtag': lastEtag,
         'clockOffsetMs': clockOffsetMs,
         'lastSyncedAtMs': lastSyncedAtMs,
         'trackBaseSeq': trackBaseSeq,
@@ -576,6 +724,8 @@ class SyncStateSnapshot {
       platform: (json['platform'] as String?) ?? 'web',
       lastServerSeq: (json['lastServerSeq'] as num?)?.toInt() ?? 0,
       lastOpenedBaseSeq: (json['lastOpenedBaseSeq'] as num?)?.toInt() ?? 0,
+      devicesRev: (json['devicesRev'] as num?)?.toInt() ?? 0,
+      lastEtag: (json['lastEtag'] as String?) ?? '',
       clockOffsetMs: (json['clockOffsetMs'] as num?)?.toInt() ?? 0,
       lastSyncedAtMs: (json['lastSyncedAtMs'] as num?)?.toInt() ?? 0,
       trackBaseSeq: trackSeq,

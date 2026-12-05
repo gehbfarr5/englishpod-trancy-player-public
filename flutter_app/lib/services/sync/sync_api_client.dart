@@ -69,7 +69,57 @@ abstract class SyncApiClient {
   });
 }
 
-class HttpSyncApiClient implements SyncApiClient {
+/// Optional v2.0 protocol extensions supported by [HttpSyncApiClient]:
+/// single-RTT bidirectional sync, ETag/304 conditional pull, long-polling, and handoff.
+abstract class SyncApiClientV2 implements SyncApiClient {
+  Future<SyncBidirectionalResponse> sync({
+    required String bearerToken,
+    required int sinceSeq,
+    required List<SyncLessonDelta> lessons,
+    SyncLastOpened? lastOpened,
+    int? limit,
+  });
+
+  Future<SyncPullResponse> pullConditional({
+    required String bearerToken,
+    required int sinceSeq,
+    String? ifNoneMatch,
+    int? limit,
+    int? waitSeconds,
+  });
+
+  Future<SyncPairingStatus> getPairingStatusLongPoll({
+    required String bearerToken,
+    required String code,
+    int waitSeconds = 20,
+  });
+
+  Future<SyncHandoffState?> setHandoff({
+    required String bearerToken,
+    required String lessonId,
+    required String track,
+    required int positionMs,
+    required bool isPlaying,
+  });
+
+  Future<SyncHandoffState?> getHandoff({
+    required String bearerToken,
+  });
+}
+
+class _HttpJsonResult {
+  final int statusCode;
+  final Map<String, dynamic> body;
+  final String etag;
+
+  const _HttpJsonResult({
+    required this.statusCode,
+    required this.body,
+    required this.etag,
+  });
+}
+
+class HttpSyncApiClient implements SyncApiClientV2 {
   final String baseUrl;
   http.Client? _client;
   final Duration timeout;
@@ -77,7 +127,7 @@ class HttpSyncApiClient implements SyncApiClient {
   HttpSyncApiClient({
     required String baseUrl,
     http.Client? client,
-    this.timeout = const Duration(seconds: 12),
+    this.timeout = const Duration(seconds: 15),
   })  : baseUrl = baseUrl.endsWith('/')
             ? baseUrl.substring(0, baseUrl.length - 1)
             : baseUrl,
@@ -98,40 +148,57 @@ class HttpSyncApiClient implements SyncApiClient {
     return uri.replace(queryParameters: query);
   }
 
-  Map<String, String> _headers({String? bearerToken, bool hasBody = false}) => {
+  Map<String, String> _headers({
+    String? bearerToken,
+    bool hasBody = false,
+    String? ifNoneMatch,
+  }) =>
+      {
+        'Accept': 'application/json',
         if (hasBody) 'Content-Type': 'application/json',
         if (bearerToken != null && bearerToken.isNotEmpty)
           'Authorization': 'Bearer $bearerToken',
+        if (ifNoneMatch != null && ifNoneMatch.isNotEmpty)
+          'If-None-Match': ifNoneMatch,
       };
 
-  Future<Map<String, dynamic>> _request(
+  Future<_HttpJsonResult> _requestRaw(
     String method,
     Uri uri, {
     String? bearerToken,
     Object? body,
+    String? ifNoneMatch,
+    Duration? overrideTimeout,
+    bool allow304 = false,
   }) async {
     final encodedBody = body != null ? jsonEncode(body) : null;
     final headers = _headers(
       bearerToken: bearerToken,
       hasBody: encodedBody != null,
+      ifNoneMatch: ifNoneMatch,
     );
+    final effectiveTimeout = overrideTimeout ?? timeout;
 
     late http.Response resp;
     try {
       final client = _httpClient;
       switch (method) {
         case 'GET':
-          resp = await client.get(uri, headers: headers).timeout(timeout);
+          resp = await client
+              .get(uri, headers: headers)
+              .timeout(effectiveTimeout);
         case 'POST':
           resp = await client
               .post(uri, headers: headers, body: encodedBody)
-              .timeout(timeout);
+              .timeout(effectiveTimeout);
         case 'PATCH':
           resp = await client
               .patch(uri, headers: headers, body: encodedBody)
-              .timeout(timeout);
+              .timeout(effectiveTimeout);
         case 'DELETE':
-          resp = await client.delete(uri, headers: headers).timeout(timeout);
+          resp = await client
+              .delete(uri, headers: headers)
+              .timeout(effectiveTimeout);
         default:
           throw UnsupportedError('Unsupported HTTP method $method');
       }
@@ -140,6 +207,15 @@ class HttpSyncApiClient implements SyncApiClient {
         statusCode: 0,
         code: 'NETWORK_ERROR',
         message: e.toString(),
+      );
+    }
+
+    final etag = resp.headers['etag'] ?? '';
+    if (allow304 && resp.statusCode == 304) {
+      return _HttpJsonResult(
+        statusCode: 304,
+        body: const {},
+        etag: etag,
       );
     }
 
@@ -156,7 +232,11 @@ class HttpSyncApiClient implements SyncApiClient {
     final serverTimeMs = (decoded['serverTimeMs'] as num?)?.toInt() ?? 0;
 
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      return decoded;
+      return _HttpJsonResult(
+        statusCode: resp.statusCode,
+        body: decoded,
+        etag: etag,
+      );
     }
 
     final errMap = decoded['error'] is Map<String, dynamic>
@@ -170,6 +250,23 @@ class HttpSyncApiClient implements SyncApiClient {
       retryAfterSec: (errMap['retryAfterSec'] as num?)?.toInt() ?? 0,
       serverTimeMs: serverTimeMs,
     );
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    Uri uri, {
+    String? bearerToken,
+    Object? body,
+    Duration? overrideTimeout,
+  }) async {
+    final res = await _requestRaw(
+      method,
+      uri,
+      bearerToken: bearerToken,
+      body: body,
+      overrideTimeout: overrideTimeout,
+    );
+    return res.body;
   }
 
   @override
@@ -204,6 +301,26 @@ class HttpSyncApiClient implements SyncApiClient {
   }
 
   @override
+  Future<SyncPairingStatus> getPairingStatusLongPoll({
+    required String bearerToken,
+    required String code,
+    int waitSeconds = 20,
+  }) async {
+    final clamped = waitSeconds.clamp(0, 25);
+    final query = <String, String>{
+      'code': code,
+      if (clamped > 0) 'wait': '$clamped',
+    };
+    final data = await _request(
+      'GET',
+      _endpoint('/pair/status', query),
+      bearerToken: bearerToken,
+      overrideTimeout: Duration(seconds: clamped + 15),
+    );
+    return SyncPairingStatus.fromJson(data);
+  }
+
+  @override
   Future<SyncClaimResult> claimPairingTicket({
     String? bearerToken,
     required String code,
@@ -221,6 +338,28 @@ class HttpSyncApiClient implements SyncApiClient {
       },
     );
     return SyncClaimResult.fromJson(data);
+  }
+
+  @override
+  Future<SyncBidirectionalResponse> sync({
+    required String bearerToken,
+    required int sinceSeq,
+    required List<SyncLessonDelta> lessons,
+    SyncLastOpened? lastOpened,
+    int? limit,
+  }) async {
+    final res = await _requestRaw(
+      'POST',
+      _endpoint('/sync'),
+      bearerToken: bearerToken,
+      body: {
+        'sinceSeq': sinceSeq,
+        if (limit != null && limit > 0) 'limit': limit,
+        'lessons': lessons.map((l) => l.toPushJson()).toList(),
+        if (lastOpened != null) 'lastOpened': lastOpened.toPushJson(),
+      },
+    );
+    return SyncBidirectionalResponse.fromJson(res.body, etag: res.etag);
   }
 
   @override
@@ -245,13 +384,85 @@ class HttpSyncApiClient implements SyncApiClient {
   Future<SyncPullResponse> pull({
     required String bearerToken,
     required int sinceSeq,
+  }) =>
+      pullConditional(bearerToken: bearerToken, sinceSeq: sinceSeq);
+
+  @override
+  Future<SyncPullResponse> pullConditional({
+    required String bearerToken,
+    required int sinceSeq,
+    String? ifNoneMatch,
+    int? limit,
+    int? waitSeconds,
+  }) async {
+    final query = <String, String>{'since_seq': '$sinceSeq'};
+    if (limit != null && limit > 0) {
+      query['limit'] = '$limit';
+    }
+    Duration? reqTimeout;
+    if (waitSeconds != null && waitSeconds > 0) {
+      final clamped = waitSeconds.clamp(1, 25);
+      query['wait'] = '$clamped';
+      reqTimeout = Duration(seconds: clamped + 15);
+    }
+
+    final res = await _requestRaw(
+      'GET',
+      _endpoint('/sync/pull', query),
+      bearerToken: bearerToken,
+      ifNoneMatch: ifNoneMatch,
+      overrideTimeout: reqTimeout,
+      allow304: true,
+    );
+    if (res.statusCode == 304) {
+      return SyncPullResponse(
+        serverTimeMs: 0,
+        serverSeq: sinceSeq,
+        hasMore: false,
+        notModified: true,
+        etag: res.etag.isNotEmpty ? res.etag : (ifNoneMatch ?? ''),
+        lessons: const [],
+      );
+    }
+    return SyncPullResponse.fromJson(res.body, etag: res.etag);
+  }
+
+  @override
+  Future<SyncHandoffState?> setHandoff({
+    required String bearerToken,
+    required String lessonId,
+    required String track,
+    required int positionMs,
+    required bool isPlaying,
+  }) async {
+    final data = await _request(
+      'POST',
+      _endpoint('/handoff'),
+      bearerToken: bearerToken,
+      body: {
+        'lessonId': lessonId,
+        'track': track,
+        'positionMs': positionMs,
+        'isPlaying': isPlaying,
+      },
+    );
+    return data['handoff'] is Map<String, dynamic>
+        ? SyncHandoffState.fromJson(data['handoff'] as Map<String, dynamic>)
+        : null;
+  }
+
+  @override
+  Future<SyncHandoffState?> getHandoff({
+    required String bearerToken,
   }) async {
     final data = await _request(
       'GET',
-      _endpoint('/sync/pull', {'since_seq': '$sinceSeq'}),
+      _endpoint('/handoff'),
       bearerToken: bearerToken,
     );
-    return SyncPullResponse.fromJson(data);
+    return data['handoff'] is Map<String, dynamic>
+        ? SyncHandoffState.fromJson(data['handoff'] as Map<String, dynamic>)
+        : null;
   }
 
   @override

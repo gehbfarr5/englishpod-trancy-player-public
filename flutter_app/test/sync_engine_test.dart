@@ -290,7 +290,8 @@ void main() {
     await engine.claimPairingCode('K7M9-P2XR');
     expect(engine.isLinked, isTrue);
     expect(engine.status, SyncStatus.synced);
-    expect(api.pushBatchSizes, [80, 15]);
+    // v2.0 raises single-batch cap to 335 lessons (eliminates 5-RTT chunking).
+    expect(api.pushBatchSizes, [95]);
     expect(api.pullCalls, 1);
 
     // Monotonic completion preserved & remote 0110 merged.
