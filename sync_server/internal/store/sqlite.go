@@ -429,6 +429,15 @@ func (s *Store) CreatePairingTicket(
 		deviceID = existing.DeviceID
 	}
 
+	// Replace only this issuer's outstanding tickets in the same transaction.
+	// Keep consumed tickets intact so existing status/replay semantics are preserved.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE pairing_tickets SET expires_at_ms = ?
+		WHERE created_by = ? AND consumed_at_ms IS NULL AND expires_at_ms > ?`,
+		nowMs, deviceID, nowMs); err != nil {
+		return nil, fmt.Errorf("expire previous pairing tickets: %w", err)
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pairing_tickets (code_hash, group_id, created_by, created_at_ms, expires_at_ms)
 		VALUES (?, ?, ?, ?, ?)`,
