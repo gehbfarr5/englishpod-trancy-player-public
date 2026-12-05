@@ -78,21 +78,6 @@
           }
         ]
       }
-    ],
-    "extensionAbilities": [
-      {
-        "name": "StudyFormAbility",
-        "srcEntry": "./ets/formability/StudyFormAbility.ets",
-        "label": "$string:StudyFormAbility_label",
-        "description": "$string:StudyFormAbility_desc",
-        "type": "form",
-        "metadata": [
-          {
-            "name": "ohos.extension.form",
-            "resource": "$profile:form_config"
-          }
-        ]
-      }
     ]
   }
 }
