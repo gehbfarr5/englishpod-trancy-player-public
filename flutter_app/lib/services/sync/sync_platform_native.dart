@@ -32,9 +32,29 @@ String defaultSyncDeviceName(String platform) {
     case 'ipad':
       return 'iPad';
     case 'android':
-      return 'Android';
+      return 'Android device';
     default:
       return 'EnglishPod Device';
+  }
+}
+
+/// Optional host adapter: only a user-readable model, never serials or IDs.
+Future<String> resolveSyncDeviceName(String platform) async {
+  final fallback = defaultSyncDeviceName(platform);
+  try {
+    final name = await _qrScannerChannel.invokeMethod<String>('deviceDisplayName');
+    return sanitizeSyncDisplayName(name, fallback);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+Future<bool> detectSyncQrCapability() async {
+  try {
+    return await _qrScannerChannel.invokeMethod<bool>('supportsQrScan') ?? false;
+  } catch (_) {
+    // Legacy hosts retain their established scanner bridge until upgraded.
+    return Platform.isIOS || Platform.isAndroid;
   }
 }
 

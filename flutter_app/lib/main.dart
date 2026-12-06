@@ -4920,11 +4920,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       // Only flush & pause realtime once when leaving resumed state (avoids 3x duplicate flush on inactive->hidden->paused).
       if (prevState == AppLifecycleState.resumed) {
         _syncEngine?.stopRealtime();
+        _syncEngine?.stopPairingPoll();
         unawaited(_syncEngine?.flushPending().catchError((_) {}));
       }
     } else {
       unawaited(_syncSystemAppearanceFromPlatform());
       _syncEngine?.startRealtime();
+      _syncEngine?.startPairingPoll();
       unawaited(_syncEngine?.pullIfDue().catchError((_) {}));
     }
   }
@@ -5270,7 +5272,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         bridge: bridge,
         baseUrl: baseUrl,
         platform: platform,
-        defaultDeviceName: defaultSyncDeviceName(platform),
+        defaultDeviceName: await resolveSyncDeviceName(platform),
       );
       _ownsSyncEngine = true;
     }
@@ -5390,13 +5392,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         .where((r) => r.isCompleted || (!_useWeb && r.progressPct >= 95))
         .length;
     final totalCount = _lessons.length;
+    final canScan = widget.qrScanner != null || await detectSyncQrCapability();
+    if (!mounted) return;
     await showProgressSyncModal(
       context: context,
       engine: _syncEngine!,
       tokens: _syncTokensFor(p),
       completedCount: completedCount,
       totalCount: totalCount,
-      onScanQr: syncIsWeb
+      onScanQr: !canScan || syncIsWeb
           ? null
           : (widget.qrScanner ??
               (ctx) => _scanQrWithPermissionFeedback(ctx, p)),

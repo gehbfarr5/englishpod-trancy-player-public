@@ -61,19 +61,20 @@ export function detectWechatDeviceName(): string {
   try {
     if (typeof wx !== 'undefined' && typeof wx.getDeviceInfo === 'function') {
       const info = wx.getDeviceInfo();
-      const brand = typeof info?.brand === 'string' ? info.brand.trim() : '';
-      const model = typeof info?.model === 'string' ? info.model.trim() : '';
+      const clean = (value: unknown): string => typeof value === 'string' && !['unknown','undefined','null'].includes(value.trim().toLowerCase()) ? value.trim() : '';
+      const brand = clean(info?.brand);
+      const model = clean(info?.model);
       const combined = model && brand && !model.toLowerCase().startsWith(brand.toLowerCase())
         ? `${brand} ${model}`
         : model || brand;
       if (combined) {
-        return sanitizeDeviceName(combined, '微信小程序');
+        return sanitizeDeviceName(combined, 'WeChat Mini Program');
       }
     }
   } catch {
     // 降级兜底
   }
-  return '微信小程序';
+  return 'WeChat Mini Program';
 }
 
 function defaultWxCallFunction(args: {

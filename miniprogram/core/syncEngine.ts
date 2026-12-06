@@ -81,6 +81,7 @@ export class SyncEngine {
   private remoteChecked = false;
   private pairCommandActive = false;
   private pairPollInFlight = false;
+  private manualSyncInFlight: Promise<boolean> | null = null;
   private ticketStatus: SyncEngineSnapshot['ticketStatus'] = null;
   private lastClaimedDevice: SyncEngineSnapshot['lastClaimedDevice'] = null;
   private errorMessage = '';
@@ -103,7 +104,7 @@ export class SyncEngine {
     this.kv = options.kv;
     this.transport = options.transport;
     this.bridge = options.bridge;
-    this.defaultDeviceName = sanitizeDeviceName(options.defaultDeviceName ?? '微信小程序');
+    this.defaultDeviceName = sanitizeDeviceName(options.defaultDeviceName ?? 'WeChat Mini Program');
     this.now = options.now ?? (() => Date.now());
     this.setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle));
@@ -463,7 +464,14 @@ export class SyncEngine {
     this.scheduleDebouncedSync();
   }
 
-  async syncNow(): Promise<boolean> {
+  syncNow(): Promise<boolean> {
+    if (this.manualSyncInFlight) return this.manualSyncInFlight;
+    const pending = this.runManualSync().finally(() => { this.manualSyncInFlight = null; });
+    this.manualSyncInFlight = pending;
+    return pending;
+  }
+
+  private async runManualSync(): Promise<boolean> {
     if (!this.initialized) {
       this.init();
     }
@@ -666,6 +674,7 @@ export class SyncEngine {
       this.lastPullCheckMs = this.now();
       this.savePersistedState();
       this.remoteChecked = true;
+      if (this.pairOutcome === 'syncPending' && this.status === 'synced') this.pairOutcome = 'completed';
       this.emit();
     } catch (err) {
       this.handleTransportFailure(err);
@@ -1042,7 +1051,7 @@ export class SyncEngine {
 
   private schedulePairingPoll(): void {
     this.cancelPairingPoll();
-    if (!this.activeTicket || this.ticketStatus !== 'pending' || !this.state.deviceToken) {
+    if (!this.foreground || !this.activeTicket || this.ticketStatus !== 'pending' || !this.state.deviceToken) {
       return;
     }
     this.pollTimer = this.setTimerFn(() => {

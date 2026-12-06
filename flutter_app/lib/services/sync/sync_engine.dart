@@ -26,6 +26,7 @@ class SyncEngine extends ChangeNotifier {
   SyncPairingStatus? _lastPairingStatus;
   String? _statusMessage;
   String? _errorMessage;
+  String? _errorCode;
 
   Timer? _seekDebounceTimer;
   Timer? _pairingPollTimer;
@@ -66,6 +67,8 @@ class SyncEngine extends ChangeNotifier {
   SyncPairingTicket? get activeTicket => _activeTicket;
   SyncPairOutcome get pairOutcome => _pairOutcome;
   bool get remoteChecked => _remoteChecked;
+  int get pendingCount => _state.dirtyLessons.length + (_state.dirtyLastOpened != null ? 1 : 0);
+  String? get errorCode => _errorCode;
   bool get pairCommandActive => _pairCommandActive;
   int get pairingRemainingMs => (_activeTicket?.expiresAtMs ?? 0) > _calibratedNowMs ? _activeTicket!.expiresAtMs - _calibratedNowMs : 0;
   SyncPairingStatus? get lastPairingStatus => _lastPairingStatus;
@@ -153,6 +156,7 @@ class SyncEngine extends ChangeNotifier {
 
   Future<SyncPairingTicket> _createPairingCode() async {
     _errorMessage = null;
+    _errorCode = null;
     _pairOutcome = SyncPairOutcome.none;
     _lastPairingStatus = null;
     final devName = deviceName;
@@ -290,7 +294,7 @@ class SyncEngine extends ChangeNotifier {
 
   void startPairingPoll() {
     stopPairingPoll();
-    if (_activeTicket == null || !_state.isLinked) return;
+    if (_activeTicket == null || !_state.isLinked || _lastPairingStatus?.status == 'expired') return;
     if (apiClient is SyncApiClientV2) {
       _pairingLongPollActive = true;
       unawaited(_runPairingLongPollLoop(_pairPollGeneration));
@@ -327,6 +331,7 @@ class SyncEngine extends ChangeNotifier {
           return;
         }
       } on SyncApiException catch (e) {
+        if (generation != _pairPollGeneration) return;
         if (e.code == 'DEVICE_REVOKED') {
           await _handleRevoked();
           return;
@@ -428,6 +433,7 @@ class SyncEngine extends ChangeNotifier {
     _pairOutcome = SyncPairOutcome.none;
 
     _errorMessage = null;
+    _errorCode = null;
     stopPairingPoll();
     _status = SyncStatus.syncing;
     _safeNotify();
@@ -436,13 +442,14 @@ class SyncEngine extends ChangeNotifier {
       final SyncClaimResult res;
       final api = apiClient;
       if (api is SyncPairingConsentApi) {
-        final inspected = await api.inspectPairingCode(bearerToken: wasLinked ? prevToken : null, code: code);
+        final consentApi = api as SyncPairingConsentApi;
+        final inspected = await consentApi.inspectPairingCode(bearerToken: wasLinked ? prevToken : null, code: code);
         if (inspected.kind == SyncPairKind.mergeRequired) {
           if (confirmMerge == null || !await confirmMerge()) {
             throw const SyncApiException(statusCode: 409, code: 'PAIR_CANCELLED', message: 'Pairing cancelled.');
           }
         }
-        res = await api.claimInspectedPairingTicket(
+        res = await consentApi.claimInspectedPairingTicket(
           bearerToken: wasLinked ? prevToken : null, code: code,
           deviceName: deviceName, platform: platform,
           confirmation: inspected.confirmation,
@@ -513,6 +520,7 @@ class SyncEngine extends ChangeNotifier {
         _status = wasLinked ? prevStatus : SyncStatus.unlinked;
         if (_activeTicket != null && _state.isLinked) startPairingPoll();
       }
+      _errorCode = e is SyncApiException ? e.code : 'UNKNOWN_ERROR';
       _errorMessage = e is SyncApiException && e.code == 'PAIR_CANCELLED' ? null : _friendlyError(e);
       _safeNotify();
       rethrow;
@@ -768,6 +776,7 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> _executeSyncPass({required bool forcePull}) async {
+    _errorCode = null;
     _errorMessage = null;
     _status = SyncStatus.syncing;
     _safeNotify();
@@ -884,6 +893,10 @@ class SyncEngine extends ChangeNotifier {
           : SyncStatus.synced;
       await _persistState();
       if (forcePull) _remoteChecked = true;
+      if (_pairOutcome == SyncPairOutcome.syncPending && _remoteChecked && _status == SyncStatus.synced) {
+        _pairOutcome = SyncPairOutcome.completed;
+        _statusMessage = 'Your progress is up to date.';
+      }
       _safeNotify();
     } on SyncApiException catch (e) {
       if (e.code == 'DEVICE_REVOKED' || e.code == 'UNAUTHORIZED') {
@@ -894,12 +907,14 @@ class SyncEngine extends ChangeNotifier {
       _status = e.code == 'NETWORK_ERROR'
           ? SyncStatus.pendingOffline
           : SyncStatus.error;
+      _errorCode = e.code;
       _errorMessage = _friendlyError(e);
       await _persistState();
       _safeNotify();
       rethrow;
     } catch (e) {
       _status = SyncStatus.pendingOffline;
+      _errorCode = 'UNKNOWN_ERROR';
       _errorMessage = _friendlyError(e);
       await _persistState();
       _safeNotify();
@@ -1079,6 +1094,7 @@ class SyncEngine extends ChangeNotifier {
     _activeHandoff = null;
     _pairOutcome = SyncPairOutcome.none;
     _remoteChecked = false;
+    _errorCode = null;
     _errorMessage = null;
     _statusMessage = message;
     _state = SyncStateSnapshot(

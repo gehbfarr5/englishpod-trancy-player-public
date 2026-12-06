@@ -1,0 +1,60 @@
+// EP-SYNC-UX-001 presentation projection. No widgets or animation dependencies.
+import 'sync_engine.dart';
+import 'sync_models.dart';
+
+enum SyncRelation { localOnly, unknown, linked, revoked }
+enum SyncFreshness { localOnly, unknown, checking, upToDate, pending, offline, error }
+
+String syncPlatformIcon(String platform) => switch (platform) {
+  'ios' || 'ipad' => 'apple',
+  'android' => 'android',
+  'harmonyos' => 'harmonyos',
+  'wechat' => 'miniprogram',
+  _ => 'web',
+};
+
+class SyncPresentation {
+  final SyncRelation relation;
+  final SyncFreshness freshness;
+  final SyncPairOutcome pairingOutcome;
+  final List<SyncDeviceSummary> devices;
+  final bool canScanQr;
+  final bool pairingBusy;
+  final int pendingCount;
+  final int lastSuccessfulSyncAtMs;
+  final int pairingRemainingMs;
+  final String? errorCode;
+  final SyncPairingTicket? actionableTicket;
+  const SyncPresentation({
+    required this.relation, required this.freshness, required this.pairingOutcome,
+    required this.devices, required this.canScanQr, required this.pairingBusy,
+    required this.pendingCount, required this.lastSuccessfulSyncAtMs,
+    required this.pairingRemainingMs, this.errorCode, this.actionableTicket,
+  });
+  factory SyncPresentation.fromEngine(SyncEngine engine, {required bool canScanQr}) {
+    final devices = engine.devices.toList()..sort((a,b) {
+      if (a.isCurrent != b.isCurrent) return a.isCurrent ? -1 : 1;
+      final c = b.lastSeenAtMs.compareTo(a.lastSeenAtMs);
+      return c != 0 ? c : a.deviceId.compareTo(b.deviceId);
+    });
+    final relation = engine.status == SyncStatus.revoked ? SyncRelation.revoked
+        : !engine.isLinked ? SyncRelation.localOnly
+        : devices.isEmpty ? SyncRelation.unknown
+        : engine.hasLinkedPeers ? SyncRelation.linked : SyncRelation.localOnly;
+    final freshness = !engine.isLinked ? SyncFreshness.localOnly
+        : switch (engine.status) {
+          SyncStatus.syncing => SyncFreshness.checking,
+          SyncStatus.error => SyncFreshness.error,
+          SyncStatus.pendingOffline => engine.pendingCount > 0 ? SyncFreshness.pending : SyncFreshness.offline,
+          SyncStatus.synced => engine.pendingCount > 0 ? SyncFreshness.pending : engine.remoteChecked ? SyncFreshness.upToDate : SyncFreshness.unknown,
+          _ => SyncFreshness.unknown,
+        };
+    return SyncPresentation(
+      relation: relation, freshness: freshness, pairingOutcome: engine.pairOutcome,
+      devices: List.unmodifiable(devices), canScanQr: canScanQr, pairingBusy: engine.pairCommandActive,
+      pendingCount: engine.pendingCount, lastSuccessfulSyncAtMs: engine.lastSyncedAtMs,
+      pairingRemainingMs: engine.pairingRemainingMs, errorCode: engine.errorCode,
+      actionableTicket: engine.pairingRemainingMs > 0 && engine.lastPairingStatus?.status != 'expired' ? engine.activeTicket : null,
+    );
+  }
+}

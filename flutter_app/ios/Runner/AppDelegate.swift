@@ -190,6 +190,10 @@ private final class EpQrScannerViewController: UIViewController, AVCaptureMetada
         DispatchQueue.main.async {
           self.handleScanQrCode(result: result)
         }
+      } else if call.method == "supportsQrScan" {
+        result(AVCaptureDevice.default(for: .video) != nil)
+      } else if call.method == "deviceDisplayName" {
+        result(UIDevice.current.model)
       } else {
         result(FlutterMethodNotImplemented)
       }

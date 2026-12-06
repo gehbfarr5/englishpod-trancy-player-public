@@ -22,6 +22,7 @@ import {
   SyncKeyValuePort,
   SyncTransport,
 } from '../core/syncModels';
+import { projectSyncPresentation, SyncPresentation } from '../core/syncPresentation';
 import { AudioTrackKey } from '../core/types';
 import { playbackSession } from './playbackSession';
 import { JournalChangeEvent, ProgressJournal, progressJournal } from './progressJournal';
@@ -109,6 +110,10 @@ export class SyncService {
 
   getSnapshot(): SyncEngineSnapshot {
     return this.engine.getSnapshot();
+  }
+
+  getPresentation(): SyncPresentation {
+    return projectSyncPresentation(this.engine.getSnapshot(), typeof wx !== 'undefined' && typeof wx.scanCode === 'function');
   }
 
   subscribe(listener: (snapshot: SyncEngineSnapshot) => void): () => void {

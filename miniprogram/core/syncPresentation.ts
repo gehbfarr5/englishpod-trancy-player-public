@@ -1,0 +1,44 @@
+// EP-SYNC-UX-001 presentation projection. No platform or animation dependencies.
+import { PairingTicket, PairOutcome, SyncDeviceSummary, SyncEngineSnapshot } from './syncModels';
+
+export type SyncRelation = 'localOnly' | 'unknown' | 'linked' | 'revoked';
+export type SyncFreshness = 'localOnly' | 'unknown' | 'checking' | 'upToDate' | 'pending' | 'offline' | 'error';
+
+export function syncPlatformIcon(platform: string): string {
+  switch (platform) {
+    case 'ios': case 'ipad': return 'apple';
+    case 'android': return 'android';
+    case 'harmonyos': return 'harmonyos';
+    case 'wechat': return 'miniprogram';
+    default: return 'web';
+  }
+}
+export interface SyncPresentation {
+  readonly relation: SyncRelation;
+  readonly freshness: SyncFreshness;
+  readonly pairingOutcome: PairOutcome;
+  readonly devices: readonly SyncDeviceSummary[];
+  readonly canScanQr: boolean;
+  readonly pendingCount: number;
+  readonly lastSuccessfulSyncAtMs: number;
+  readonly pairingRemainingMs: number;
+  readonly errorCode: string;
+  readonly actionableTicket: PairingTicket | null;
+}
+export function projectSyncPresentation(snapshot: SyncEngineSnapshot, canScanQr: boolean): SyncPresentation {
+  const devices = [...snapshot.devices].sort((a,b) => Number(b.isCurrent) - Number(a.isCurrent)
+    || b.lastSeenAtMs - a.lastSeenAtMs || a.deviceId.localeCompare(b.deviceId));
+  const relation: SyncRelation = snapshot.revokedNotice ? 'revoked' : !snapshot.linked ? 'localOnly'
+    : devices.length === 0 ? 'unknown' : snapshot.hasLinkedPeers ? 'linked' : 'localOnly';
+  const freshness: SyncFreshness = !snapshot.linked ? 'localOnly'
+    : snapshot.status === 'syncing' ? 'checking' : snapshot.status === 'error' ? 'error'
+    : snapshot.status === 'offline' ? (snapshot.pendingCount ? 'pending' : 'offline')
+    : snapshot.pendingCount ? 'pending' : snapshot.status === 'synced' && snapshot.remoteChecked ? 'upToDate' : 'unknown';
+  const remaining = snapshot.pairingRemainingMs ?? 0;
+  return {
+    relation, freshness, pairingOutcome: snapshot.pairOutcome ?? 'none', devices, canScanQr,
+    pendingCount: snapshot.pendingCount, lastSuccessfulSyncAtMs: snapshot.lastSyncedAtMs,
+    pairingRemainingMs: remaining, errorCode: snapshot.errorCode,
+    actionableTicket: snapshot.ticketStatus === 'pending' && remaining > 0 ? snapshot.activeTicket : null,
+  };
+}

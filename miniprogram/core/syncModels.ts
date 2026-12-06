@@ -401,7 +401,7 @@ export function buildQrPayload(code: string): string {
 }
 
 /** 清理设备名称：剥离控制字符和 HTML 符号，压缩空白并截断至 32 个字符。 */
-export function sanitizeDeviceName(raw: string, fallback = '微信小程序'): string {
+export function sanitizeDeviceName(raw: string, fallback = 'WeChat Mini Program'): string {
   if (typeof raw !== 'string') {
     return fallback;
   }
@@ -424,7 +424,7 @@ export function sanitizeDeviceName(raw: string, fallback = '微信小程序'): s
   return Array.from(collapsed).slice(0, 32).join('').trim() || fallback;
 }
 
-export function createEmptyPersistedState(defaultDeviceName = '微信小程序'): PersistedSyncState {
+export function createEmptyPersistedState(defaultDeviceName = 'WeChat Mini Program'): PersistedSyncState {
   return {
     schemaVersion: SYNC_SCHEMA_VERSION,
     groupId: '',
