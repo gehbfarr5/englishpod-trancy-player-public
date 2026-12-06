@@ -274,7 +274,8 @@ Component({
         this.clearCountdownTimer();
       }
 
-      if (!hasLinkedPeers && this.data.manualFeedback !== 'idle') {
+      if ((!hasLinkedPeers && this.data.manualFeedback !== 'idle') ||
+          (this.data.manualFeedback === 'success' && projectSyncPresentation(snap,false).freshness !== 'upToDate')) {
         const rt = getModalRuntime(this);
         rt.manualGeneration++;
         if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);

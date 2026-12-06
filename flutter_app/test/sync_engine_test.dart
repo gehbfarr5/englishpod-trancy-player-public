@@ -212,6 +212,10 @@ void main() {
     expect(identical(first, duplicate), isTrue);
     expect(await first, ManualSyncResult.success);
     expect(api.pullCalls, before + 1);
+    api.nextPullResult = SyncPullResponse(serverTimeMs:api.serverTimeMs,serverSeq:api.serverSeq,hasMore:true,lessons:const []);
+    expect(await engine.manualSyncNow(), ManualSyncResult.error);
+    expect(engine.remoteChecked, isFalse);
+    api.nextPullResult = null;
     api.nextError = const SyncApiException(statusCode:503, code:'NETWORK_ERROR', message:'offline');
     expect(await engine.manualSyncNow(), ManualSyncResult.offline);
     api.nextError = const SyncApiException(statusCode:401, code:'DEVICE_REVOKED', message:'revoked');

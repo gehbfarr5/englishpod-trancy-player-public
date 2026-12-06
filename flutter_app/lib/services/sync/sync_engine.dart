@@ -764,7 +764,7 @@ class SyncEngine extends ChangeNotifier {
       }
       if (_disposed || !_state.isLinked) return ManualSyncResult.disconnected;
       if (generation != _membershipGeneration || _pairMutationInProgress) return ManualSyncResult.unavailable;
-      if (_status == SyncStatus.error) return ManualSyncResult.error;
+      if (_status == SyncStatus.error || _errorCode == 'UNKNOWN_ERROR') return ManualSyncResult.error;
       if (_errorCode == 'NETWORK_ERROR') return ManualSyncResult.offline;
       if (pendingCount > 0) return ManualSyncResult.pending;
       if (_status == SyncStatus.pendingOffline) return ManualSyncResult.offline;
@@ -1171,6 +1171,10 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> revokeDevice(String targetDeviceId) async {
+    // Serialize an explicitly confirmed membership mutation with a real
+    // manual refresh, never with the purely visual success hold.
+    final manual = _manualSyncInFlight;
+    if (manual != null) await manual;
     if (!_state.isLinked) return;
     try {
       final serverTimeMs = await apiClient.revokeDevice(
@@ -1184,6 +1188,7 @@ class SyncEngine extends ChangeNotifier {
           message: '已退出同步组，本地学习进度完整保留',
         );
       } else {
+        _membershipGeneration++;
         _state.devices = _state.devices
             .where((d) => d.deviceId != targetDeviceId)
             .toList();

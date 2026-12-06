@@ -1172,6 +1172,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               key: const ValueKey('sync_now_btn'),
               onAction: _handleSyncNow,
               running: presentation.manualSyncActive,
+              successValid: freshness == SyncFreshness.upToDate,
               enabled: !_busy && !presentation.pairingBusy,
               desktop: !widget.isMobileSheet && MediaQuery.sizeOf(context).width >= 600,
               surface: t.surfaceInset, border: t.border,

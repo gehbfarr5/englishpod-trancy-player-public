@@ -644,6 +644,8 @@ export class SyncEngine {
     if (!this.initialized) {
       this.init();
     }
+    const manual = this.manualSyncInFlight;
+    if (manual) await manual;
     if (!this.isLinked() || !deviceId) {
       return false;
     }
@@ -658,6 +660,7 @@ export class SyncEngine {
         deviceId,
       });
       this.recordClockOffset(res.serverTimeMs);
+      this.membershipGeneration++;
       this.state.devices = this.state.devices.filter((d) => d.deviceId !== deviceId);
       this.savePersistedState();
       this.emit();
@@ -672,6 +675,8 @@ export class SyncEngine {
     if (!this.initialized) {
       this.init();
     }
+    const manual = this.manualSyncInFlight;
+    if (manual) await manual;
     const token = this.state.deviceToken;
     this.clearDebounce();
     this.cancelPairingPoll();
@@ -1012,6 +1017,7 @@ export class SyncEngine {
     let latestLastOpened: SyncPullResult['lastOpened'] = null;
     let finalServerSeq = cursor;
     let finalServerTimeMs = this.now();
+    let complete = false;
 
     for (let guard = 0; guard < 20; guard += 1) {
       const res = await this.transport.pull({
@@ -1041,11 +1047,14 @@ export class SyncEngine {
         this.state.lastOpenedSeq = Math.max(this.state.lastOpenedSeq, res.lastOpened.seq);
       }
 
-      if (!res.hasMore || res.serverSeq <= cursor) {
+      if (!res.hasMore) {
+        complete = true;
         break;
       }
+      if (res.serverSeq <= cursor) break;
       cursor = res.serverSeq;
     }
+    if (!complete) throw new SyncApiError({status:409,code:'INCOMPLETE_PULL',message:'Remote check incomplete. Retry sync.'});
 
     if (mergedLessons.length > 0 || latestLastOpened) {
       this.bridge.applyRemoteSync({

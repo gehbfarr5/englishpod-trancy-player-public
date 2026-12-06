@@ -50,6 +50,7 @@ export function manualSyncSucceeded(ok: boolean, snapshot: SyncEngineSnapshot): 
   return ok && p.relation === 'linked' && p.freshness === 'upToDate' && !p.pairingBusy;
 }
 export function manualSyncStatusLabel(freshness: SyncFreshness, lastSyncedLabel: string, manualActive = false): string {
+  if (manualActive && freshness !== 'checking') return 'Checking…';
   switch (freshness) {
     case 'checking': return 'Syncing…';
     case 'upToDate': return 'Up to date · ' + lastSyncedLabel;

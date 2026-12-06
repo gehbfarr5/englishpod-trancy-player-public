@@ -630,6 +630,9 @@ test('M01 manual sync coalesces repeated calls and rejects stale success after f
   assert.equal(one,two);
   assert.equal(await one,true);
   assert.equal(transport.pullSinceSeqs.length,before+1);
+  transport.pullPages.push({serverSeq:engine.getSnapshot().lastSyncedSeq,hasMore:true,lessons:[],lastOpened:null});
+  assert.equal(await engine.syncNow(),false);
+  assert.equal(engine.getSnapshot().remoteChecked,false);
   transport.failWithNetwork=true;
   assert.equal(await engine.syncNow(),false);
   transport.failWithNetwork=false;

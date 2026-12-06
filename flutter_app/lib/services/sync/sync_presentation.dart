@@ -62,7 +62,7 @@ class SyncPresentation {
         : switch (engine.status) {
           SyncStatus.syncing => SyncFreshness.checking,
           SyncStatus.error => SyncFreshness.error,
-          SyncStatus.pendingOffline => engine.pendingCount > 0 ? SyncFreshness.pending : SyncFreshness.offline,
+          SyncStatus.pendingOffline => engine.errorCode == 'UNKNOWN_ERROR' ? SyncFreshness.error : engine.pendingCount > 0 ? SyncFreshness.pending : SyncFreshness.offline,
           SyncStatus.synced => engine.pendingCount > 0 ? SyncFreshness.pending : engine.remoteChecked ? SyncFreshness.upToDate : SyncFreshness.unknown,
           _ => SyncFreshness.unknown,
         };

@@ -15,12 +15,13 @@ class InlineActionFeedback extends StatefulWidget {
     super.key, required this.onAction, required this.surface,
     required this.border, required this.muted, required this.accent,
     this.running = false, this.enabled = true, this.desktop = false,
+    this.successValid = true,
     this.label = 'Sync now',
   });
 
   final Future<bool> Function() onAction;
   final Color surface, border, muted, accent;
-  final bool running, enabled, desktop;
+  final bool running, enabled, desktop, successValid;
   final String label;
 
   @override
@@ -54,7 +55,8 @@ class _InlineActionFeedbackState extends State<InlineActionFeedback>
   @override
   void didUpdateWidget(covariant InlineActionFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.enabled && oldWidget.enabled) {
+    if ((!widget.enabled && oldWidget.enabled) ||
+        (oldWidget.successValid && !widget.successValid)) {
       _success = false;
       _hold?.cancel();
     }
