@@ -161,6 +161,7 @@ class _InlineActionFeedbackState extends State<InlineActionFeedback>
     final announcement = _phase == _Phase.running ? 'Syncing' : _phase == _Phase.success ? 'Sync complete' : widget.label;
     return Semantics(
       button: true, enabled: widget.enabled, label: announcement,
+      onTap: widget.enabled ? _activate : null,
       liveRegion: _phase == _Phase.success,
       child: InkWell(
         onTap: widget.enabled ? _activate : null,

@@ -5,7 +5,7 @@ import 'sync_models.dart';
 enum SyncRelation { localOnly, unknown, linked, revoked }
 enum SyncFreshness { localOnly, unknown, checking, upToDate, pending, offline, error }
 
-String manualSyncStatusLabel(SyncFreshness freshness, {required bool manualActive, required String lastSyncedLabel}) => switch (freshness) {
+String manualSyncStatusLabel(SyncFreshness freshness, {required bool manualActive, required String lastSyncedLabel}) => manualActive && freshness != SyncFreshness.checking ? 'Checking…' : switch (freshness) {
   SyncFreshness.checking => 'Syncing…',
   SyncFreshness.upToDate => 'Up to date · $lastSyncedLabel',
   SyncFreshness.pending => 'Pending sync',

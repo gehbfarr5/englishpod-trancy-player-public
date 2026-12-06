@@ -234,7 +234,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     // learning-progress synchronization.
     final result = await widget.engine.manualSyncNow();
     if (result == ManualSyncResult.success) {
-      await widget.engine.refreshDevices().catchError((_) {});
+      unawaited(widget.engine.refreshDevices().catchError((_) {}));
       return widget.engine.isLinked && widget.engine.hasLinkedPeers &&
           widget.engine.status == SyncStatus.synced && widget.engine.remoteChecked &&
           widget.engine.pendingCount == 0;
@@ -1118,7 +1118,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final freshness = presentation.freshness;
     final isWarn = freshness == SyncFreshness.pending || freshness == SyncFreshness.offline || freshness == SyncFreshness.error;
     final syncLabel = manualSyncStatusLabel(freshness,
-      manualActive: presentation.manualSyncActive, lastSyncedLabel: lastSyncedLabel);
+      manualActive: presentation.manualSyncActive, lastSyncedLabel: _formatSyncTime(presentation.lastSuccessfulSyncAtMs));
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1403,6 +1403,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   static IconData _platformIcon(String p) =>
       p == 'web' ? Icons.laptop_mac_rounded : Icons.smartphone_rounded;
+
+  static String _formatSyncTime(int tsMs) {
+    if (tsMs <= 0) return 'Never';
+    final seconds = ((DateTime.now().millisecondsSinceEpoch - tsMs) / 1000).floor();
+    if (seconds < 60) return 'Just now';
+    if (seconds < 3600) return '${seconds ~/ 60}m ago';
+    if (seconds < 86400) return '${seconds ~/ 3600}h ago';
+    return '${seconds ~/ 86400}d ago';
+  }
 
   static String _formatRelativeTime(int tsMs) {
     if (tsMs <= 0) return '尚未同步';

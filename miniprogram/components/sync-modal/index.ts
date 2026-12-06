@@ -52,6 +52,15 @@ function getModalRuntime(instance: object): ModalRuntime {
   return rt;
 }
 
+function formatSyncTime(ms: number): string {
+  if (!ms || ms <= 0) return 'Never';
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return 'Just now';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
+  if (sec < 86400) return Math.floor(sec / 3600) + 'h ago';
+  return Math.floor(sec / 86400) + 'd ago';
+}
+
 function formatRelativeTime(ms: number): string {
   if (!ms || ms <= 0) return '尚未同步';
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -150,6 +159,18 @@ Component({
     dragging: false,
   },
 
+  observers: {
+    subView(next: ModalSubView) {
+      if (next !== 'home') {
+        const rt = getModalRuntime(this);
+        rt.manualGeneration++;
+        if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+        rt.feedbackTimer = undefined;
+        if (this.data.manualFeedback !== 'idle') this.setData({ manualFeedback: 'idle' });
+      }
+    },
+  },
+
   lifetimes: {
     detached() {
       this.handleCloseCleanup();
@@ -205,7 +226,7 @@ Component({
 
     computeStatusLabel(snap: SyncEngineSnapshot): string {
       const p = projectSyncPresentation(snap, typeof wx.scanCode === 'function');
-      const label = p.lastSuccessfulSyncAtMs > 0 ? formatRelativeTime(p.lastSuccessfulSyncAtMs) : '';
+      const label = formatSyncTime(p.lastSuccessfulSyncAtMs);
       return manualSyncStatusLabel(p.freshness, label, this.data.manualFeedback === 'running');
     },
 
@@ -473,7 +494,7 @@ Component({
       const generation = ++rt.manualGeneration;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
-      this.setData({ manualFeedback: 'running', errorMessage: '' });
+      this.setData({ manualFeedback: 'running', statusLabel: 'Checking…', errorMessage: '' });
       const visible = () => rt.manualGeneration === generation && this.data.visible &&
         this.data.subView === 'home' && this.data.hasLinkedPeers;
       void (async () => {
@@ -482,7 +503,7 @@ Component({
           const synced = await syncService.syncNow();
           if (synced) {
             // Refresh the device list independently of the learning-progress result.
-            await syncService.refreshDevices().catch(() => []);
+            void syncService.refreshDevices().catch(() => []);
             ok = manualSyncSucceeded(synced, syncService.getSnapshot());
           }
         } catch (_) {}
@@ -491,7 +512,7 @@ Component({
           this.setData({ manualFeedback:'idle' });
           return;
         }
-        this.setData({ manualFeedback: ok ? 'success' : 'idle' });
+        this.setData({ manualFeedback: ok ? 'success' : 'idle', statusLabel: manualSyncStatusLabel(projectSyncPresentation(syncService.getSnapshot(),false).freshness, formatSyncTime(syncService.getSnapshot().lastSyncedAtMs)) });
         if (ok) {
           rt.feedbackTimer = setTimeout(() => {
             if (visible()) this.setData({ manualFeedback:'idle' });

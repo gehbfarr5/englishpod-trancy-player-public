@@ -1016,6 +1016,12 @@ class SyncEngine extends ChangeNotifier {
           : SyncStatus.synced;
       await _persistState();
       if (forcePull) {
+        if (manualSyncActive) {
+          final saved = await kvStore.read(kSyncStorageKey);
+          if (saved != jsonEncode(_state.toJson())) {
+            throw const SyncApiException(statusCode: 500, code: 'SYNC_PERSIST_FAILED', message: 'Sync state could not be saved.');
+          }
+        }
         _remoteChecked = true;
         _completedRemotePasses++;
       }

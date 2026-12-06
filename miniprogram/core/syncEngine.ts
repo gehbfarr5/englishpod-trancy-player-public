@@ -753,7 +753,9 @@ export class SyncEngine {
       this.errorMessage = '';
       this.errorCode = '';
       this.lastPullCheckMs = this.now();
-      this.savePersistedState();
+      if (!this.savePersistedState() && this.manualSyncInFlight) {
+        throw new SyncApiError({status:500,code:'SYNC_PERSIST_FAILED',message:'Sync state could not be saved.'});
+      }
       this.remoteChecked = true;
       this.completedRemotePasses++;
       if (this.pairOutcome === 'syncPending' && this.status === 'synced') this.pairOutcome = 'completed';
@@ -1314,8 +1316,8 @@ export class SyncEngine {
     }
   }
 
-  private savePersistedState(): void {
-    this.kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify(this.state));
+  private savePersistedState(): boolean {
+    return this.kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify(this.state));
   }
 
   private emit(): void {

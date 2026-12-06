@@ -1,5 +1,6 @@
 <view class="inline-action" hover-class="inline-action--hover" bindtap="onAction"
-  role="button" aria-role="button" aria-label="{{phase === 'running' ? 'Syncing' : phase === 'success' ? 'Sync complete' : 'Sync now'}}" aria-disabled="{{!enabled}}">
-  <view class="inline-glyph {{check ? 'inline-glyph--check' : 'inline-glyph--sync'}} {{accent ? 'inline-glyph--accent' : ''}}"
-    style="--ep-inline-transform: rotate({{angle}}deg) scale({{scale}}); --ep-inline-opacity: {{opacity}};" />
+  aria-role="button" aria-label="{{phase === 'running' ? 'Syncing' : phase === 'success' ? 'Sync complete' : 'Sync now'}}" aria-disabled="{{!enabled}}">
+  <view class="inline-rotation inline-rotation--{{angleStep}}">
+    <view class="inline-glyph {{check ? 'inline-glyph--check' : 'inline-glyph--sync'}} {{accent ? 'inline-glyph--accent' : ''}} inline-scale--{{scaleStep}} inline-opacity--{{opacityStep}}" />
+  </view>
 </view>

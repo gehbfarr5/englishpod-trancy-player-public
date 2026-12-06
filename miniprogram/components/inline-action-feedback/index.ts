@@ -2,11 +2,12 @@ import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
 
 interface Frame {
   angle:number; scale:number; opacity:number; check:boolean; accent:boolean;
+  angleStep:number; scaleStep:number; opacityStep:number;
 }
 interface Runtime {
   timer?: ReturnType<typeof setTimeout>; frame:Frame; generation:number;
 }
-const initial = (): Frame => ({angle:0,scale:1,opacity:1,check:false,accent:false});
+const initial = (): Frame => ({angle:0,scale:1,opacity:1,check:false,accent:false,angleStep:0,scaleStep:7,opacityStep:4});
 const runtime = new WeakMap<object,Runtime>();
 function state(instance:object):Runtime {
   let rt=runtime.get(instance);
@@ -67,10 +68,16 @@ Component({
         const raw=Math.min(1,ms/duration);
         const t=raw===1?1:ease(raw);
         const upright=Math.round(from.angle/360)*360;
+        const angle=phase==='running'?from.angle+54*t+Math.max(0,ms-duration)*360/MOTION.spinPeriod:lerp(from.angle,upright,t);
+        const scale=swap?(raw<.5?lerp(from.scale,.86,raw*2):lerp(.86,1,(raw-.5)*2)):lerp(from.scale,1,t);
+        // Reduced/unknown hosts only see this short opacity feedback.
+        const reducedRaw=Math.min(1,ms/MOTION.reduced);
+        const opacity=swap?(reducedRaw<.5?lerp(from.opacity,.65,reducedRaw*2):lerp(.65,1,(reducedRaw-.5)*2)):lerp(from.opacity,1,reducedRaw);
         rt.frame={
-          angle:phase==='running'?from.angle+54*t+Math.max(0,ms-duration)*360/MOTION.spinPeriod:lerp(from.angle,upright,t),
-          scale:swap?(raw<.5?lerp(from.scale,.86,raw*2):lerp(.86,1,(raw-.5)*2)):lerp(from.scale,1,t),
-          opacity:1,check:raw<.5?from.check:targetCheck,accent:phase!=='idle',
+          angle,scale,opacity,check:raw<.5?from.check:targetCheck,accent:phase!=='idle',
+          angleStep:((Math.round(angle/3)%120)+120)%120,
+          scaleStep:Math.min(7,Math.max(0,Math.round((scale-.86)/.02))),
+          opacityStep:Math.min(4,Math.max(0,Math.round((opacity-.65)/.35*4))),
         };
         this.setData(rt.frame);
         if(phase==='running'||raw<1) rt.timer=setTimeout(tick,32);

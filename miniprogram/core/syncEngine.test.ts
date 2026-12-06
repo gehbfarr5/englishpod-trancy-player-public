@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+// The existing npm test command explicitly enumerates this entrypoint.
+import './inlineActionFeedback.test';
 import { describe, test } from 'node:test';
 
 import { LEARNING_SCHEMA_VERSION, LessonLearningRecord } from './learningRecord';
