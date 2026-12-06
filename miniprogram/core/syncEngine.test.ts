@@ -613,6 +613,6 @@ test('lost claim response is recovered using the same persisted random proof aft
   assert.equal(engine.getSnapshot().pairOutcome,'completed');
   assert.deepEqual(proofs,['d'.repeat(64),'d'.repeat(64)]);
   assert.equal(inspectCalls,1);
-  assert.equal(kv.get('ep_sync_pair_attempt_v1'),undefined);
+  assert.equal(kv.get('ep_sync_pair_attempt_v1'),'');
   engine.dispose();
 });
