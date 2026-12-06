@@ -9,6 +9,8 @@
  */
 
 import { generateQrMatrix } from '../../core/qrMatrix';
+import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
+import { manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
@@ -35,6 +37,8 @@ interface ModalRuntime {
   lastDrawnQrPayload: string;
   touchStartY: number | null;
   touchDeltaY: number;
+  manualGeneration: number;
+  feedbackTimer?: ReturnType<typeof setTimeout>;
 }
 
 const runtimeByInstance = new WeakMap<object, ModalRuntime>();
@@ -42,10 +46,19 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
+}
+
+function formatSyncTime(ms: number): string {
+  if (!ms || ms <= 0) return 'Never';
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return 'Just now';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
+  if (sec < 86400) return Math.floor(sec / 3600) + 'h ago';
+  return Math.floor(sec / 86400) + 'd ago';
 }
 
 function formatRelativeTime(ms: number): string {
@@ -137,12 +150,25 @@ Component({
     codeReady: false,
     codeFocus: false,
     busy: false,
+    manualFeedback: 'idle' as InlineFeedbackPhase,
     errorMessage: '',
     revokedNotice: false,
     renaming: false,
     renameInput: '',
     dragOffsetPx: 0,
     dragging: false,
+  },
+
+  observers: {
+    subView(next: ModalSubView) {
+      if (next !== 'home') {
+        const rt = getModalRuntime(this);
+        rt.manualGeneration++;
+        if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+        rt.feedbackTimer = undefined;
+        if (this.data.manualFeedback !== 'idle') this.setData({ manualFeedback: 'idle' });
+      }
+    },
   },
 
   lifetimes: {
@@ -169,6 +195,7 @@ Component({
         codeReady: false,
         codeFocus: false,
         busy: false,
+        manualFeedback: 'idle',
         renaming: false,
         errorMessage: '',
         ticketExpired: false,
@@ -185,21 +212,22 @@ Component({
 
     handleCloseCleanup(): void {
       const rt = getModalRuntime(this);
+      rt.manualGeneration++;
+      if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+      rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
       this.clearQrRetryTimer();
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = undefined;
-      syncService.cancelPairingPoll();
       rt.lastDrawnQrPayload = '';
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
     },
 
     computeStatusLabel(snap: SyncEngineSnapshot): string {
-      if (snap.status === 'syncing') return '正在同步…';
-      if (snap.status === 'offline') return '待同步 · 联网后自动上传';
-      if (snap.status === 'error') return '同步暂未完成 · 稍后重试';
-      return `已同步 · ${formatRelativeTime(snap.lastSyncedAtMs)}`;
+      const p = projectSyncPresentation(snap, typeof wx.scanCode === 'function');
+      const label = formatSyncTime(p.lastSuccessfulSyncAtMs);
+      return manualSyncStatusLabel(p.freshness, label, this.data.manualFeedback === 'running');
     },
 
     applySnapshot(snap: SyncEngineSnapshot): void {
@@ -212,7 +240,7 @@ Component({
         wx.showToast({
           title: snap.lastClaimedDevice?.deviceName
             ? `已连接 ${snap.lastClaimedDevice.deviceName}`
-            : '新设备已加入，进度已同步',
+            : 'Device connected.',
           icon: 'success',
         });
       }
@@ -246,6 +274,14 @@ Component({
         this.clearCountdownTimer();
       }
 
+      if ((!hasLinkedPeers && this.data.manualFeedback !== 'idle') ||
+          (this.data.manualFeedback === 'success' && projectSyncPresentation(snap,false).freshness !== 'upToDate')) {
+        const rt = getModalRuntime(this);
+        rt.manualGeneration++;
+        if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+        rt.feedbackTimer = undefined;
+        patch.manualFeedback = 'idle';
+      }
       this.setData(patch);
 
       if (this.data.visible && nextSubView === 'qr' && snap.activeTicket?.qrPayload) {
@@ -309,7 +345,6 @@ Component({
 
     onScanQr(): void {
       if (this.data.busy) return;
-      syncService.cancelPairingPoll();
       wx.scanCode({
         onlyFromCamera: false,
         scanType: ['qrCode'],
@@ -359,7 +394,6 @@ Component({
     },
 
     onCancelSubView(): void {
-      syncService.clearActiveTicket();
       syncService.clearError();
       getModalRuntime(this).lastDrawnQrPayload = '';
       this.setData({
@@ -373,7 +407,7 @@ Component({
     },
 
     onCopyCode(): void {
-      if (!this.data.displayCode) return;
+      if (!this.data.displayCode || this.data.ticketExpired) return;
       wx.setClipboardData({
         data: this.data.displayCode,
         success: () => {
@@ -383,7 +417,6 @@ Component({
     },
 
     onShowCodeInput(): void {
-      syncService.clearActiveTicket();
       syncService.clearError();
       this.setData({
         subView: 'code',
@@ -423,7 +456,19 @@ Component({
       const wasMultiLinked = this.data.hasLinkedPeers;
       this.setData({ busy: true, errorMessage: '' });
       try {
-        const ok = await syncService.claimPairingCode(normalizedCode);
+        const ok = await syncService.claimPairingCode(normalizedCode, () => new Promise<boolean>((resolve) => {
+          wx.showModal({
+            title: 'Merge devices?',
+            content: "All connected devices will share their learning progress. This can't be undone automatically.",
+            confirmText: 'Merge',
+            cancelText: 'Cancel',
+            success: (res) => resolve(Boolean(res.confirm)),
+            fail: () => resolve(false),
+          });
+        }));
+        if (!ok && syncService.getSnapshot().pairOutcome === 'syncPending') {
+          this.setData({ subView: 'home', errorMessage: 'Device connected. Sync pending.' });
+        }
         if (ok) {
           this.setData({
             subView: 'home',
@@ -445,19 +490,37 @@ Component({
     // -------------------------------------------------------------- 已连接管理
 
     onSyncNow(): void {
-      if (this.data.busy || !this.data.linked) return;
-      this.setData({ busy: true });
-      void syncService
-        .syncNow()
-        .then((ok) => {
-          if (ok) {
-            void syncService.refreshDevices();
-            wx.showToast({ title: '已完成双向同步', icon: 'success' });
+      if (this.data.busy || !this.data.linked || this.data.manualFeedback === 'running') return;
+      const rt = getModalRuntime(this);
+      const generation = ++rt.manualGeneration;
+      if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+      rt.feedbackTimer = undefined;
+      this.setData({ manualFeedback: 'running', statusLabel: 'Checking…', errorMessage: '' });
+      const visible = () => rt.manualGeneration === generation && this.data.visible &&
+        this.data.subView === 'home' && this.data.hasLinkedPeers;
+      void (async () => {
+        let ok = false;
+        try {
+          const synced = await syncService.syncNow();
+          if (synced) {
+            // Refresh the device list independently of the learning-progress result.
+            void syncService.refreshDevices().catch(() => []);
+            ok = manualSyncSucceeded(synced, syncService.getSnapshot());
           }
-        })
-        .finally(() => {
-          this.setData({ busy: false });
-        });
+        } catch (_) {}
+        if (rt.manualGeneration !== generation) return;
+        if (!visible()) {
+          this.setData({ manualFeedback:'idle' });
+          return;
+        }
+        this.setData({ manualFeedback: ok ? 'success' : 'idle', statusLabel: manualSyncStatusLabel(projectSyncPresentation(syncService.getSnapshot(),false).freshness, formatSyncTime(syncService.getSnapshot().lastSyncedAtMs)) });
+        if (ok) {
+          rt.feedbackTimer = setTimeout(() => {
+            if (visible()) this.setData({ manualFeedback:'idle' });
+            rt.feedbackTimer = undefined;
+          }, MOTION.feedbackSuccess + MOTION.feedbackHold);
+        }
+      })();
     },
 
     onOpenSelfMenu(): void {

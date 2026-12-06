@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import '../../services/sync/sync_engine.dart';
 import '../../services/sync/sync_models.dart';
 import '../../services/sync/sync_platform.dart';
+import '../../services/sync/sync_presentation.dart';
+import '../motion/inline_action_feedback.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -106,7 +108,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   @override
   void dispose() {
-    widget.engine.stopPairingPoll();
     widget.engine.removeListener(_onEngineChanged);
     _codeInputController.dispose();
     _codeFocusNode.dispose();
@@ -122,8 +123,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         _mode = _ModalViewMode.home;
         _ticketExpired = false;
         _bannerNotice = st?.claimedDeviceName != null
-            ? '已连接「${st!.claimedDeviceName}」，进度已同步'
-            : '新设备已加入，进度已同步';
+            ? 'Device connected: ${st!.claimedDeviceName}'
+            : 'Device connected.';
       });
       return;
     }
@@ -166,7 +167,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _enterManualCodeMode();
       return;
     }
-    widget.engine.stopPairingPoll();
     setState(() {
       _localError = null;
       _bannerNotice = null;
@@ -177,7 +177,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _enterManualCodeMode() {
-    widget.engine.stopPairingPoll();
     _codeInputController.clear();
     setState(() {
       _localError = null;
@@ -198,7 +197,20 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _bannerNotice = null;
     });
     try {
-      await widget.engine.claimPairingCode(raw);
+      await widget.engine.claimPairingCode(raw, confirmMerge: () async {
+        if (!mounted) return false;
+        return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Merge devices?'),
+            content: const Text("All connected devices will share their learning progress. This can't be undone automatically."),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Merge')),
+            ],
+          ),
+        ) ?? false;
+      });
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -211,32 +223,23 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _localError = widget.engine.errorMessage ?? '连接失败，请核对 8 位配对码';
+        _localError = widget.engine.errorMessage;
       });
     }
   }
 
-  Future<void> _handleSyncNow() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _localError = null;
-    });
-    try {
-      await widget.engine.syncNow(forcePull: true);
-      await widget.engine.refreshDevices();
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _bannerNotice = '已完成双向同步';
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _localError = widget.engine.errorMessage ?? '同步暂不可用';
-      });
+  Future<bool> _handleSyncNow() async {
+    if (_busy) return false;
+    // Device-list refresh is best effort, not the success criterion for
+    // learning-progress synchronization.
+    final result = await widget.engine.manualSyncNow();
+    if (result == ManualSyncResult.success) {
+      unawaited(widget.engine.refreshDevices().catchError((_) {}));
+      return widget.engine.isLinked && widget.engine.hasLinkedPeers &&
+          widget.engine.status == SyncStatus.synced && widget.engine.remoteChecked &&
+          widget.engine.pendingCount == 0;
     }
+    return false;
   }
 
   Future<void> _showSelfDeviceMenu() async {
@@ -695,8 +698,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             onTap: _busy
                 ? null
                 : () {
-                    widget.engine.stopPairingPoll();
-                    setState(() {
+                                    setState(() {
                       _mode = _ModalViewMode.home;
                       _localError = null;
                     });
@@ -1112,9 +1114,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final engine = widget.engine;
     final devices = engine.devices;
     final lastSyncedLabel = _formatRelativeTime(engine.lastSyncedAtMs);
-    final isSyncing = _busy || engine.status == SyncStatus.syncing;
-    final isWarn = engine.status == SyncStatus.pendingOffline ||
-        engine.status == SyncStatus.error;
+    final presentation = SyncPresentation.fromEngine(engine, canScanQr: _canScan);
+    final freshness = presentation.freshness;
+    final isWarn = freshness == SyncFreshness.pending || freshness == SyncFreshness.offline || freshness == SyncFreshness.error;
+    final syncLabel = manualSyncStatusLabel(freshness,
+      manualActive: presentation.manualSyncActive, lastSyncedLabel: _formatSyncTime(presentation.lastSuccessfulSyncAtMs));
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1150,11 +1154,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          isSyncing
-                              ? '正在同步…'
-                              : isWarn
-                                  ? '待同步 · 联网后自动上传'
-                                  : '已同步 · $lastSyncedLabel',
+                          syncLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1168,35 +1168,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 ],
               ),
             ),
-            InkWell(
+            InlineActionFeedback(
               key: const ValueKey('sync_now_btn'),
-              onTap: _busy ? null : _handleSyncNow,
-              borderRadius: BorderRadius.circular(15),
-              child: Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: t.surfaceInset,
-                  border: Border.all(color: t.border),
-                ),
-                child: isSyncing
-                    ? Center(
-                        child: SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: t.accent,
-                          ),
-                        ),
-                      )
-                    : Icon(
-                        Icons.sync_rounded,
-                        size: 16,
-                        color: t.textSecondary,
-                      ),
-              ),
+              onAction: _handleSyncNow,
+              running: presentation.manualSyncActive,
+              successValid: freshness == SyncFreshness.upToDate,
+              enabled: !_busy && !presentation.pairingBusy,
+              desktop: !widget.isMobileSheet && MediaQuery.sizeOf(context).width >= 600,
+              surface: t.surfaceInset, border: t.border,
+              muted: t.textSecondary, accent: t.accent,
             ),
             if (!widget.isMobileSheet) ...[
               const SizedBox(width: 8),
@@ -1424,6 +1404,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   static IconData _platformIcon(String p) =>
       p == 'web' ? Icons.laptop_mac_rounded : Icons.smartphone_rounded;
+
+  static String _formatSyncTime(int tsMs) {
+    if (tsMs <= 0) return 'Never';
+    final seconds = ((DateTime.now().millisecondsSinceEpoch - tsMs) / 1000).floor();
+    if (seconds < 60) return 'Just now';
+    if (seconds < 3600) return '${seconds ~/ 60}m ago';
+    if (seconds < 86400) return '${seconds ~/ 3600}h ago';
+    return '${seconds ~/ 86400}d ago';
+  }
 
   static String _formatRelativeTime(int tsMs) {
     if (tsMs <= 0) return '尚未同步';

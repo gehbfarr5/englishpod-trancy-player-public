@@ -99,7 +99,7 @@ function resolveAllowlistedRoute(rawMethod, rawPath, rawQuery) {
     };
   }
 
-  if (method === 'POST' && path === '/api/sync/v1/pair/claim') {
+  if (method === 'POST' && (path === '/api/sync/v1/pair/claim' || path === '/api/sync/v1/pair/inspect')) {
     return { method, pathAndQuery: path, authMode: 'optional', hasBody: true };
   }
 

@@ -171,9 +171,7 @@
             <text class="sync-head__sub">{{statusLabel}}</text>
           </view>
         </view>
-        <view class="sync-icon-btn {{busy ? 'is-busy' : ''}}" hover-class="sync-btn--hover" bindtap="onSyncNow">
-          <view class="sync-ico sync-ico--sync sync-ico--muted"></view>
-        </view>
+        <inline-action-feedback phase="{{manualFeedback}}" enabled="{{!busy}}" visible="{{visible && subView === 'home'}}" bind:action="onSyncNow" />
       </view>
 
       <text class="sync-section-label">我的设备 ({{deviceCount}})</text>

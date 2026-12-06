@@ -145,6 +145,16 @@ void main() {
     // Already-linked Web view STILL provides manual code association CTA.
     expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
 
+    // M01: manual refresh uses the existing control, not a success banner.
+    api.serverDevices = engine.devices.toList();
+    final beforeRefresh = api.pullCalls;
+    await tester.tap(find.byKey(const ValueKey('sync_now_btn')));
+    await tester.pumpAndSettle();
+    expect(api.pullCalls, greaterThan(beforeRefresh));
+    expect(find.text('已完成双向同步'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
     // Revoke other device (dev-a) via menu confirmation.
     await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
     await tester.pumpAndSettle();

@@ -76,6 +76,13 @@ export interface PairingStatusResult {
   readonly claimedDevice?: ClaimedDeviceInfo;
 }
 
+export interface PairInspection {
+  readonly kind: 'NEW_CONNECTION' | 'MERGE_REQUIRED' | 'ALREADY_CONNECTED';
+  readonly expiresAtMs: number;
+  readonly confirmation?: string;
+}
+export type PairOutcome = 'none' | 'connected' | 'completed' | 'syncPending' | 'alreadyConnected' | 'unknownOutcome';
+
 export interface ClaimPairResult {
   readonly groupId: string;
   readonly deviceId: string;
@@ -232,6 +239,11 @@ export interface SyncEngineSnapshot {
   readonly pendingCount: number;
   readonly devices: readonly SyncDeviceSummary[];
   readonly activeTicket: PairingTicket | null;
+  readonly pairOutcome?: PairOutcome;
+  readonly pairingBusy?: boolean;
+  readonly ticketVerified?: boolean;
+  readonly remoteChecked?: boolean;
+  readonly pairingRemainingMs?: number;
   readonly ticketStatus: PairingTicketStatus | null;
   readonly lastClaimedDevice: ClaimedDeviceInfo | null;
   readonly errorMessage: string;
@@ -240,15 +252,20 @@ export interface SyncEngineSnapshot {
 }
 
 export interface SyncTransport {
+  makePairAttemptKey?(): Promise<string>;
   pairCreate(params: {
     token?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<PairingTicket>;
   pairStatus(params: { token: string; code: string }): Promise<PairingStatusResult>;
+  pairInspect?(params: { token?: string; code: string }): Promise<PairInspection>;
   pairClaim(params: {
     token?: string;
     code: string;
+    confirmation?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult>;
@@ -389,7 +406,7 @@ export function buildQrPayload(code: string): string {
 }
 
 /** 清理设备名称：剥离控制字符和 HTML 符号，压缩空白并截断至 32 个字符。 */
-export function sanitizeDeviceName(raw: string, fallback = '微信小程序'): string {
+export function sanitizeDeviceName(raw: string, fallback = 'WeChat Mini Program'): string {
   if (typeof raw !== 'string') {
     return fallback;
   }
@@ -412,7 +429,7 @@ export function sanitizeDeviceName(raw: string, fallback = '微信小程序'): s
   return Array.from(collapsed).slice(0, 32).join('').trim() || fallback;
 }
 
-export function createEmptyPersistedState(defaultDeviceName = '微信小程序'): PersistedSyncState {
+export function createEmptyPersistedState(defaultDeviceName = 'WeChat Mini Program'): PersistedSyncState {
   return {
     schemaVersion: SYNC_SCHEMA_VERSION,
     groupId: '',
