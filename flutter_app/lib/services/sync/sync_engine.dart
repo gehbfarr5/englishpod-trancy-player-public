@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'sync_api_client.dart';
+import 'pair_attempt_journal.dart';
 import 'sync_models.dart';
 import 'sync_sse_client.dart';
 import 'sync_storage_bridge.dart';
@@ -67,6 +68,14 @@ class SyncEngine extends ChangeNotifier {
   SyncPairingTicket? get activeTicket => _activeTicket;
   SyncPairOutcome get pairOutcome => _pairOutcome;
   bool get remoteChecked => _remoteChecked;
+  PairAttemptJournal get _attempts => PairAttemptJournal(kvStore);
+  Future<bool> hasPendingPairAttempt() async => await _attempts.read() != null;
+  Future<void> recoverPendingPairing() async {
+    final attempt = await _attempts.read();
+    if (attempt == null) return;
+    if (attempt['action'] == 'create') { await generatePairingCode(); }
+    else { await claimPairingCode(attempt['code'] as String); }
+  }
   int get pendingCount => _state.dirtyLessons.length + (_state.dirtyLastOpened != null ? 1 : 0);
   String? get errorCode => _errorCode;
   bool get pairCommandActive => _pairCommandActive;
@@ -135,7 +144,8 @@ class SyncEngine extends ChangeNotifier {
     _pairCommandActive = true;
     try {
       final existing = _activeTicket;
-      if (!regenerate && existing != null && _state.isLinked && existing.expiresAtMs > _calibratedNowMs) {
+      final recovering = await _attempts.read() != null;
+      if (!recovering && !regenerate && existing != null && _state.isLinked && existing.expiresAtMs > _calibratedNowMs) {
         final status = await apiClient.getPairingStatus(bearerToken: _state.deviceToken, code: existing.code);
         _updateClockOffset(status.serverTimeMs);
         if (_activeTicket?.code == existing.code && status.status == 'pending' && existing.expiresAtMs > _calibratedNowMs) {
@@ -148,6 +158,12 @@ class SyncEngine extends ChangeNotifier {
       }
       stopPairingPoll();
       return await _createPairingCode();
+    } catch (e) {
+      if (await _attempts.read() != null) {
+        if (PairAttemptJournal.definitive(e)) { await _attempts.clear(); }
+        else { _pairOutcome = SyncPairOutcome.unknownOutcome; }
+      }
+      rethrow;
     } finally {
       _pairCommandActive = false;
       _safeNotify();
@@ -159,13 +175,19 @@ class SyncEngine extends ChangeNotifier {
     _errorCode = null;
     _pairOutcome = SyncPairOutcome.none;
     _lastPairingStatus = null;
-    final devName = deviceName;
-
-    final ticket = await apiClient.createPairingTicket(
-      bearerToken: _state.isLinked ? _state.deviceToken : null,
-      deviceName: devName,
-      platform: platform,
-    );
+    String devName = deviceName;
+    final api = apiClient;
+    final SyncPairingTicket ticket;
+    if (api is SyncPairingConsentApi) {
+      final attempt = await _attempts.begin(action:'create',callerId:_state.isLinked ? deviceId : '',deviceName:devName,platform:platform);
+      _attempts.validate(attempt,deviceId);
+      devName = attempt['deviceName'] as String;
+      ticket = await (api as SyncPairingConsentApi).createRecoverablePairingTicket(
+        bearerToken:(attempt['callerId'] as String).isEmpty ? null : _state.deviceToken,
+        deviceName:devName,platform:attempt['platform'] as String,attemptKey:attempt['attemptKey'] as String);
+    } else {
+      ticket = await api.createPairingTicket(bearerToken:_state.isLinked ? _state.deviceToken : null,deviceName:devName,platform:platform);
+    }
     _updateClockOffset(ticket.serverTimeMs);
 
     final isNewGroup = !_state.isLinked &&
@@ -196,7 +218,22 @@ class SyncEngine extends ChangeNotifier {
       await _persistState();
     }
 
+    if (api is SyncPairingConsentApi) {
+      final raw = await kvStore.read(kSyncStorageKey);
+      if (_state.isLinked && (raw == null || (jsonDecode(raw) as Map)['deviceId'] != _state.deviceId)) {
+        throw StateError('Pairing credentials not persisted');
+      }
+      await _attempts.clear();
+    }
     _activeTicket = ticket;
+    if (api is SyncPairingConsentApi) {
+      final st = await api.getPairingStatus(bearerToken:_state.deviceToken,code:ticket.code);
+      _updateClockOffset(st.serverTimeMs);
+      if (st.status != 'pending') {
+        await _applyPairingStatus(st);
+        throw SyncApiException(statusCode:409,code:st.status=='expired'?'CODE_EXPIRED':'CODE_USED',message:'Pairing code is no longer available.');
+      }
+    }
     startPairingPoll();
     _safeNotify();
 
@@ -443,16 +480,22 @@ class SyncEngine extends ChangeNotifier {
       final api = apiClient;
       if (api is SyncPairingConsentApi) {
         final consentApi = api as SyncPairingConsentApi;
-        final inspected = await consentApi.inspectPairingCode(bearerToken: wasLinked ? prevToken : null, code: code);
-        if (inspected.kind == SyncPairKind.mergeRequired) {
-          if (confirmMerge == null || !await confirmMerge()) {
-            throw const SyncApiException(statusCode: 409, code: 'PAIR_CANCELLED', message: 'Pairing cancelled.');
+        var attempt = await _attempts.read();
+        if (attempt == null) {
+          final inspected = await consentApi.inspectPairingCode(bearerToken:wasLinked ? prevToken : null,code:code);
+          if (inspected.kind == SyncPairKind.mergeRequired && (confirmMerge == null || !await confirmMerge())) {
+            throw const SyncApiException(statusCode:409,code:'PAIR_CANCELLED',message:'Pairing cancelled.');
           }
+          attempt = await _attempts.begin(action:'claim',callerId:wasLinked ? deviceId : '',deviceName:deviceName,platform:platform,code:code,confirmation:inspected.confirmation);
         }
+        if (attempt['action'] != 'claim' || attempt['code'] != code) {
+          throw const SyncApiException(statusCode:409,code:'PAIR_OUTCOME_UNKNOWN',message:'Recover the previous pairing attempt first.');
+        }
+        _attempts.validate(attempt,deviceId);
         res = await consentApi.claimInspectedPairingTicket(
-          bearerToken: wasLinked ? prevToken : null, code: code,
-          deviceName: deviceName, platform: platform,
-          confirmation: inspected.confirmation,
+          bearerToken:(attempt['callerId'] as String).isEmpty ? null : prevToken,code:code,
+          deviceName:attempt['deviceName'] as String,platform:attempt['platform'] as String,
+          confirmation:attempt['confirmation'] as String?,attemptKey:attempt['attemptKey'] as String,
         );
       } else {
         res = await api.claimPairingTicket(
@@ -487,6 +530,11 @@ class SyncEngine extends ChangeNotifier {
       _enqueueLocalBaseline();
       _remoteChecked = false;
       await _persistState();
+      if (api is SyncPairingConsentApi) {
+        final raw = await kvStore.read(kSyncStorageKey);
+        if (raw == null || (jsonDecode(raw) as Map)['deviceId'] != _state.deviceId) throw StateError('Pairing credentials not persisted');
+        await _attempts.clear();
+      }
       membershipCommitted = true;
       _pairOutcome = SyncPairOutcome.connected;
       _safeNotify();
@@ -517,7 +565,11 @@ class SyncEngine extends ChangeNotifier {
       return res;
     } catch (e) {
       if (!membershipCommitted) {
-        _status = wasLinked ? prevStatus : SyncStatus.unlinked;
+        if (await _attempts.read() != null) {
+          if (PairAttemptJournal.definitive(e)) await _attempts.clear();
+          else _pairOutcome = SyncPairOutcome.unknownOutcome;
+        }
+        _status = _state.isLinked ? prevStatus : SyncStatus.unlinked;
         if (_activeTicket != null && _state.isLinked) startPairingPoll();
       }
       _errorCode = e is SyncApiException ? e.code : 'UNKNOWN_ERROR';

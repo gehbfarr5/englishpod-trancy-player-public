@@ -357,7 +357,7 @@ class SyncPairingStatus {
 }
 
 enum SyncPairKind { newConnection, mergeRequired, alreadyConnected }
-enum SyncPairOutcome { none, connected, completed, syncPending, alreadyConnected }
+enum SyncPairOutcome { none, connected, completed, syncPending, alreadyConnected, unknownOutcome }
 
 class SyncPairInspection {
   final SyncPairKind kind;

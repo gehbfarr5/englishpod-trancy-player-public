@@ -5392,7 +5392,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         .where((r) => r.isCompleted || (!_useWeb && r.progressPct >= 95))
         .length;
     final totalCount = _lessons.length;
-    final canScan = widget.qrScanner != null || await detectSyncQrCapability();
+    final canScan = _syncEngine!.platform != 'web' && !syncIsWeb &&
+        (widget.qrScanner != null || await detectSyncQrCapability());
     if (!mounted) return;
     await showProgressSyncModal(
       context: context,

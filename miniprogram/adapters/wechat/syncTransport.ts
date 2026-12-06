@@ -156,8 +156,20 @@ export class WechatSyncTransport implements SyncTransport {
     return envelope.data as unknown as T;
   }
 
+  makePairAttemptKey(): Promise<string> {
+    return new Promise((resolve,reject) => {
+      if (typeof wx === 'undefined' || typeof wx.getRandomValues !== 'function') { reject(new Error('Secure random unavailable')); return; }
+      wx.getRandomValues({length:32,success: (res) => {
+        const bytes = new Uint8Array(res.randomValues);
+        if (bytes.length !== 32) { reject(new Error('Invalid secure random')); return; }
+        resolve(Array.from(bytes, b => b.toString(16).padStart(2,'0')).join(''));
+      },fail: () => reject(new Error('Secure random unavailable'))});
+    });
+  }
+
   pairCreate(params: {
     token?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<PairingTicket> {
@@ -166,6 +178,7 @@ export class WechatSyncTransport implements SyncTransport {
       path: '/api/sync/v1/pair/create',
       token: params.token,
       body: {
+        ...(params.attemptKey ? { attemptKey: params.attemptKey } : {}),
         deviceName: params.deviceName,
         platform: params.platform,
       },
@@ -194,6 +207,7 @@ export class WechatSyncTransport implements SyncTransport {
     token?: string;
     code: string;
     confirmation?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult> {
@@ -204,6 +218,7 @@ export class WechatSyncTransport implements SyncTransport {
       body: {
         code: params.code,
         ...(params.confirmation ? { confirmation: params.confirmation } : {}),
+        ...(params.attemptKey ? { attemptKey: params.attemptKey } : {}),
         deviceName: params.deviceName,
         platform: params.platform,
       },

@@ -81,7 +81,7 @@ export interface PairInspection {
   readonly expiresAtMs: number;
   readonly confirmation?: string;
 }
-export type PairOutcome = 'none' | 'connected' | 'completed' | 'syncPending' | 'alreadyConnected';
+export type PairOutcome = 'none' | 'connected' | 'completed' | 'syncPending' | 'alreadyConnected' | 'unknownOutcome';
 
 export interface ClaimPairResult {
   readonly groupId: string;
@@ -250,8 +250,10 @@ export interface SyncEngineSnapshot {
 }
 
 export interface SyncTransport {
+  makePairAttemptKey?(): Promise<string>;
   pairCreate(params: {
     token?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<PairingTicket>;
@@ -261,6 +263,7 @@ export interface SyncTransport {
     token?: string;
     code: string;
     confirmation?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult>;

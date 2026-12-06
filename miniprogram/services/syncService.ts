@@ -112,6 +112,8 @@ export class SyncService {
     return this.engine.getSnapshot();
   }
 
+  recoverPendingPairing(): Promise<void> { return this.engine.recoverPendingPairing(); }
+
   getPresentation(): SyncPresentation {
     return projectSyncPresentation(this.engine.getSnapshot(), typeof wx !== 'undefined' && typeof wx.scanCode === 'function');
   }

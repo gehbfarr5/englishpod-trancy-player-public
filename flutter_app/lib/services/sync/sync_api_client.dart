@@ -121,6 +121,7 @@ class _HttpJsonResult {
 
 /// Pairing consent extension, independent of realtime transport capability.
 abstract class SyncPairingConsentApi {
+  Future<SyncPairingTicket> createRecoverablePairingTicket({String? bearerToken, required String deviceName, required String platform, String? attemptKey});
   Future<SyncPairInspection> inspectPairingCode({
     String? bearerToken,
     required String code,
@@ -131,6 +132,7 @@ abstract class SyncPairingConsentApi {
     required String deviceName,
     required String platform,
     String? confirmation,
+    String? attemptKey,
   });
 }
 
@@ -289,16 +291,17 @@ class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
     String? bearerToken,
     required String deviceName,
     required String platform,
+  }) => createRecoverablePairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+
+  @override
+  Future<SyncPairingTicket> createRecoverablePairingTicket({
+    String? bearerToken,
+    required String deviceName,
+    required String platform,
+    String? attemptKey,
   }) async {
-    final data = await _request(
-      'POST',
-      _endpoint('/pair/create'),
-      bearerToken: bearerToken,
-      body: {
-        'deviceName': deviceName,
-        'platform': platform,
-      },
-    );
+    final data = await _request('POST', _endpoint('/pair/create'), bearerToken: bearerToken,
+      body: {'deviceName': deviceName, 'platform': platform, if (attemptKey != null) 'attemptKey': attemptKey});
     return SyncPairingTicket.fromJson(data);
   }
 
@@ -365,6 +368,7 @@ class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
     required String deviceName,
     required String platform,
     String? confirmation,
+    String? attemptKey,
   }) async {
     final data = await _request(
       'POST',
@@ -375,6 +379,7 @@ class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
         'deviceName': deviceName,
         'platform': platform,
         if (confirmation != null) 'confirmation': confirmation,
+        if (attemptKey != null) 'attemptKey': attemptKey,
       },
     );
     return SyncClaimResult.fromJson(data);

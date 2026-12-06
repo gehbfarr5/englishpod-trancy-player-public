@@ -12,6 +12,7 @@
  */
 
 import { LessonLearningRecord, TrackPoint } from './learningRecord';
+import { PairAttemptJournal } from './pairAttemptJournal';
 import {
   MAX_SEGMENT_INDEX,
   MAX_TRACK_DURATION_MS,
@@ -80,6 +81,13 @@ export class SyncEngine {
   private pairOutcome: NonNullable<SyncEngineSnapshot['pairOutcome']> = 'none';
   private remoteChecked = false;
   private pairCommandActive = false;
+  private get attempts(): PairAttemptJournal { return new PairAttemptJournal(this.kv,this.now); }
+  async recoverPendingPairing(): Promise<void> {
+    const pending = this.attempts.read();
+    if (!pending) return;
+    if (pending.action === 'create') await this.createPairingCode();
+    else await this.claimPairingCode(pending.code);
+  }
   private pairPollInFlight = false;
   private manualSyncInFlight: Promise<boolean> | null = null;
   private ticketStatus: SyncEngineSnapshot['ticketStatus'] = null;
@@ -212,7 +220,7 @@ export class SyncEngine {
     try {
       if (!this.initialized) this.init();
       const existing = this.activeTicket;
-      if (!regenerate && existing && this.ticketStatus === 'pending' && this.state.deviceToken && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
+      if (!this.attempts.read() && !regenerate && existing && this.ticketStatus === 'pending' && this.state.deviceToken && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
         const status = await this.transport.pairStatus({ token: this.state.deviceToken, code: existing.code });
         this.recordClockOffset(status.serverTimeMs);
         if (status.status === 'pending' && this.activeTicket?.code === existing.code && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
@@ -226,6 +234,10 @@ export class SyncEngine {
       this.cancelPairingPoll();
       return await this.createNewPairingCode();
     } catch (err) {
+      if (this.attempts.read()) {
+        if (PairAttemptJournal.definitive(err)) this.attempts.clear();
+        else this.pairOutcome = 'unknownOutcome';
+      }
       this.handleTransportFailure(err);
       throw err;
     } finally {
@@ -243,10 +255,14 @@ export class SyncEngine {
     this.pairOutcome = 'none';
 
     try {
+      const attempt = this.transport.makePairAttemptKey ? await this.attempts.begin({
+        action:'create',callerId:wasLinked ? this.state.deviceId : '',deviceName:this.state.deviceName || this.defaultDeviceName,code:''
+      }, () => this.transport.makePairAttemptKey!()) : null;
+      if (attempt) this.attempts.validate(attempt,this.state.deviceId);
       const ticket = await this.transport.pairCreate({
-        token: wasLinked ? this.state.deviceToken : undefined,
-        deviceName: this.state.deviceName || this.defaultDeviceName,
-        platform: 'wechat',
+        token: attempt ? (attempt.callerId ? this.state.deviceToken : undefined) : wasLinked ? this.state.deviceToken : undefined,
+        deviceName: attempt?.deviceName ?? (this.state.deviceName || this.defaultDeviceName),
+        platform:'wechat',attemptKey:attempt?.attemptKey,
       });
       this.recordClockOffset(ticket.serverTimeMs);
 
@@ -276,8 +292,21 @@ export class SyncEngine {
         }
       }
 
+      if (attempt) {
+        const saved = this.kv.get(SYNC_STATE_STORAGE_KEY);
+        if (typeof saved !== 'string' || JSON.parse(saved).deviceId !== this.state.deviceId) throw new Error('Pairing credentials not persisted');
+        this.attempts.clear();
+      }
       this.activeTicket = ticket;
       this.ticketStatus = 'pending';
+      if (attempt) {
+        const status = await this.transport.pairStatus({token:this.state.deviceToken,code:ticket.code});
+        if (status.status !== 'pending') {
+          await this.applyPairingStatus(status);
+          return null;
+        }
+        this.recordClockOffset(status.serverTimeMs);
+      }
       this.lastClaimedDevice = null;
       this.emit();
 
@@ -345,8 +374,9 @@ export class SyncEngine {
     this.emit();
 
     try {
+      let attempt = this.attempts.read();
       let confirmation: string | undefined;
-      if (this.transport.pairInspect) {
+      if (!attempt && this.transport.pairInspect) {
         const inspected = await this.transport.pairInspect({ token: wasLinked ? prevToken : undefined, code });
         if (!['NEW_CONNECTION', 'MERGE_REQUIRED', 'ALREADY_CONNECTED'].includes(inspected.kind)) {
           throw new Error('Unknown pairing inspection result');
@@ -361,12 +391,18 @@ export class SyncEngine {
           confirmation = inspected.confirmation;
         }
       }
+      if (!attempt && this.transport.makePairAttemptKey) {
+        attempt = await this.attempts.begin({action:'claim',callerId:wasLinked ? this.state.deviceId : '',
+          deviceName:this.state.deviceName || this.defaultDeviceName,code,confirmation}, () => this.transport.makePairAttemptKey!());
+      }
+      if (attempt) {
+        if (attempt.action !== 'claim' || attempt.code !== code) throw new Error('Recover the previous pairing attempt first.');
+        this.attempts.validate(attempt,this.state.deviceId);
+      }
       const claim = await this.transport.pairClaim({
-        token: wasLinked ? prevToken : undefined,
-        code,
-        confirmation,
-        deviceName: this.state.deviceName || this.defaultDeviceName,
-        platform: 'wechat',
+        token: attempt ? (attempt.callerId ? prevToken : undefined) : wasLinked ? prevToken : undefined,
+        code,confirmation:attempt ? attempt.confirmation : confirmation,attemptKey:attempt?.attemptKey,
+        deviceName:attempt?.deviceName ?? (this.state.deviceName || this.defaultDeviceName),platform:'wechat',
       });
       this.recordClockOffset(claim.serverTimeMs);
 
@@ -392,6 +428,11 @@ export class SyncEngine {
       this.queueAllLocalBaselineLocked();
       this.remoteChecked = false;
       this.savePersistedState();
+      if (attempt) {
+        const saved = this.kv.get(SYNC_STATE_STORAGE_KEY);
+        if (typeof saved !== 'string' || JSON.parse(saved).deviceId !== this.state.deviceId) throw new Error('Pairing credentials not persisted');
+        this.attempts.clear();
+      }
       membershipCommitted = true;
       this.pairOutcome = 'connected';
 
@@ -410,6 +451,10 @@ export class SyncEngine {
       this.emit();
       return completed;
     } catch (err) {
+      if (!membershipCommitted && this.attempts.read()) {
+        if (PairAttemptJournal.definitive(err)) this.attempts.clear();
+        else this.pairOutcome = 'unknownOutcome';
+      }
       this.handleTransportFailure(err);
       if (membershipCommitted && this.isLinked()) {
         this.pairOutcome = 'syncPending';
