@@ -189,7 +189,6 @@ Component({
       this.clearQrRetryTimer();
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = undefined;
-      syncService.cancelPairingPoll();
       rt.lastDrawnQrPayload = '';
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
@@ -212,7 +211,7 @@ Component({
         wx.showToast({
           title: snap.lastClaimedDevice?.deviceName
             ? `已连接 ${snap.lastClaimedDevice.deviceName}`
-            : '新设备已加入，进度已同步',
+            : 'Device connected.',
           icon: 'success',
         });
       }
@@ -309,7 +308,6 @@ Component({
 
     onScanQr(): void {
       if (this.data.busy) return;
-      syncService.cancelPairingPoll();
       wx.scanCode({
         onlyFromCamera: false,
         scanType: ['qrCode'],
@@ -359,7 +357,6 @@ Component({
     },
 
     onCancelSubView(): void {
-      syncService.clearActiveTicket();
       syncService.clearError();
       getModalRuntime(this).lastDrawnQrPayload = '';
       this.setData({
@@ -373,7 +370,7 @@ Component({
     },
 
     onCopyCode(): void {
-      if (!this.data.displayCode) return;
+      if (!this.data.displayCode || this.data.ticketExpired) return;
       wx.setClipboardData({
         data: this.data.displayCode,
         success: () => {
@@ -383,7 +380,6 @@ Component({
     },
 
     onShowCodeInput(): void {
-      syncService.clearActiveTicket();
       syncService.clearError();
       this.setData({
         subView: 'code',
@@ -423,7 +419,19 @@ Component({
       const wasMultiLinked = this.data.hasLinkedPeers;
       this.setData({ busy: true, errorMessage: '' });
       try {
-        const ok = await syncService.claimPairingCode(normalizedCode);
+        const ok = await syncService.claimPairingCode(normalizedCode, () => new Promise<boolean>((resolve) => {
+          wx.showModal({
+            title: 'Merge devices?',
+            content: "All connected devices will share their learning progress. This can't be undone automatically.",
+            confirmText: 'Merge',
+            cancelText: 'Cancel',
+            success: (res) => resolve(Boolean(res.confirm)),
+            fail: () => resolve(false),
+          });
+        }));
+        if (!ok && syncService.getSnapshot().pairOutcome === 'syncPending') {
+          this.setData({ subView: 'home', errorMessage: 'Device connected. Sync pending.' });
+        }
         if (ok) {
           this.setData({
             subView: 'home',

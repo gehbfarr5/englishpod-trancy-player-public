@@ -119,7 +119,22 @@ class _HttpJsonResult {
   });
 }
 
-class HttpSyncApiClient implements SyncApiClientV2 {
+/// Pairing consent extension, independent of realtime transport capability.
+abstract class SyncPairingConsentApi {
+  Future<SyncPairInspection> inspectPairingCode({
+    String? bearerToken,
+    required String code,
+  });
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
+  });
+}
+
+class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
   final String baseUrl;
   http.Client? _client;
   final Duration timeout;
@@ -321,11 +336,35 @@ class HttpSyncApiClient implements SyncApiClientV2 {
   }
 
   @override
+  Future<SyncPairInspection> inspectPairingCode({
+    String? bearerToken,
+    required String code,
+  }) async {
+    final data = await _request(
+      'POST',
+      _endpoint('/pair/inspect'),
+      bearerToken: bearerToken,
+      body: {'code': code},
+    );
+    return SyncPairInspection.fromJson(data);
+  }
+
+  @override
   Future<SyncClaimResult> claimPairingTicket({
     String? bearerToken,
     required String code,
     required String deviceName,
     required String platform,
+  }) => claimInspectedPairingTicket(
+      bearerToken: bearerToken, code: code, deviceName: deviceName, platform: platform);
+
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
   }) async {
     final data = await _request(
       'POST',
@@ -335,6 +374,7 @@ class HttpSyncApiClient implements SyncApiClientV2 {
         'code': code,
         'deviceName': deviceName,
         'platform': platform,
+        if (confirmation != null) 'confirmation': confirmation,
       },
     );
     return SyncClaimResult.fromJson(data);

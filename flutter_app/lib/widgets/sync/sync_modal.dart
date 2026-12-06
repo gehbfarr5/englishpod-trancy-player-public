@@ -106,7 +106,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   @override
   void dispose() {
-    widget.engine.stopPairingPoll();
     widget.engine.removeListener(_onEngineChanged);
     _codeInputController.dispose();
     _codeFocusNode.dispose();
@@ -122,8 +121,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         _mode = _ModalViewMode.home;
         _ticketExpired = false;
         _bannerNotice = st?.claimedDeviceName != null
-            ? '已连接「${st!.claimedDeviceName}」，进度已同步'
-            : '新设备已加入，进度已同步';
+            ? 'Device connected: ${st!.claimedDeviceName}'
+            : 'Device connected.';
       });
       return;
     }
@@ -166,7 +165,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _enterManualCodeMode();
       return;
     }
-    widget.engine.stopPairingPoll();
     setState(() {
       _localError = null;
       _bannerNotice = null;
@@ -177,7 +175,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _enterManualCodeMode() {
-    widget.engine.stopPairingPoll();
     _codeInputController.clear();
     setState(() {
       _localError = null;
@@ -198,7 +195,20 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _bannerNotice = null;
     });
     try {
-      await widget.engine.claimPairingCode(raw);
+      await widget.engine.claimPairingCode(raw, confirmMerge: () async {
+        if (!mounted) return false;
+        return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Merge devices?'),
+            content: const Text("All connected devices will share their learning progress. This can't be undone automatically."),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Merge')),
+            ],
+          ),
+        ) ?? false;
+      });
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -211,7 +221,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _localError = widget.engine.errorMessage ?? '连接失败，请核对 8 位配对码';
+        _localError = widget.engine.errorMessage;
       });
     }
   }
@@ -695,8 +705,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             onTap: _busy
                 ? null
                 : () {
-                    widget.engine.stopPairingPoll();
-                    setState(() {
+                                    setState(() {
                       _mode = _ModalViewMode.home;
                       _localError = null;
                     });

@@ -13,6 +13,7 @@
 import { CLOUD_FUNCTION_NAMES } from '../../config/env';
 import {
   ClaimPairResult,
+  PairInspection,
   PairingStatusResult,
   PairingTicket,
   SyncApiError,
@@ -179,9 +180,19 @@ export class WechatSyncTransport implements SyncTransport {
     });
   }
 
+  pairInspect(params: { token?: string; code: string }): Promise<PairInspection> {
+    return this.request<PairInspection>({
+      method: 'POST',
+      path: '/api/sync/v1/pair/inspect',
+      token: params.token,
+      body: { code: params.code },
+    });
+  }
+
   pairClaim(params: {
     token?: string;
     code: string;
+    confirmation?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult> {
@@ -191,6 +202,7 @@ export class WechatSyncTransport implements SyncTransport {
       token: params.token,
       body: {
         code: params.code,
+        ...(params.confirmation ? { confirmation: params.confirmation } : {}),
         deviceName: params.deviceName,
         platform: params.platform,
       },

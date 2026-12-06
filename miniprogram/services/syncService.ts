@@ -155,11 +155,11 @@ export class SyncService {
     this.engine.clearActiveTicket();
   }
 
-  claimPairingCode(rawCode: string): Promise<boolean> {
+  claimPairingCode(rawCode: string, confirmMerge?: () => Promise<boolean>): Promise<boolean> {
     if (!this.started) {
       this.init();
     }
-    return this.engine.claimPairingCode(rawCode);
+    return this.engine.claimPairingCode(rawCode, confirmMerge);
   }
 
   switchGroupWithCode(rawCode: string): Promise<boolean> {

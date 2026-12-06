@@ -77,6 +77,10 @@ export class SyncEngine {
   private state: PersistedSyncState;
   private status: SyncConnectionStatus = 'unlinked';
   private activeTicket: SyncEngineSnapshot['activeTicket'] = null;
+  private pairOutcome: NonNullable<SyncEngineSnapshot['pairOutcome']> = 'none';
+  private remoteChecked = false;
+  private pairCommandActive = false;
+  private pairPollInFlight = false;
   private ticketStatus: SyncEngineSnapshot['ticketStatus'] = null;
   private lastClaimedDevice: SyncEngineSnapshot['lastClaimedDevice'] = null;
   private errorMessage = '';
@@ -140,6 +144,9 @@ export class SyncEngine {
       pendingCount: this.state.dirtyLessonIds.length + (this.state.dirtyLastOpened ? 1 : 0),
       devices: [...this.state.devices],
       activeTicket: this.activeTicket,
+      pairOutcome: this.pairOutcome,
+      remoteChecked: this.remoteChecked,
+      pairingRemainingMs: Math.max(0, (this.activeTicket?.expiresAtMs ?? 0) - this.now() - this.state.clockOffsetMs),
       ticketStatus: this.ticketStatus,
       lastClaimedDevice: this.lastClaimedDevice,
       errorMessage: this.errorMessage,
@@ -160,6 +167,7 @@ export class SyncEngine {
     }
     if (this.isLinked()) {
       this.startHeartbeat();
+      this.schedulePairingPoll();
       void this.pullIfDue();
     }
   }
@@ -197,13 +205,41 @@ export class SyncEngine {
   }
 
   /** 生成一次性配对二维码和 8 位短码；若本机尚未建组则顺带上传全量基线。 */
-  async createPairingCode(): Promise<SyncEngineSnapshot['activeTicket']> {
+  async createPairingCode(regenerate = false): Promise<SyncEngineSnapshot['activeTicket']> {
+    if (this.pairCommandActive) return null;
+    this.pairCommandActive = true;
+    try {
+      if (!this.initialized) this.init();
+      const existing = this.activeTicket;
+      if (!regenerate && existing && this.ticketStatus === 'pending' && this.state.deviceToken && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
+        const status = await this.transport.pairStatus({ token: this.state.deviceToken, code: existing.code });
+        this.recordClockOffset(status.serverTimeMs);
+        if (status.status === 'pending' && this.activeTicket?.code === existing.code && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
+          this.schedulePairingPoll();
+          return existing;
+        }
+        if (this.activeTicket?.code === existing.code && status.status === 'consumed') {
+          await this.applyPairingStatus(status);
+        }
+      }
+      this.cancelPairingPoll();
+      return await this.createNewPairingCode();
+    } catch (err) {
+      this.handleTransportFailure(err);
+      throw err;
+    } finally {
+      this.pairCommandActive = false;
+    }
+  }
+
+  private async createNewPairingCode(): Promise<SyncEngineSnapshot['activeTicket']> {
     if (!this.initialized) {
       this.init();
     }
     this.clearError();
     this.revokedNotice = false;
     const wasLinked = this.isLinked();
+    this.pairOutcome = 'none';
 
     try {
       const ticket = await this.transport.pairCreate({
@@ -273,7 +309,17 @@ export class SyncEngine {
   }
 
   /** 使用 8 位设备码或二维码 URI 加入或智能合组（方案 A：已入组设备携带本机 Token 原子合组，不拆散原组）。 */
-  async claimPairingCode(rawCode: string): Promise<boolean> {
+  async claimPairingCode(rawCode: string, confirmMerge?: () => Promise<boolean>): Promise<boolean> {
+    if (this.pairCommandActive) return false;
+    this.pairCommandActive = true;
+    try {
+      return await this.claimCode(rawCode, confirmMerge);
+    } finally {
+      this.pairCommandActive = false;
+    }
+  }
+
+  private async claimCode(rawCode: string, confirmMerge?: () => Promise<boolean>): Promise<boolean> {
     if (!this.initialized) {
       this.init();
     }
@@ -288,6 +334,8 @@ export class SyncEngine {
     const wasLinked = this.isLinked();
     const prevToken = this.state.deviceToken;
     const prevStatus = this.status;
+    let membershipCommitted = false;
+    this.pairOutcome = 'none';
 
     this.clearError();
     this.revokedNotice = false;
@@ -296,9 +344,26 @@ export class SyncEngine {
     this.emit();
 
     try {
+      let confirmation: string | undefined;
+      if (this.transport.pairInspect) {
+        const inspected = await this.transport.pairInspect({ token: wasLinked ? prevToken : undefined, code });
+        if (!['NEW_CONNECTION', 'MERGE_REQUIRED', 'ALREADY_CONNECTED'].includes(inspected.kind)) {
+          throw new Error('Unknown pairing inspection result');
+        }
+        if (inspected.kind === 'MERGE_REQUIRED') {
+          if (!inspected.confirmation || !confirmMerge || !await confirmMerge()) {
+            this.status = prevStatus;
+            this.schedulePairingPoll();
+            this.emit();
+            return false;
+          }
+          confirmation = inspected.confirmation;
+        }
+      }
       const claim = await this.transport.pairClaim({
         token: wasLinked ? prevToken : undefined,
         code,
+        confirmation,
         deviceName: this.state.deviceName || this.defaultDeviceName,
         platform: 'wechat',
       });
@@ -324,7 +389,10 @@ export class SyncEngine {
       this.state.lastOpenedSeq = 0;
       this.state.devices = [...claim.devices];
       this.queueAllLocalBaselineLocked();
+      this.remoteChecked = false;
       this.savePersistedState();
+      membershipCommitted = true;
+      this.pairOutcome = 'connected';
 
       this.activeTicket = null;
       this.ticketStatus = null;
@@ -335,9 +403,19 @@ export class SyncEngine {
 
       // 串联进同一 syncChain：先推本机已有基线，再 since_seq=0 拉取并合并云端全量
       await this.enqueueSync(() => this.fullBaselineMergeInternal());
-      return this.getSnapshot().status === 'synced';
+      if (!this.isLinked()) return false;
+      const completed = this.remoteChecked && this.getSnapshot().status === 'synced';
+      this.pairOutcome = completed ? (claim.alreadyInGroup ? 'alreadyConnected' : 'completed') : 'syncPending';
+      this.emit();
+      return completed;
     } catch (err) {
       this.handleTransportFailure(err);
+      if (membershipCommitted && this.isLinked()) {
+        this.pairOutcome = 'syncPending';
+        this.emit();
+        return false;
+      }
+      if (this.activeTicket) this.schedulePairingPoll();
       if (wasLinked && this.isLinked() && this.status === 'syncing') {
         this.status = prevStatus === 'syncing' ? 'synced' : prevStatus;
         this.emit();
@@ -542,6 +620,7 @@ export class SyncEngine {
       this.errorCode = '';
       this.lastPullCheckMs = this.now();
       this.savePersistedState();
+      this.remoteChecked = true;
       this.emit();
     } catch (err) {
       this.handleTransportFailure(err);
@@ -586,6 +665,7 @@ export class SyncEngine {
       this.errorCode = '';
       this.lastPullCheckMs = this.now();
       this.savePersistedState();
+      this.remoteChecked = true;
       this.emit();
     } catch (err) {
       this.handleTransportFailure(err);
@@ -971,36 +1051,44 @@ export class SyncEngine {
     }, SYNC_PAIR_POLL_INTERVAL_MS);
   }
 
+  private async applyPairingStatus(res: import('./syncModels').PairingStatusResult): Promise<void> {
+    if (this.activeTicket?.code !== res.code || this.ticketStatus !== 'pending') return;
+    this.recordClockOffset(res.serverTimeMs);
+    this.ticketStatus = res.status;
+    if (res.status === 'consumed') {
+      this.lastClaimedDevice = res.claimedDevice ?? null;
+      this.pairOutcome = 'connected';
+      this.remoteChecked = false;
+      this.emit();
+      await this.refreshDevices();
+      await this.enqueueSync(() => this.syncCycleInternal());
+      if (this.isLinked()) {
+        this.pairOutcome = this.remoteChecked && this.status === 'synced' ? 'completed' : 'syncPending';
+        this.emit();
+      }
+    } else if (res.status === 'expired') {
+      this.emit();
+    } else if (this.foreground) {
+      this.schedulePairingPoll();
+    }
+  }
+
   private async pollPairingStatusOnce(): Promise<void> {
-    if (!this.activeTicket || this.ticketStatus !== 'pending' || !this.state.deviceToken) {
+    if (this.pairPollInFlight || !this.foreground || !this.activeTicket || this.ticketStatus !== 'pending' || !this.state.deviceToken) {
       return;
     }
+    const code = this.activeTicket.code;
+    this.pairPollInFlight = true;
     try {
-      const res = await this.transport.pairStatus({
-        token: this.state.deviceToken,
-        code: this.activeTicket.code,
-      });
-      this.recordClockOffset(res.serverTimeMs);
-      this.ticketStatus = res.status;
-      if (res.status === 'consumed') {
-        this.lastClaimedDevice = res.claimedDevice ?? null;
-        this.emit();
-        await this.refreshDevices();
-        await this.enqueueSync(() => this.syncCycleInternal());
-        return;
-      }
-      if (res.status === 'expired') {
-        this.emit();
-        return;
-      }
-      this.schedulePairingPoll();
+      const res = await this.transport.pairStatus({ token: this.state.deviceToken, code });
+      await this.applyPairingStatus(res);
     } catch (err) {
-      if (err instanceof SyncApiError && (err.status === 401 || err.code === 'DEVICE_REVOKED')) {
+      if (this.activeTicket?.code === code && err instanceof SyncApiError && (err.status === 401 || err.code === 'DEVICE_REVOKED')) {
         this.handleTransportFailure(err);
-        return;
       }
-      // 网络瞬时失败继续下一次轮询，避免打断扫码等待
-      this.schedulePairingPoll();
+    } finally {
+      this.pairPollInFlight = false;
+      if (this.foreground && this.activeTicket && this.ticketStatus === 'pending') this.schedulePairingPoll();
     }
   }
 
@@ -1071,6 +1159,8 @@ export class SyncEngine {
     this.activeTicket = null;
     this.ticketStatus = null;
     this.lastClaimedDevice = null;
+    this.pairOutcome = 'none';
+    this.remoteChecked = false;
     this.revokedNotice = showRevokedNotice;
     this.status = 'unlinked';
     this.lastPullCheckMs = 0;

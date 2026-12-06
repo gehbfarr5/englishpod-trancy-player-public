@@ -76,6 +76,13 @@ export interface PairingStatusResult {
   readonly claimedDevice?: ClaimedDeviceInfo;
 }
 
+export interface PairInspection {
+  readonly kind: 'NEW_CONNECTION' | 'MERGE_REQUIRED' | 'ALREADY_CONNECTED';
+  readonly expiresAtMs: number;
+  readonly confirmation?: string;
+}
+export type PairOutcome = 'none' | 'connected' | 'completed' | 'syncPending' | 'alreadyConnected';
+
 export interface ClaimPairResult {
   readonly groupId: string;
   readonly deviceId: string;
@@ -232,6 +239,9 @@ export interface SyncEngineSnapshot {
   readonly pendingCount: number;
   readonly devices: readonly SyncDeviceSummary[];
   readonly activeTicket: PairingTicket | null;
+  readonly pairOutcome?: PairOutcome;
+  readonly remoteChecked?: boolean;
+  readonly pairingRemainingMs?: number;
   readonly ticketStatus: PairingTicketStatus | null;
   readonly lastClaimedDevice: ClaimedDeviceInfo | null;
   readonly errorMessage: string;
@@ -246,9 +256,11 @@ export interface SyncTransport {
     platform: SyncPlatform;
   }): Promise<PairingTicket>;
   pairStatus(params: { token: string; code: string }): Promise<PairingStatusResult>;
+  pairInspect?(params: { token?: string; code: string }): Promise<PairInspection>;
   pairClaim(params: {
     token?: string;
     code: string;
+    confirmation?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult>;

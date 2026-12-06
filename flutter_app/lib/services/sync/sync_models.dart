@@ -356,6 +356,33 @@ class SyncPairingStatus {
   }
 }
 
+enum SyncPairKind { newConnection, mergeRequired, alreadyConnected }
+enum SyncPairOutcome { none, connected, completed, syncPending, alreadyConnected }
+
+class SyncPairInspection {
+  final SyncPairKind kind;
+  final String? confirmation;
+  final int expiresAtMs;
+  const SyncPairInspection({required this.kind, required this.expiresAtMs, this.confirmation});
+  factory SyncPairInspection.fromJson(Map<String, dynamic> data) {
+    final kind = switch (data['kind']) {
+      'NEW_CONNECTION' => SyncPairKind.newConnection,
+      'MERGE_REQUIRED' => SyncPairKind.mergeRequired,
+      'ALREADY_CONNECTED' => SyncPairKind.alreadyConnected,
+      _ => throw const FormatException('Unknown pairing inspection result'),
+    };
+    final confirmation = data['confirmation'] as String?;
+    if (kind == SyncPairKind.mergeRequired && (confirmation == null || confirmation.isEmpty)) {
+      throw const FormatException('Missing merge confirmation context');
+    }
+    return SyncPairInspection(
+      kind: kind,
+      expiresAtMs: (data['expiresAtMs'] as num?)?.toInt() ?? 0,
+      confirmation: confirmation,
+    );
+  }
+}
+
 class SyncClaimResult {
   final String groupId;
   final String deviceId;
