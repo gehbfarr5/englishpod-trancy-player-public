@@ -165,6 +165,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeviceName string `json:"deviceName"`
 		Platform   string `json:"platform"`
+		AttemptKey string `json:"attemptKey"`
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
@@ -187,7 +188,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 		platform = existing.Platform
 	}
 
-	res, err := s.store.CreatePairingTicket(r.Context(), existing, req.DeviceName, platform, s.cfg.PairTTL)
+	res, err := s.store.CreatePairingTicket(r.Context(), existing, req.DeviceName, platform, s.cfg.PairTTL, req.AttemptKey)
 	if err != nil {
 		s.writeStoreError(w, r, err)
 		return
@@ -286,6 +287,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code       string `json:"code"`
 		Confirmation string `json:"confirmation"`
+		AttemptKey string `json:"attemptKey"`
 		DeviceName string `json:"deviceName"`
 		Platform   string `json:"platform"`
 	}
@@ -309,7 +311,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 	existingCaller, ok := s.optionalPairCaller(w, r)
 	if !ok { return }
 
-	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup, req.Confirmation)
+	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup, req.Confirmation, req.AttemptKey)
 	if err != nil {
 		if errors.Is(err, store.ErrCodeNotFound) || errors.Is(err, store.ErrCodeExpired) || errors.Is(err, store.ErrCodeUsed) {
 			s.limiter.RecordClaimFailure(subject)
@@ -320,7 +322,8 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 
 	s.limiter.RecordClaimSuccess(subject)
 
-	// Notify waiting pair/status listeners and online peers immediately.
+	// Notify waiting listeners only on the original committed claim.
+	if !res.Replayed {
 	s.broker.Publish(res.GroupID, realtime.Event{
 		Type:           "pair_consumed",
 		ServerSeq:      res.ServerSeq,
@@ -337,6 +340,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 			ServerSeq:      res.ServerSeq,
 			SourceDeviceID: res.DeviceID,
 		})
+	}
 	}
 
 	s.writeJSON(w, r, http.StatusOK, struct {
@@ -893,6 +897,14 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 		s.writeError(w, r, http.StatusNotFound, "CODE_NOT_FOUND", "pairing code not found", 0)
 	case errors.Is(err, store.ErrCodeUsed):
 		s.writeError(w, r, http.StatusConflict, "CODE_USED", "pairing code has already been used", 0)
+	case errors.Is(err, store.ErrInvalidPairAttempt):
+		s.writeError(w,r,http.StatusBadRequest,"INVALID_PAIR_ATTEMPT","invalid pairing attempt proof",0)
+	case errors.Is(err, store.ErrPairAttemptMismatch):
+		s.writeError(w,r,http.StatusConflict,"PAIR_ATTEMPT_MISMATCH","pairing attempt does not match original request",0)
+	case errors.Is(err, store.ErrPairAttemptExpired):
+		s.writeError(w,r,http.StatusGone,"PAIR_ATTEMPT_EXPIRED","pairing attempt recovery expired",0)
+	case errors.Is(err, store.ErrPairAttemptChanged):
+		s.writeError(w,r,http.StatusConflict,"PAIR_ATTEMPT_CHANGED","pairing membership changed",0)
 	case errors.Is(err, store.ErrMergeConfirmationRequired):
 		s.writeError(w, r, http.StatusConflict, "MERGE_CONFIRMATION_REQUIRED", "inspect pairing code and confirm current device membership", 0)
 	case errors.Is(err, store.ErrGroupFull):

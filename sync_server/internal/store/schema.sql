@@ -62,3 +62,14 @@ CREATE TABLE IF NOT EXISTS lesson_progress (
 CREATE INDEX IF NOT EXISTS idx_lesson_progress_group_seq ON lesson_progress(group_id, seq);
 CREATE INDEX IF NOT EXISTS idx_devices_group_active      ON sync_devices(group_id, revoked_at_ms);
 CREATE INDEX IF NOT EXISTS idx_tickets_expires           ON pairing_tickets(expires_at_ms);
+
+-- Bounded pairing replay receipts; never store the plaintext proof or response token.
+CREATE TABLE IF NOT EXISTS pairing_attempts (
+  attempt_hash TEXT PRIMARY KEY,
+  request_hash TEXT NOT NULL,
+  sealed_result BLOB NOT NULL,
+  result_device_id TEXT NOT NULL REFERENCES sync_devices(device_id) ON DELETE CASCADE,
+  result_group_id TEXT NOT NULL,
+  expires_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pairing_attempts_expiry ON pairing_attempts(expires_at_ms);
