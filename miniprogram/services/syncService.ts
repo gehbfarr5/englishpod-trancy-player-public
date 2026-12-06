@@ -112,6 +112,8 @@ export class SyncService {
     return this.engine.getSnapshot();
   }
 
+  acknowledgePairOutcome(): void { this.engine.acknowledgePairOutcome(); }
+
   recoverPendingPairing(): Promise<void> { return this.engine.recoverPendingPairing(); }
 
   getPresentation(): SyncPresentation {

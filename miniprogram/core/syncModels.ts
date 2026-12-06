@@ -240,6 +240,8 @@ export interface SyncEngineSnapshot {
   readonly devices: readonly SyncDeviceSummary[];
   readonly activeTicket: PairingTicket | null;
   readonly pairOutcome?: PairOutcome;
+  readonly pairingBusy?: boolean;
+  readonly ticketVerified?: boolean;
   readonly remoteChecked?: boolean;
   readonly pairingRemainingMs?: number;
   readonly ticketStatus: PairingTicketStatus | null;

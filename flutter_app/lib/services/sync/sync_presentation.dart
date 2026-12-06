@@ -13,6 +13,12 @@ String syncPlatformIcon(String platform) => switch (platform) {
   _ => 'web',
 };
 
+class SyncDisplayTicket {
+  final String displayCode, qrPayload;
+  final int expiresAtMs;
+  const SyncDisplayTicket(this.displayCode, this.qrPayload, this.expiresAtMs);
+}
+
 class SyncPresentation {
   final SyncRelation relation;
   final SyncFreshness freshness;
@@ -24,7 +30,7 @@ class SyncPresentation {
   final int lastSuccessfulSyncAtMs;
   final int pairingRemainingMs;
   final String? errorCode;
-  final SyncPairingTicket? actionableTicket;
+  final SyncDisplayTicket? actionableTicket;
   const SyncPresentation({
     required this.relation, required this.freshness, required this.pairingOutcome,
     required this.devices, required this.canScanQr, required this.pairingBusy,
@@ -49,12 +55,13 @@ class SyncPresentation {
           SyncStatus.synced => engine.pendingCount > 0 ? SyncFreshness.pending : engine.remoteChecked ? SyncFreshness.upToDate : SyncFreshness.unknown,
           _ => SyncFreshness.unknown,
         };
+    final ticket = engine.activeTicket;
     return SyncPresentation(
       relation: relation, freshness: freshness, pairingOutcome: engine.pairOutcome,
       devices: List.unmodifiable(devices), canScanQr: canScanQr, pairingBusy: engine.pairCommandActive,
       pendingCount: engine.pendingCount, lastSuccessfulSyncAtMs: engine.lastSyncedAtMs,
       pairingRemainingMs: engine.pairingRemainingMs, errorCode: engine.errorCode,
-      actionableTicket: engine.pairingRemainingMs > 0 && engine.lastPairingStatus?.status != 'expired' ? engine.activeTicket : null,
+      actionableTicket: ticket != null && engine.ticketVerified && engine.pairingRemainingMs > 0 ? SyncDisplayTicket(ticket.displayCode, ticket.qrPayload, ticket.expiresAtMs) : null,
     );
   }
 }

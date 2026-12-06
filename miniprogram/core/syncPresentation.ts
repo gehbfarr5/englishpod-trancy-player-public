@@ -17,13 +17,14 @@ export interface SyncPresentation {
   readonly relation: SyncRelation;
   readonly freshness: SyncFreshness;
   readonly pairingOutcome: PairOutcome;
+  readonly pairingBusy: boolean;
   readonly devices: readonly SyncDeviceSummary[];
   readonly canScanQr: boolean;
   readonly pendingCount: number;
   readonly lastSuccessfulSyncAtMs: number;
   readonly pairingRemainingMs: number;
   readonly errorCode: string;
-  readonly actionableTicket: PairingTicket | null;
+  readonly actionableTicket: Pick<PairingTicket,'displayCode'|'qrPayload'|'expiresAtMs'> | null;
 }
 export function projectSyncPresentation(snapshot: SyncEngineSnapshot, canScanQr: boolean): SyncPresentation {
   const devices = [...snapshot.devices].sort((a,b) => Number(b.isCurrent) - Number(a.isCurrent)
@@ -36,9 +37,9 @@ export function projectSyncPresentation(snapshot: SyncEngineSnapshot, canScanQr:
     : snapshot.pendingCount ? 'pending' : snapshot.status === 'synced' && snapshot.remoteChecked ? 'upToDate' : 'unknown';
   const remaining = snapshot.pairingRemainingMs ?? 0;
   return {
-    relation, freshness, pairingOutcome: snapshot.pairOutcome ?? 'none', devices, canScanQr,
+    relation, freshness, pairingOutcome: snapshot.pairOutcome ?? 'none', pairingBusy: snapshot.pairingBusy ?? false, devices, canScanQr,
     pendingCount: snapshot.pendingCount, lastSuccessfulSyncAtMs: snapshot.lastSyncedAtMs,
     pairingRemainingMs: remaining, errorCode: snapshot.errorCode,
-    actionableTicket: snapshot.ticketStatus === 'pending' && remaining > 0 ? snapshot.activeTicket : null,
+    actionableTicket: snapshot.activeTicket && snapshot.ticketVerified && snapshot.ticketStatus === 'pending' && remaining > 0 ? {displayCode:snapshot.activeTicket.displayCode,qrPayload:snapshot.activeTicket.qrPayload,expiresAtMs:snapshot.activeTicket.expiresAtMs} : null,
   };
 }

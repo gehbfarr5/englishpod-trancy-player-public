@@ -81,6 +81,10 @@ export class SyncEngine {
   private pairOutcome: NonNullable<SyncEngineSnapshot['pairOutcome']> = 'none';
   private remoteChecked = false;
   private pairCommandActive = false;
+  private membershipMutation = false;
+  private membershipGeneration = 0;
+  private ticketVerified = false;
+  acknowledgePairOutcome(): void { if (this.pairOutcome !== 'unknownOutcome') { this.pairOutcome = 'none'; this.emit(); } }
   private get attempts(): PairAttemptJournal { return new PairAttemptJournal(this.kv,this.now); }
   async recoverPendingPairing(): Promise<void> {
     const pending = this.attempts.read();
@@ -123,6 +127,7 @@ export class SyncEngine {
     if (!this.initialized) {
       this.state = this.loadPersistedState();
       this.status = this.isLinked() ? 'synced' : 'unlinked';
+      try { if (this.attempts.read()) this.pairOutcome = 'unknownOutcome'; } catch { this.pairOutcome = 'unknownOutcome'; }
       this.initialized = true;
       if (this.isLinked() && this.foreground) {
         this.startHeartbeat();
@@ -154,6 +159,8 @@ export class SyncEngine {
       devices: [...this.state.devices],
       activeTicket: this.activeTicket,
       pairOutcome: this.pairOutcome,
+      pairingBusy: this.pairCommandActive,
+      ticketVerified: this.ticketVerified,
       remoteChecked: this.remoteChecked,
       pairingRemainingMs: Math.max(0, (this.activeTicket?.expiresAtMs ?? 0) - this.now() - this.state.clockOffsetMs),
       ticketStatus: this.ticketStatus,
@@ -224,6 +231,7 @@ export class SyncEngine {
         const status = await this.transport.pairStatus({ token: this.state.deviceToken, code: existing.code });
         this.recordClockOffset(status.serverTimeMs);
         if (status.status === 'pending' && this.activeTicket?.code === existing.code && existing.expiresAtMs > this.now() + this.state.clockOffsetMs) {
+          this.ticketVerified = true;
           this.schedulePairingPoll();
           return existing;
         }
@@ -294,10 +302,11 @@ export class SyncEngine {
 
       if (attempt) {
         const saved = this.kv.get(SYNC_STATE_STORAGE_KEY);
-        if (typeof saved !== 'string' || JSON.parse(saved).deviceId !== this.state.deviceId) throw new Error('Pairing credentials not persisted');
+        if (typeof saved !== 'string' || (JSON.parse(saved).deviceId !== this.state.deviceId || JSON.parse(saved).deviceToken !== this.state.deviceToken)) throw new Error('Pairing credentials not persisted');
         this.attempts.clear();
       }
       this.activeTicket = ticket;
+      this.ticketVerified = false;
       this.ticketStatus = 'pending';
       if (attempt) {
         const status = await this.transport.pairStatus({token:this.state.deviceToken,code:ticket.code});
@@ -307,6 +316,7 @@ export class SyncEngine {
         }
         this.recordClockOffset(status.serverTimeMs);
       }
+      this.ticketVerified = ticket.expiresAtMs > this.now() + this.state.clockOffsetMs;
       this.lastClaimedDevice = null;
       this.emit();
 
@@ -370,6 +380,9 @@ export class SyncEngine {
     this.clearError();
     this.revokedNotice = false;
     this.cancelPairingPoll();
+    this.membershipMutation = true;
+    this.membershipGeneration++;
+    await this.syncChain;
     this.status = 'syncing';
     this.emit();
 
@@ -430,13 +443,15 @@ export class SyncEngine {
       this.savePersistedState();
       if (attempt) {
         const saved = this.kv.get(SYNC_STATE_STORAGE_KEY);
-        if (typeof saved !== 'string' || JSON.parse(saved).deviceId !== this.state.deviceId) throw new Error('Pairing credentials not persisted');
+        if (typeof saved !== 'string' || (JSON.parse(saved).deviceId !== this.state.deviceId || JSON.parse(saved).deviceToken !== this.state.deviceToken)) throw new Error('Pairing credentials not persisted');
         this.attempts.clear();
       }
       membershipCommitted = true;
+      this.membershipMutation = false;
       this.pairOutcome = 'connected';
 
       this.activeTicket = null;
+      this.ticketVerified = false;
       this.ticketStatus = null;
       if (this.foreground) {
         this.startHeartbeat();
@@ -467,6 +482,8 @@ export class SyncEngine {
         this.emit();
       }
       return false;
+    } finally {
+      this.membershipMutation = false;
     }
   }
 
@@ -554,8 +571,12 @@ export class SyncEngine {
     if (!this.isLinked()) {
       return [];
     }
+    if (this.membershipMutation) return this.state.devices;
+    const generation = this.membershipGeneration;
+    const expectedGroup = this.state.groupId;
     try {
       const res = await this.transport.listDevices({ token: this.state.deviceToken });
+      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.state.devices;
       this.recordClockOffset(res.serverTimeMs);
       this.state.devices = [...res.devices];
       const self = res.devices.find((d) => d.isCurrent || d.deviceId === this.state.deviceId);
@@ -566,6 +587,7 @@ export class SyncEngine {
       this.emit();
       return this.state.devices;
     } catch (err) {
+      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.state.devices;
       this.handleTransportFailure(err);
       return this.state.devices;
     }
@@ -668,7 +690,7 @@ export class SyncEngine {
     try {
       await this.pushDirtyChunksLocked();
       await this.pullPagesLocked(0);
-      this.status = 'synced';
+      this.status = this.state.dirtyLessonIds.length || this.state.dirtyLastOpened ? 'offline' : 'synced';
       this.errorMessage = '';
       this.errorCode = '';
       this.lastPullCheckMs = this.now();
@@ -699,7 +721,7 @@ export class SyncEngine {
   }
 
   private async syncCycleInternal(): Promise<void> {
-    if (!this.isLinked()) return;
+    if (!this.isLinked() || this.membershipMutation) return;
     this.status = 'syncing';
     this.emit();
     try {
@@ -713,7 +735,7 @@ export class SyncEngine {
         await this.pushDirtyChunksLocked();
         await this.pullPagesLocked(this.state.lastSyncedSeq);
       }
-      this.status = 'synced';
+      this.status = this.state.dirtyLessonIds.length || this.state.dirtyLastOpened ? 'offline' : 'synced';
       this.errorMessage = '';
       this.errorCode = '';
       this.lastPullCheckMs = this.now();
@@ -1109,6 +1131,7 @@ export class SyncEngine {
     if (this.activeTicket?.code !== res.code || this.ticketStatus !== 'pending') return;
     this.recordClockOffset(res.serverTimeMs);
     this.ticketStatus = res.status;
+    this.ticketVerified = res.status === 'pending' && res.expiresAtMs > this.now() + this.state.clockOffsetMs;
     if (res.status === 'consumed') {
       this.lastClaimedDevice = res.claimedDevice ?? null;
       this.pairOutcome = 'connected';
@@ -1216,6 +1239,8 @@ export class SyncEngine {
     this.pairOutcome = 'none';
     this.remoteChecked = false;
     this.revokedNotice = showRevokedNotice;
+    this.membershipGeneration++;
+    this.ticketVerified = false;
     this.status = 'unlinked';
     this.lastPullCheckMs = 0;
 
