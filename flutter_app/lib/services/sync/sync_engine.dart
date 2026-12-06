@@ -9,6 +9,8 @@ import 'sync_models.dart';
 import 'sync_sse_client.dart';
 import 'sync_storage_bridge.dart';
 
+enum ManualSyncResult { success, pending, offline, error, disconnected, unavailable }
+
 class SyncEngine extends ChangeNotifier {
   final SyncApiClient apiClient;
   final SyncKeyValueStore kvStore;
@@ -43,6 +45,8 @@ class SyncEngine extends ChangeNotifier {
   SyncSseClient? _realtimeClient;
   SyncHandoffState? _activeHandoff;
   Future<void>? _inFlightSync;
+  Future<ManualSyncResult>? _manualSyncInFlight;
+  int _completedRemotePasses = 0;
   bool _resyncRequested = false;
   bool _pendingForcePull = false;
   int _lastPeriodicPushAttemptMs = 0;
@@ -71,6 +75,7 @@ class SyncEngine extends ChangeNotifier {
   SyncPairingTicket? get activeTicket => _activeTicket;
   SyncPairOutcome get pairOutcome => _pairOutcome;
   bool get remoteChecked => _remoteChecked;
+  bool get manualSyncActive => _manualSyncInFlight != null;
   PairAttemptJournal get _attempts => PairAttemptJournal(kvStore);
   Future<bool> hasPendingPairAttempt() async => await _attempts.read() != null;
   Future<void> recoverPendingPairing() async {
@@ -740,34 +745,69 @@ class SyncEngine extends ChangeNotifier {
     await syncNow(forcePull: true);
   }
 
-  Future<void> syncNow({bool forcePull = true}) async {
-    if (_pairMutationInProgress) return;
-    if (!_state.isLinked || !isConfigured) return;
+  /// M01: distinguish the outcome of this manual request from cached freshness.
+  /// Repeated taps share one future; automatic sync keeps its original API.
+  Future<ManualSyncResult> manualSyncNow() {
+    final active = _manualSyncInFlight;
+    if (active != null) return active;
+    if (!_state.isLinked) return Future.value(ManualSyncResult.disconnected);
+    if (!isConfigured || _pairCommandActive || _pairMutationInProgress || _disposed) {
+      return Future.value(ManualSyncResult.unavailable);
+    }
+    final generation = _membershipGeneration;
+    final before = _completedRemotePasses;
+    final request = Future<ManualSyncResult>.microtask(() async {
+      try {
+        await syncNow(forcePull: true);
+      } catch (_) {
+        // The engine records typed failure and retains pending data.
+      }
+      if (_disposed || !_state.isLinked) return ManualSyncResult.disconnected;
+      if (generation != _membershipGeneration || _pairMutationInProgress) return ManualSyncResult.unavailable;
+      if (_status == SyncStatus.error) return ManualSyncResult.error;
+      if (_errorCode == 'NETWORK_ERROR') return ManualSyncResult.offline;
+      if (pendingCount > 0) return ManualSyncResult.pending;
+      if (_status == SyncStatus.pendingOffline) return ManualSyncResult.offline;
+      if (_completedRemotePasses > before && _remoteChecked && _status == SyncStatus.synced) {
+        return ManualSyncResult.success;
+      }
+      return ManualSyncResult.unavailable;
+    }).whenComplete(() {
+      _manualSyncInFlight = null;
+      _safeNotify();
+    });
+    _manualSyncInFlight = request;
+    _safeNotify();
+    return request;
+  }
+
+  Future<void> syncNow({bool forcePull = true}) {
+    if (_pairMutationInProgress || !_state.isLinked || !isConfigured || _disposed) {
+      return Future<void>.value();
+    }
     if (_inFlightSync != null) {
       _resyncRequested = true;
       if (forcePull) _pendingForcePull = true;
       return _inFlightSync!;
     }
-
-    final completer = Completer<void>();
-    _inFlightSync = completer.future;
-
-    try {
-      var nextForcePull = forcePull;
-      do {
-        _resyncRequested = false;
-        final runForcePull = nextForcePull || _pendingForcePull;
-        _pendingForcePull = false;
-        nextForcePull = false;
-        await _executeSyncPass(forcePull: runForcePull);
-      } while (_resyncRequested && _state.isLinked && !_disposed && !_pairMutationInProgress);
-      completer.complete();
-    } catch (e, st) {
-      completer.completeError(e, st);
-      rethrow;
-    } finally {
-      _inFlightSync = null;
-    }
+    // One shared Future, including its error; do not create an unobserved
+    // second Completer error when the first caller awaits a failed sync.
+    final task = Future<void>.microtask(() async {
+      try {
+        var nextForcePull = forcePull;
+        do {
+          _resyncRequested = false;
+          final runForcePull = nextForcePull || _pendingForcePull;
+          _pendingForcePull = false;
+          nextForcePull = false;
+          await _executeSyncPass(forcePull: runForcePull);
+        } while (_resyncRequested && _state.isLinked && !_disposed && !_pairMutationInProgress);
+      } finally {
+        _inFlightSync = null;
+      }
+    });
+    _inFlightSync = task;
+    return task;
   }
 
   void _reconcileGroupMetadata({
@@ -851,6 +891,8 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> _executeSyncPass({required bool forcePull}) async {
+    if (_pairMutationInProgress || !_state.isLinked || _disposed) return;
+    if (forcePull) _remoteChecked = false;
     _errorCode = null;
     _errorMessage = null;
     _status = SyncStatus.syncing;
@@ -891,6 +933,9 @@ class SyncEngine extends ChangeNotifier {
           sentLessons: chunk,
           sentLastOpened: anchorPending,
         );
+        if (res.hasMore) {
+          throw const SyncApiException(statusCode: 409, code: 'INCOMPLETE_PULL', message: 'Remote check incomplete. Retry sync.');
+        }
         await _applyPulledDelta(
           serverTimeMs: res.serverTimeMs,
           serverSeq: res.serverSeq,
@@ -946,6 +991,9 @@ class SyncEngine extends ChangeNotifier {
                   bearerToken: _state.deviceToken,
                   sinceSeq: _state.lastServerSeq,
                 );
+          if (pullRes.hasMore) {
+            throw const SyncApiException(statusCode: 409, code: 'INCOMPLETE_PULL', message: 'Remote check incomplete. Retry sync.');
+          }
           if (!pullRes.notModified) {
             await _applyPulledDelta(
               serverTimeMs: pullRes.serverTimeMs,
@@ -967,7 +1015,10 @@ class SyncEngine extends ChangeNotifier {
           ? SyncStatus.pendingOffline
           : SyncStatus.synced;
       await _persistState();
-      if (forcePull) _remoteChecked = true;
+      if (forcePull) {
+        _remoteChecked = true;
+        _completedRemotePasses++;
+      }
       if (_pairOutcome == SyncPairOutcome.syncPending && _remoteChecked && _status == SyncStatus.synced) {
         _pairOutcome = SyncPairOutcome.completed;
         _statusMessage = 'Your progress is up to date.';

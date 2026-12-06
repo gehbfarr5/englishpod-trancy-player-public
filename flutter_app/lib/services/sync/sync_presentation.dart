@@ -5,6 +5,16 @@ import 'sync_models.dart';
 enum SyncRelation { localOnly, unknown, linked, revoked }
 enum SyncFreshness { localOnly, unknown, checking, upToDate, pending, offline, error }
 
+String manualSyncStatusLabel(SyncFreshness freshness, {required bool manualActive, required String lastSyncedLabel}) => switch (freshness) {
+  SyncFreshness.checking => 'Syncing…',
+  SyncFreshness.upToDate => 'Up to date · $lastSyncedLabel',
+  SyncFreshness.pending => 'Pending sync',
+  SyncFreshness.offline => 'Offline',
+  SyncFreshness.error => "Couldn't sync",
+  SyncFreshness.localOnly => 'Disconnected',
+  SyncFreshness.unknown => manualActive ? 'Checking…' : 'Not checked yet',
+};
+
 String syncPlatformIcon(String platform) => switch (platform) {
   'ios' || 'ipad' => 'apple',
   'android' => 'android',
@@ -26,6 +36,7 @@ class SyncPresentation {
   final List<SyncDeviceSummary> devices;
   final bool canScanQr;
   final bool pairingBusy;
+  final bool manualSyncActive;
   final int pendingCount;
   final int lastSuccessfulSyncAtMs;
   final int pairingRemainingMs;
@@ -35,7 +46,7 @@ class SyncPresentation {
     required this.relation, required this.freshness, required this.pairingOutcome,
     required this.devices, required this.canScanQr, required this.pairingBusy,
     required this.pendingCount, required this.lastSuccessfulSyncAtMs,
-    required this.pairingRemainingMs, this.errorCode, this.actionableTicket,
+    required this.pairingRemainingMs, this.manualSyncActive = false, this.errorCode, this.actionableTicket,
   });
   factory SyncPresentation.fromEngine(SyncEngine engine, {required bool canScanQr}) {
     final devices = engine.devices.toList()..sort((a,b) {
@@ -59,6 +70,7 @@ class SyncPresentation {
     return SyncPresentation(
       relation: relation, freshness: freshness, pairingOutcome: engine.pairOutcome,
       devices: List.unmodifiable(devices), canScanQr: canScanQr, pairingBusy: engine.pairCommandActive,
+      manualSyncActive: engine.manualSyncActive,
       pendingCount: engine.pendingCount, lastSuccessfulSyncAtMs: engine.lastSyncedAtMs,
       pairingRemainingMs: engine.pairingRemainingMs, errorCode: engine.errorCode,
       actionableTicket: ticket != null && engine.ticketVerified && engine.pairingRemainingMs > 0 ? SyncDisplayTicket(ticket.displayCode, ticket.qrPayload, ticket.expiresAtMs) : null,

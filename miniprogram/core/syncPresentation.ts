@@ -43,3 +43,20 @@ export function projectSyncPresentation(snapshot: SyncEngineSnapshot, canScanQr:
     actionableTicket: snapshot.activeTicket && snapshot.ticketVerified && snapshot.ticketStatus === 'pending' && remaining > 0 ? {displayCode:snapshot.activeTicket.displayCode,qrPayload:snapshot.activeTicket.qrPayload,expiresAtMs:snapshot.activeTicket.expiresAtMs} : null,
   };
 }
+
+/** M01: a successful return is necessary but not sufficient for a checkmark. */
+export function manualSyncSucceeded(ok: boolean, snapshot: SyncEngineSnapshot): boolean {
+  const p = projectSyncPresentation(snapshot, false);
+  return ok && p.relation === 'linked' && p.freshness === 'upToDate' && !p.pairingBusy;
+}
+export function manualSyncStatusLabel(freshness: SyncFreshness, lastSyncedLabel: string, manualActive = false): string {
+  switch (freshness) {
+    case 'checking': return 'Syncing…';
+    case 'upToDate': return 'Up to date · ' + lastSyncedLabel;
+    case 'pending': return 'Pending sync';
+    case 'offline': return 'Offline';
+    case 'error': return "Couldn't sync";
+    case 'localOnly': return 'Disconnected';
+    default: return manualActive ? 'Checking…' : 'Not checked yet';
+  }
+}

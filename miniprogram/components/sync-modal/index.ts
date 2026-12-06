@@ -9,6 +9,8 @@
  */
 
 import { generateQrMatrix } from '../../core/qrMatrix';
+import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
+import { manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
@@ -35,6 +37,8 @@ interface ModalRuntime {
   lastDrawnQrPayload: string;
   touchStartY: number | null;
   touchDeltaY: number;
+  manualGeneration: number;
+  feedbackTimer?: ReturnType<typeof setTimeout>;
 }
 
 const runtimeByInstance = new WeakMap<object, ModalRuntime>();
@@ -42,7 +46,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -137,6 +141,7 @@ Component({
     codeReady: false,
     codeFocus: false,
     busy: false,
+    manualFeedback: 'idle' as InlineFeedbackPhase,
     errorMessage: '',
     revokedNotice: false,
     renaming: false,
@@ -169,6 +174,7 @@ Component({
         codeReady: false,
         codeFocus: false,
         busy: false,
+        manualFeedback: 'idle',
         renaming: false,
         errorMessage: '',
         ticketExpired: false,
@@ -185,6 +191,9 @@ Component({
 
     handleCloseCleanup(): void {
       const rt = getModalRuntime(this);
+      rt.manualGeneration++;
+      if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+      rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
       this.clearQrRetryTimer();
       rt.unsubscribeSync?.();
@@ -195,10 +204,9 @@ Component({
     },
 
     computeStatusLabel(snap: SyncEngineSnapshot): string {
-      if (snap.status === 'syncing') return '正在同步…';
-      if (snap.status === 'offline') return '待同步 · 联网后自动上传';
-      if (snap.status === 'error') return '同步暂未完成 · 稍后重试';
-      return `已同步 · ${formatRelativeTime(snap.lastSyncedAtMs)}`;
+      const p = projectSyncPresentation(snap, typeof wx.scanCode === 'function');
+      const label = p.lastSuccessfulSyncAtMs > 0 ? formatRelativeTime(p.lastSuccessfulSyncAtMs) : '';
+      return manualSyncStatusLabel(p.freshness, label, this.data.manualFeedback === 'running');
     },
 
     applySnapshot(snap: SyncEngineSnapshot): void {
@@ -245,6 +253,13 @@ Component({
         this.clearCountdownTimer();
       }
 
+      if (!hasLinkedPeers && this.data.manualFeedback !== 'idle') {
+        const rt = getModalRuntime(this);
+        rt.manualGeneration++;
+        if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+        rt.feedbackTimer = undefined;
+        patch.manualFeedback = 'idle';
+      }
       this.setData(patch);
 
       if (this.data.visible && nextSubView === 'qr' && snap.activeTicket?.qrPayload) {
@@ -453,19 +468,37 @@ Component({
     // -------------------------------------------------------------- 已连接管理
 
     onSyncNow(): void {
-      if (this.data.busy || !this.data.linked) return;
-      this.setData({ busy: true });
-      void syncService
-        .syncNow()
-        .then((ok) => {
-          if (ok) {
-            void syncService.refreshDevices();
-            wx.showToast({ title: '已完成双向同步', icon: 'success' });
+      if (this.data.busy || !this.data.linked || this.data.manualFeedback === 'running') return;
+      const rt = getModalRuntime(this);
+      const generation = ++rt.manualGeneration;
+      if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
+      rt.feedbackTimer = undefined;
+      this.setData({ manualFeedback: 'running', errorMessage: '' });
+      const visible = () => rt.manualGeneration === generation && this.data.visible &&
+        this.data.subView === 'home' && this.data.hasLinkedPeers;
+      void (async () => {
+        let ok = false;
+        try {
+          const synced = await syncService.syncNow();
+          if (synced) {
+            // Refresh the device list independently of the learning-progress result.
+            await syncService.refreshDevices().catch(() => []);
+            ok = manualSyncSucceeded(synced, syncService.getSnapshot());
           }
-        })
-        .finally(() => {
-          this.setData({ busy: false });
-        });
+        } catch (_) {}
+        if (rt.manualGeneration !== generation) return;
+        if (!visible()) {
+          this.setData({ manualFeedback:'idle' });
+          return;
+        }
+        this.setData({ manualFeedback: ok ? 'success' : 'idle' });
+        if (ok) {
+          rt.feedbackTimer = setTimeout(() => {
+            if (visible()) this.setData({ manualFeedback:'idle' });
+            rt.feedbackTimer = undefined;
+          }, MOTION.feedbackSuccess + MOTION.feedbackHold);
+        }
+      })();
     },
 
     onOpenSelfMenu(): void {

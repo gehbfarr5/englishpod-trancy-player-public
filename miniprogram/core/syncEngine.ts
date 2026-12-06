@@ -94,6 +94,7 @@ export class SyncEngine {
   }
   private pairPollInFlight = false;
   private manualSyncInFlight: Promise<boolean> | null = null;
+  private completedRemotePasses = 0;
   private ticketStatus: SyncEngineSnapshot['ticketStatus'] = null;
   private lastClaimedDevice: SyncEngineSnapshot['lastClaimedDevice'] = null;
   private errorMessage = '';
@@ -537,13 +538,21 @@ export class SyncEngine {
     if (!this.initialized) {
       this.init();
     }
-    if (!this.isLinked()) {
+    if (!this.isLinked() || this.membershipMutation || this.pairCommandActive) {
       return false;
     }
+    const generation = this.membershipGeneration;
     this.clearDebounce();
     this.clearError();
-    await this.enqueueSync(() => this.syncCycleInternal());
-    return this.status === 'synced';
+    let completed = false;
+    await this.enqueueSync(async () => {
+      if (!this.isLinked() || this.membershipMutation || this.pairCommandActive || generation !== this.membershipGeneration) return;
+      const before = this.completedRemotePasses;
+      await this.syncCycleInternal();
+      completed = this.completedRemotePasses > before && this.remoteChecked && this.status === 'synced';
+    });
+    return completed && generation === this.membershipGeneration && this.isLinked() &&
+      this.status === 'synced' && this.state.dirtyLessonIds.length === 0 && !this.state.dirtyLastOpened;
   }
 
   async pullIfDue(minIntervalMs = SYNC_PULL_MIN_INTERVAL_MS): Promise<void> {
@@ -588,7 +597,11 @@ export class SyncEngine {
       return this.state.devices;
     } catch (err) {
       if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.state.devices;
-      this.handleTransportFailure(err);
+      // A list-only failure must not invalidate a verified learning-progress pass.
+      // Revocation remains authoritative.
+      const revoked = err instanceof SyncApiError && err.status === 401 &&
+        (err.code === 'DEVICE_REVOKED' || err.code === 'UNAUTHORIZED');
+      if (revoked || !this.remoteChecked || this.status !== 'synced') this.handleTransportFailure(err);
       return this.state.devices;
     }
   }
@@ -722,6 +735,7 @@ export class SyncEngine {
 
   private async syncCycleInternal(): Promise<void> {
     if (!this.isLinked() || this.membershipMutation) return;
+    this.remoteChecked = false;
     this.status = 'syncing';
     this.emit();
     try {
@@ -741,6 +755,7 @@ export class SyncEngine {
       this.lastPullCheckMs = this.now();
       this.savePersistedState();
       this.remoteChecked = true;
+      this.completedRemotePasses++;
       if (this.pairOutcome === 'syncPending' && this.status === 'synced') this.pairOutcome = 'completed';
       this.emit();
     } catch (err) {

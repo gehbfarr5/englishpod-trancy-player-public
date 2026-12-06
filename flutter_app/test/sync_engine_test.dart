@@ -197,6 +197,28 @@ class FakeSyncApiClient implements SyncApiClient {
 }
 
 void main() {
+  test('M01 manual sync coalesces, verifies a new remote pass, and never succeeds on failure or revocation', () async {
+    final player = make();
+    final api = FakeSyncApiClient();
+    final engine = SyncEngine(apiClient: api, kvStore: InMemorySyncKeyValueStore(),
+      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened:false),
+      baseUrl:'https://sync.example.test/api/sync/v1', platform:'web', defaultDeviceName:'Browser');
+    await engine.initialize();
+    expect(await engine.manualSyncNow(), ManualSyncResult.disconnected);
+    await engine.claimPairingCode('K7M9P2XR');
+    final before = api.pullCalls;
+    final first = engine.manualSyncNow();
+    final duplicate = engine.manualSyncNow();
+    expect(identical(first, duplicate), isTrue);
+    expect(await first, ManualSyncResult.success);
+    expect(api.pullCalls, before + 1);
+    api.nextError = const SyncApiException(statusCode:503, code:'NETWORK_ERROR', message:'offline');
+    expect(await engine.manualSyncNow(), ManualSyncResult.offline);
+    api.nextError = const SyncApiException(statusCode:401, code:'DEVICE_REVOKED', message:'revoked');
+    expect(await engine.manualSyncNow(), ManualSyncResult.disconnected);
+    engine.dispose();
+    player.dispose();
+  });
   test('pairing code normalization, formatting, and 335-lesson whitelist', () {
     var validCount = 0;
     for (var i = 1; i <= 365; i++) {

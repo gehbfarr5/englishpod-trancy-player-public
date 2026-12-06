@@ -616,3 +616,23 @@ test('lost claim response is recovered using the same persisted random proof aft
   assert.equal(kv.get('ep_sync_pair_attempt_v1'),'');
   engine.dispose();
 });
+
+test('M01 manual sync coalesces repeated calls and rejects stale success after failure', async () => {
+  const kv=createMemoryKeyValue(), bridge=new FakeProgressBridge(), transport=createFakeTransport(), scheduler=new FakeTimerScheduler();
+  const engine=new SyncEngine({kv,bridge,transport,now:()=>1760000000000,setTimer:scheduler.setTimer,clearTimer:scheduler.clearTimer});
+  engine.init();
+  assert.equal(await engine.syncNow(),false);
+  await engine.claimPairingCode('K7M9P2XR');
+  const before=transport.pullSinceSeqs.length;
+  const one=engine.syncNow(), two=engine.syncNow();
+  assert.equal(one,two);
+  assert.equal(await one,true);
+  assert.equal(transport.pullSinceSeqs.length,before+1);
+  transport.failWithNetwork=true;
+  assert.equal(await engine.syncNow(),false);
+  transport.failWithNetwork=false;
+  transport.failWithRevoked=true;
+  assert.equal(await engine.syncNow(),false);
+  assert.equal(engine.getSnapshot().linked,false);
+  engine.dispose();
+});
