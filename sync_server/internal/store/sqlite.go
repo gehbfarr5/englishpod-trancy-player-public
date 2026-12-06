@@ -530,6 +530,7 @@ func (s *Store) ClaimPairingTicket(
 	deviceName string,
 	platform string,
 	maxDevices int,
+	confirmation ...string,
 ) (*ClaimPairResult, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -547,13 +548,14 @@ func (s *Store) ClaimPairingTicket(
 		ticketGroupID string
 		expiresAtMs   int64
 		consumedAtMs  sql.NullInt64
+		issuerID string
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT group_id, expires_at_ms, consumed_at_ms
+		SELECT group_id, expires_at_ms, consumed_at_ms, created_by
 		FROM pairing_tickets
 		WHERE code_hash = ?`,
 		codeHash,
-	).Scan(&ticketGroupID, &expiresAtMs, &consumedAtMs)
+	).Scan(&ticketGroupID, &expiresAtMs, &consumedAtMs, &issuerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCodeNotFound
 	}
@@ -567,7 +569,9 @@ func (s *Store) ClaimPairingTicket(
 		return nil, ErrCodeExpired
 	}
 
-	// Re-verify existingCaller inside the write transaction; fall back to fresh join if revoked.
+	if err := validatePairIssuer(ctx, tx, ticketGroupID, issuerID); err != nil { return nil, err }
+
+	// Re-verify caller inside the transaction; never silently replace a revoked credential.
 	var caller *AuthenticatedDevice
 	if existingCaller != nil {
 		var (
@@ -578,11 +582,11 @@ func (s *Store) ClaimPairingTicket(
 			SELECT group_id, revoked_at_ms FROM sync_devices WHERE device_id = ?`,
 			existingCaller.DeviceID,
 		).Scan(&curGroupID, &revoked)
-		if err == nil && !revoked.Valid {
-			copied := *existingCaller
-			copied.GroupID = curGroupID
-			caller = &copied
-		}
+		if errors.Is(err, sql.ErrNoRows) || revoked.Valid { return nil, ErrDeviceRevoked }
+		if err != nil { return nil, err }
+		copied := *existingCaller
+		copied.GroupID = curGroupID
+		caller = &copied
 	}
 
 	// Case 1: Caller already belongs to the ticket's group -> idempotent no-op merge.
@@ -637,6 +641,12 @@ func (s *Store) ClaimPairingTicket(
 		}
 		if ticketActiveCount+callerActiveCount > maxDevices {
 			return nil, ErrGroupFull
+		}
+
+		if callerActiveCount > 1 {
+			want, err := pairConfirmation(ctx, tx, codeHash, caller.DeviceID, callerGroupID, ticketGroupID)
+			if err != nil { return nil, err }
+			if len(confirmation) != 1 || confirmation[0] != want { return nil, ErrMergeConfirmationRequired }
 		}
 
 		// Load both group headers so merged server_seq strictly advances past both groups.

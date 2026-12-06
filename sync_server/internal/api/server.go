@@ -95,6 +95,7 @@ func NewServer(cfg config.Config, st *store.Store, lim *ratelimit.Limiter, now f
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /api/sync/v1/pair/create", s.handlePairCreate)
 	mux.HandleFunc("GET /api/sync/v1/pair/status", s.handlePairStatus)
+	mux.HandleFunc("POST /api/sync/v1/pair/inspect", s.handlePairInspect)
 	mux.HandleFunc("POST /api/sync/v1/pair/claim", s.handlePairClaim)
 	mux.HandleFunc("POST /api/sync/v1/sync", s.handleBidirectionalSync)
 	mux.HandleFunc("POST /api/sync/v1/sync/push", s.handleSyncPush)
@@ -284,6 +285,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Code       string `json:"code"`
+		Confirmation string `json:"confirmation"`
 		DeviceName string `json:"deviceName"`
 		Platform   string `json:"platform"`
 	}
@@ -304,16 +306,10 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var existingCaller *store.AuthenticatedDevice
-	if rawAuth := strings.TrimSpace(r.Header.Get("Authorization")); rawAuth != "" {
-		if token, ok := parseBearerToken(rawAuth); ok {
-			if dev, authErr := s.store.AuthenticateDevice(r.Context(), token); authErr == nil {
-				existingCaller = dev
-			}
-		}
-	}
+	existingCaller, ok := s.optionalPairCaller(w, r)
+	if !ok { return }
 
-	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup)
+	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup, req.Confirmation)
 	if err != nil {
 		if errors.Is(err, store.ErrCodeNotFound) || errors.Is(err, store.ErrCodeExpired) || errors.Is(err, store.ErrCodeUsed) {
 			s.limiter.RecordClaimFailure(subject)
@@ -897,6 +893,8 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 		s.writeError(w, r, http.StatusNotFound, "CODE_NOT_FOUND", "pairing code not found", 0)
 	case errors.Is(err, store.ErrCodeUsed):
 		s.writeError(w, r, http.StatusConflict, "CODE_USED", "pairing code has already been used", 0)
+	case errors.Is(err, store.ErrMergeConfirmationRequired):
+		s.writeError(w, r, http.StatusConflict, "MERGE_CONFIRMATION_REQUIRED", "inspect pairing code and confirm current device membership", 0)
 	case errors.Is(err, store.ErrGroupFull):
 		s.writeError(w, r, http.StatusConflict, "GROUP_FULL", "sync group has reached the maximum of 10 active devices", 0)
 	case errors.Is(err, store.ErrCodeExpired):

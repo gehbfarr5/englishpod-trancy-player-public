@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/sync/sync_models.dart';
+import '../optical_capsule.dart';
 import 'sync_theme.dart';
 
 /// Top-right library completion pill that also serves as the single restrained entry
@@ -106,39 +107,40 @@ class _SyncProgressPillState extends State<SyncProgressPill>
               curve: Curves.easeOut,
               child: Container(
                 height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 11),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: t.surfaceInset,
                   borderRadius: BorderRadius.circular(9999),
                   border: Border.all(color: t.border),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (dotColor != null) ...[
-                      FadeTransition(
-                        opacity: _pulseCtrl.drive(Tween(begin: 0.35, end: 1.0)),
-                        child: Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: dotColor,
-                            shape: BoxShape.circle,
+                child: OpticalCapsuleContent(
+                  height: 28,
+                  fontSize: 11.5,
+                  leading: dotColor == null
+                      ? null
+                      : FadeTransition(
+                          opacity:
+                              _pulseCtrl.drive(Tween(begin: 0.35, end: 1.0)),
+                          child: Container(
+                            width: 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: dotColor,
+                              shape: BoxShape.circle,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      '${widget.completedCount} / ${widget.totalCount} Done',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: t.accent,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                  leadingKind: OpticalCapsuleAdornment.dot,
+                  leadingSize: 5.0,
+                  label: OpticalCapsuleLabel(
+                    '${widget.completedCount} / ${widget.totalCount} Done',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: t.accent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),

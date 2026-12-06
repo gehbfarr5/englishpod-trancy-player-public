@@ -341,9 +341,17 @@ func TestPlanASmartGroupMergeHTTP(t *testing.T) {
 	}, nil))
 	codePad := r3["code"].(string)
 
+	// Unconfirmed legacy client must not merge. Inspect must leave the code pending.
+	unconfirmed := env.do(t, http.MethodPost, "/api/sync/v1/pair/claim", tokenH, "203.0.113.30", map[string]any{"code":codePad,"deviceName":"HUAWEI Pura X View","platform":"harmonyos"}, nil)
+	if unconfirmed.Code != http.StatusConflict { t.Fatalf("unconfirmed merge: %d %s", unconfirmed.Code, unconfirmed.Body.String()) }
+	preflight := env.do(t, http.MethodPost, "/api/sync/v1/pair/inspect", tokenH, "203.0.113.30", map[string]any{"code":codePad}, nil)
+	if preflight.Code != http.StatusOK { t.Fatalf("inspect: %d %s", preflight.Code, preflight.Body.String()) }
+	preview := decodeMap(t, preflight)
+	if preview["kind"] != "MERGE_REQUIRED" { t.Fatalf("unexpected inspect: %+v", preview) }
 	// HarmonyOS scans iPad's QR with Bearer tokenH -> smart merge into 3-device group.
 	recMerge := env.do(t, http.MethodPost, "/api/sync/v1/pair/claim", tokenH, "203.0.113.30", map[string]any{
 		"code":       codePad,
+		"confirmation": preview["confirmation"],
 		"deviceName": "HUAWEI Pura X View",
 		"platform":   "harmonyos",
 	}, nil)

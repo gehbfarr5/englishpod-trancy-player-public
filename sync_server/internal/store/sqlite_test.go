@@ -381,7 +381,10 @@ func TestPlanASmartGroupMerge(t *testing.T) {
 
 	// HarmonyOS (already in Group X with iPhone 17) scans iPad 10's QR code -> Plan A smart merge!
 	now = now.Add(5 * time.Second)
-	merged, err := st.ClaimPairingTicket(ctx, devH, pPad.Code, "HUAWEI Pura X View", "harmonyos", 10)
+	if _, err := st.ClaimPairingTicket(ctx, devH, pPad.Code, "HUAWEI Pura X View", "harmonyos", 10); !errors.Is(err, ErrMergeConfirmationRequired) { t.Fatalf("unconfirmed merge: %v", err) }
+	inspect, err := st.InspectPairingTicket(ctx, devH, pPad.Code, 10)
+	if err != nil || inspect.Kind != "MERGE_REQUIRED" || inspect.Confirmation == "" { t.Fatalf("inspect: %+v %v", inspect, err) }
+	merged, err := st.ClaimPairingTicket(ctx, devH, pPad.Code, "HUAWEI Pura X View", "harmonyos", 10, inspect.Confirmation)
 	if err != nil {
 		t.Fatalf("smart merge claim error: %v", err)
 	}
