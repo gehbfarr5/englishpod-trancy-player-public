@@ -17,12 +17,15 @@ void main() {
     await tester.tap(action); expect(calls,1);
     expect(tester.getRect(action),rect);
     pending.complete(true);
-    await tester.pump(); await tester.pump(const Duration(milliseconds:230));
-    expect(tester.widget<Icon>(glyph).icon,Icons.check_rounded);
+    await tester.pump(); await tester.pump(const Duration(milliseconds:75));
+    final intermediate=(tester.widget<CustomPaint>(glyph).painter! as InlineSyncGlyphPainter).morph;
+    expect(intermediate,greaterThan(0)); expect(intermediate,lessThan(1));
+    await tester.pump(const Duration(milliseconds:155));
+    expect((tester.widget<CustomPaint>(glyph).painter! as InlineSyncGlyphPainter).morph,1);
     pending=Completer<bool>();
     await tester.tap(action); await tester.pump(); expect(calls,2);
     pending.complete(false); await tester.pump(); await tester.pump(const Duration(milliseconds:220));
-    expect(tester.widget<Icon>(glyph).icon,Icons.sync_rounded);
+    expect((tester.widget<CustomPaint>(glyph).painter! as InlineSyncGlyphPainter).morph,0);
     expect(tester.getRect(action),rect);
     await tester.pumpWidget(const SizedBox.shrink());
   });

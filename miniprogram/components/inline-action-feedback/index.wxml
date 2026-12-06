@@ -1,6 +1,6 @@
 <view class="inline-action" hover-class="inline-action--hover" bindtap="onAction"
   aria-role="button" aria-label="{{phase === 'running' ? 'Syncing' : phase === 'success' ? 'Sync complete' : 'Sync now'}}" aria-disabled="{{!enabled}}">
   <view class="inline-rotation inline-rotation--{{angleStep}}">
-    <view class="inline-glyph {{check ? 'inline-glyph--check' : 'inline-glyph--sync'}} {{accent ? 'inline-glyph--accent' : ''}} inline-scale--{{scaleStep}} inline-opacity--{{opacityStep}}" />
+    <view class="inline-glyph {{check ? 'inline-glyph--check' : 'inline-glyph--sync'}} {{accent ? 'inline-glyph--accent' : ''}} inline-scale--{{scaleStep}} inline-opacity--{{opacityStep}} inline-morph--{{morphStep}}" />
   </view>
 </view>

@@ -2,12 +2,12 @@ import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
 
 interface Frame {
   angle:number; scale:number; opacity:number; check:boolean; accent:boolean;
-  angleStep:number; scaleStep:number; opacityStep:number;
+  angleStep:number; scaleStep:number; opacityStep:number; morph:number; morphStep:number;
 }
 interface Runtime {
   timer?: ReturnType<typeof setTimeout>; frame:Frame; generation:number;
 }
-const initial = (): Frame => ({angle:0,scale:1,opacity:1,check:false,accent:false,angleStep:0,scaleStep:7,opacityStep:4});
+const initial = (): Frame => ({angle:0,scale:1,opacity:1,check:false,accent:false,angleStep:0,scaleStep:7,opacityStep:4,morph:0,morphStep:0});
 const runtime = new WeakMap<object,Runtime>();
 function state(instance:object):Runtime {
   let rt=runtime.get(instance);
@@ -62,6 +62,7 @@ Component({
       const duration=phase==='running'?MOTION.feedbackStart:phase==='success'?MOTION.feedbackSuccess:MOTION.feedbackReset;
       const targetCheck=phase==='success';
       const swap=from.check!==targetCheck;
+      const targetMorph=targetCheck?1:0;
       const tick=()=>{
         if(generation!==rt.generation||!this.data.visible)return;
         const ms=Math.max(0,Date.now()-start);
@@ -73,8 +74,10 @@ Component({
         // Reduced/unknown hosts only see this short opacity feedback.
         const reducedRaw=Math.min(1,ms/MOTION.reduced);
         const opacity=swap?(reducedRaw<.5?lerp(from.opacity,.65,reducedRaw*2):lerp(.65,1,(reducedRaw-.5)*2)):lerp(from.opacity,1,reducedRaw);
+        const morph=lerp(from.morph,targetMorph,t);
         rt.frame={
           angle,scale,opacity,check:raw<.5?from.check:targetCheck,accent:phase!=='idle',
+          morph,morphStep:Math.round(morph*24),
           angleStep:((Math.round(angle/3)%120)+120)%120,
           scaleStep:Math.min(7,Math.max(0,Math.round((scale-.86)/.02))),
           opacityStep:Math.min(4,Math.max(0,Math.round((opacity-.65)/.35*4))),
