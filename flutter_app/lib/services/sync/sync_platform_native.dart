@@ -52,9 +52,9 @@ Future<String> resolveSyncDeviceName(String platform) async {
 Future<bool> detectSyncQrCapability() async {
   try {
     return await _qrScannerChannel.invokeMethod<bool>('supportsQrScan') ?? false;
-  } catch (_) {
-    // Legacy hosts retain their established scanner bridge until upgraded.
-    return Platform.isIOS || Platform.isAndroid;
+  } on MissingPluginException {
+    // A camera is not enough: the host must actually implement this channel.
+    return false;
   }
 }
 

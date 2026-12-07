@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from versioning import bump, check, next_semver
+from versioning import bump, check, check_release_newer, next_semver
 
 
 class SourceVersionTests(unittest.TestCase):
@@ -42,6 +42,19 @@ class SourceVersionTests(unittest.TestCase):
         self.assertEqual(check(self.root)["miniprogram"]["version"], "0.2.1")
         self.assertEqual(json.loads((self.root / "miniprogram/package-lock.json").read_text())
                          ["packages"][""]["version"], "0.2.1")
+
+    def test_release_gate_rejects_reused_build_and_version(self):
+        baseline = check(self.root)
+        with self.assertRaisesRegex(ValueError, "mobile release"):
+            check_release_newer(baseline, baseline)
+        mobile = bump(self.root, "mobile", "patch")
+        with self.assertRaisesRegex(ValueError, "Mini Program release"):
+            check_release_newer(mobile, baseline)
+        current = bump(self.root, "miniprogram", "patch")
+        check_release_newer(current, baseline)
+        check_release_newer(current, baseline, "mobile")
+        with self.assertRaisesRegex(ValueError, "mobile release"):
+            check_release_newer({**current, "mobile": {"version": "0.9.9", "build": 5}}, baseline, "mobile")
 
     def test_lock_bump_ignores_dependencies_sharing_the_version(self):
         # Regression: dependencies can share the root's exact version string

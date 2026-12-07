@@ -146,7 +146,7 @@ try{
     code=name(nodes[0]).match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)[0];
     await sleep(600);
     await snap(A,'05-invitation-settled');
-    await click(A,/^(Copy pairing code|Copy)$/);
+    await click(A,/^(Copy pairing code(?: Copy)?|Copy)$/);
     await sleep(250);
     await snap(A,'06-copy-feedback');
   });
