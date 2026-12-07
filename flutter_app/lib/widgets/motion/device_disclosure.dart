@@ -65,32 +65,32 @@ class _DeviceDisclosureState extends State<DeviceDisclosure> {
               final rect=reduced?target:Rect.lerp(source,target,p)!;
               final contentOpacity=reduced?p:((p-.5)/.5).clamp(0.0,1.0).toDouble();
               final radius=BorderRadius.circular(8+8*p);
+              final rows=<Widget>[
+                SizedBox(height:42,child:Align(alignment:Alignment.centerLeft,child:Padding(
+                  padding:const EdgeInsets.symmetric(horizontal:10),child:Text(title,maxLines:1,overflow:TextOverflow.ellipsis,
+                    style:TextStyle(color:muted,fontSize:12,fontWeight:FontWeight.w600))))),
+                for(var i=0;i<actions.length;i++) Opacity(
+                  opacity:reduced?1:((animation.value-.5-i*25/duration.inMilliseconds)/.35).clamp(0.0,1.0).toDouble(),
+                  child:SizedBox(height:42,child:TextButton(key:actions[i].key,autofocus:i==0,
+                    style:TextButton.styleFrom(alignment:Alignment.centerLeft,foregroundColor:actions[i].destructive?warning:text),
+                    onPressed:()=>Navigator.of(ctx).pop(actions[i].id),child:Text(actions[i].label))),
+                ),
+              ];
+              final content=Padding(padding:const EdgeInsets.all(8),child:SingleChildScrollView(
+                child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:rows),
+              ));
+              final surfaceWidget=DecoratedBox(
+                decoration:BoxDecoration(color:Color.lerp(sourceSurface,surface,p),borderRadius:radius,
+                  border:Border.all(color:border.withValues(alpha:border.a*p))),
+                child:ClipRRect(borderRadius:radius,child:Opacity(opacity:contentOpacity,
+                  child:ExcludeSemantics(excluding:contentOpacity<.5,child:IgnorePointer(ignoring:contentOpacity<.5,child:content)),
+                )),
+              );
               return Stack(clipBehavior:Clip.none,children:[
                 Positioned.fromRect(rect:target,child:Transform.translate(
                   offset:rect.topLeft-target.topLeft,
                   child:Transform.scale(alignment:Alignment.topLeft,scaleX:rect.width/target.width,scaleY:rect.height/target.height,
-                    child:Opacity(opacity:reduced?p:1,child:DecoratedBox(
-                      decoration:BoxDecoration(color:Color.lerp(sourceSurface,surface,p),borderRadius:radius,
-                        border:Border.all(color:border.withValues(alpha:border.a*p))),
-                      child:ClipRRect(borderRadius:radius,child:Opacity(opacity:contentOpacity,
-                        child:ExcludeSemantics(excluding:contentOpacity<.5,child:IgnorePointer(ignoring:contentOpacity<.5,
-                          child:Padding(padding:const EdgeInsets.all(8),child:SingleChildScrollView(child:Column(
-                            mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,
-                            children:[
-                              SizedBox(height:42,child:Align(alignment:Alignment.centerLeft,child:Padding(
-                                padding:const EdgeInsets.symmetric(horizontal:10),child:Text(title,maxLines:1,overflow:TextOverflow.ellipsis,
-                                  style:TextStyle(color:muted,fontSize:12,fontWeight:FontWeight.w600))))),
-                              for(var i=0;i<actions.length;i++) Opacity(
-                                opacity:reduced?1:((animation.value-.5-i*25/duration.inMilliseconds)/.35).clamp(0.0,1.0).toDouble(),
-                                child:SizedBox(height:42,child:TextButton(key:actions[i].key,autofocus:i==0,
-                                  style:TextButton.styleFrom(alignment:Alignment.centerLeft,foregroundColor:actions[i].destructive?warning:text),
-                                  onPressed:()=>Navigator.of(ctx).pop(actions[i].id),child:Text(actions[i].label))),
-                              ),
-                            ],
-                          ))),
-                        ))),
-                      )),
-                    )),
+                    child:Opacity(opacity:reduced?p:1,child:surfaceWidget),
                   ),
                 )),
                 if(!reduced&&p<.35) Positioned.fromRect(rect:source,child:IgnorePointer(child:Transform.translate(
