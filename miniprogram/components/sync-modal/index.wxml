@@ -35,8 +35,8 @@
         <text class="sync-subhead__title">本机配对二维码</text>
       </view>
 
-      <view class="sync-qr-card">
-        <view wx:if="{{displayCode}}" class="sync-qr-frame">
+      <view id="sync-qr-target" class="sync-qr-card sync-qr-morph {{qrMorph?'is-positioning':''}}" style="transform:{{qrTransform}}">
+        <view wx:if="{{qrReady}}" class="sync-qr-frame">
           <canvas
             id="syncQrCanvas"
             type="2d"
@@ -45,10 +45,10 @@
           />
         </view>
         <view wx:else class="sync-qr-placeholder">
-          <text class="sync-qr-placeholder__text">{{busy ? '正在生成配对码…' : '暂无可用配对码'}}</text>
+          <text class="sync-qr-placeholder__text">{{ticketExpired ? 'Code expired' : (qrRequestActive || !qrSettled ? 'Preparing code…' : 'Code unavailable')}}</text>
         </view>
 
-        <view wx:if="{{displayCode}}" class="sync-code-row">
+        <view wx:if="{{qrReady}}" class="sync-code-row">
           <text class="sync-qr-code">{{displayCode}}</text>
           <view class="sync-copy-chip sync-copy-chip--{{copyFeedback}} {{ticketExpired ? 'sync-copy-chip--disabled' : ''}}"
             hover-class="sync-btn--hover" bindtap="onCopyCode" aria-role="button" aria-disabled="{{ticketExpired}}"
@@ -57,12 +57,13 @@
           </view>
         </view>
 
+        <view wx:if="{{!qrReady}}" class="sync-qr-code-placeholder"></view>
         <text class="sync-qr-countdown {{ticketExpired ? 'is-warn' : ''}}">
           {{ticketExpired ? '配对码已过期，请重新生成' : '5 分钟有效 · 剩余 ' + countdownText}}
         </text>
 
-        <view wx:if="{{ticketExpired}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
-          <text class="sync-btn__text">重新生成配对码</text>
+        <view wx:if="{{qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
+          <text class="sync-btn__text">{{ticketExpired ? 'Get a new code' : 'Try again'}}</text>
         </view>
       </view>
 
@@ -144,7 +145,7 @@
           <text class="sync-dir-tile__desc">扫描另一台设备二维码</text>
         </view>
 
-        <view class="sync-dir-tile" hover-class="sync-btn--hover" bindtap="onGenerateCode">
+        <view id="sync-qr-entry-unlinked" class="sync-dir-tile" hover-class="sync-btn--hover" bindtap="onGenerateCode">
           <view class="sync-dir-tile__ico">
             <view class="sync-ico sync-ico--qr sync-ico--accent"></view>
           </view>
@@ -200,6 +201,7 @@
 
             <view
               wx:if="{{item.isCurrent}}"
+              id="sync-qr-entry-linked"
               class="sync-qr-pill"
               hover-class="sync-btn--hover"
               bindtap="onGenerateCode"

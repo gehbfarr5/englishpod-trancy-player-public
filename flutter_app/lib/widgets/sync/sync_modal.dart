@@ -94,6 +94,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
   final _inputMorphKey = GlobalKey<PairingSurfaceMorphState>();
+  final _qrMorphKey = GlobalKey<PairingSurfaceMorphState>();
+  bool _qrSettled = false;
+  bool _qrRequestActive = false;
   int _pasteEpoch=0;
   final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
 
@@ -143,25 +146,36 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   Future<void> _handleGenerateCode() async {
+    if (_busy || _qrRequestActive) return;
+    final regenerate = _mode == _ModalViewMode.showCode && _ticketExpired;
+    final opening = _mode != _ModalViewMode.showCode;
+    if (opening) _qrMorphKey.currentState?.capture();
     setState(() {
+      _qrRequestActive = true;
+      _qrSettled = !opening || MediaQuery.disableAnimationsOf(context);
+      _mode = _ModalViewMode.showCode;
       _busy = true;
       _ticketExpired = false;
       _localError = null;
       _bannerNotice = null;
     });
     try {
-      await widget.engine.generatePairingCode();
+      await widget.engine.generatePairingCode(regenerate: regenerate);
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _ticketExpired = false;
-        _mode = _ModalViewMode.showCode;
+        _qrRequestActive = false;
+        _ticketExpired = widget.engine.pairingRemainingMs <= 0;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _localError = widget.engine.errorMessage ?? e.toString();
+        _qrRequestActive = false;
+        if (_mode == _ModalViewMode.showCode) {
+          _ticketExpired = widget.engine.pairingRemainingMs <= 0;
+          _localError = widget.engine.errorMessage ?? e.toString();
+        }
       });
     }
   }
@@ -670,9 +684,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         children: [
           InkWell(
             key: const ValueKey('sync_modal_back_btn'),
-            onTap: _busy
+            onTap: _busy && !_qrRequestActive
                 ? null
                 : () {
+                    if (_mode == _ModalViewMode.showCode) { _qrMorphKey.currentState?.capture(); _qrSettled = false; }
                     if(_mode==_ModalViewMode.enterCode){_inputMorphKey.currentState?.capture();_pasteEpoch++;_codeFocusNode.unfocus();}
                     setState(() {
                       _mode = _ModalViewMode.home;
@@ -792,7 +807,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: _DirectionTile(
+              child: _qrSurface(_DirectionTile(
                 key: const ValueKey('sync_generate_code_btn'),
                 tokens: t,
                 isPrimary: false,
@@ -801,7 +816,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 title: '展示二维码',
                 subtitle: '让另一台设备扫我',
                 onTap: configured && !_busy ? _handleGenerateCode : null,
-              ),
+              ), target: false),
             ),
           ],
         ),
@@ -855,107 +870,72 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   // ---------------------------------------------------------------------------
   // View 2: Show QR & 8-Char Code (cached QR + isolated countdown)
   // ---------------------------------------------------------------------------
+  Widget _qrSurface(Widget child,{required bool target}) {
+    final t=widget.tokens;
+    return PairingSurfaceMorph(key:_qrMorphKey,stage:target?'qr':'entry',
+      surface:t.cardFill,border:t.border,desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
+      onSettled:target?(){
+        if(mounted&&_mode==_ModalViewMode.showCode)setState(()=>_qrSettled=true);
+      }:null,child:child);
+  }
+
   Widget _buildShowCodeBody(SyncPaletteTokens t) {
     final ticket = widget.engine.activeTicket;
-    if (ticket == null) {
-      return const SizedBox.shrink();
-    }
-
+    final actionable = SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
+    final valid = !_qrRequestActive && _qrSettled && !_ticketExpired && actionable != null;
+    final expired = !_qrRequestActive && (_ticketExpired || (ticket!=null && widget.engine.pairingRemainingMs<=0));
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildSubViewHeader(t, '本机配对二维码'),
         _buildBanners(t),
-        Container(
+        _qrSurface(Container(
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
-          decoration: BoxDecoration(
-            color: t.cardFill,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: t.border),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SyncQrCodeWidget(
-                key: const ValueKey('sync_pairing_qr_widget'),
-                payload: ticket.qrPayload,
-                tokens: t,
-                size: 152,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    ticket.displayCode,
-                    key: const ValueKey('sync_display_pairing_code'),
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 2.5,
-                      color: t.textPrimary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  InlineCopyFeedback(
-                    key: const ValueKey('sync_copy_code_btn'),
-                    payload: ticket.code,
-                    enabled: !_ticketExpired && widget.engine.ticketVerified &&
-                        widget.engine.pairingRemainingMs > 0,
-                    desktop: !widget.isMobileSheet && MediaQuery.sizeOf(context).width >= 600,
-                    surface: t.surfaceInset, border: t.border, accent: t.accent,
-                    onCopy: () async {
-                      final current = SyncPresentation.fromEngine(widget.engine, canScanQr: _canScan).actionableTicket;
-                      if (current == null || current.displayCode != ticket.displayCode) return false;
-                      await Clipboard.setData(ClipboardData(text: current.displayCode));
-                      return mounted && widget.engine.activeTicket?.code == ticket.code &&
-                          widget.engine.ticketVerified && widget.engine.pairingRemainingMs > 0;
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              _PairingCountdownText(
-                key: ValueKey('countdown_${ticket.code}'),
-                expiresAtMs: ticket.expiresAtMs,
-                forceExpired: _ticketExpired,
-                tokens: t,
-                onExpired: () {
-                  if (mounted && !_ticketExpired) {
-                    setState(() => _ticketExpired = true);
-                  }
-                },
-              ),
-              if (_ticketExpired) ...[
-                const SizedBox(height: 12),
-                _PrimaryButton(
-                  key: const ValueKey('sync_regenerate_code_btn'),
-                  label: '重新生成配对码',
-                  icon: Icons.refresh_rounded,
-                  tokens: t,
-                  loading: _busy,
-                  onPressed: _busy ? null : _handleGenerateCode,
-                ),
-              ],
+          decoration: BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(18),border:Border.all(color:t.border)),
+          child: Column(mainAxisSize:MainAxisSize.min,children:[
+            if(valid)
+              SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:actionable.qrPayload,tokens:t,size:152)
+            else
+              SizedBox(width:152,height:152,child:Center(child:Text(expired?'Code expired':_qrRequestActive||!_qrSettled?'Preparing code…':'Code unavailable',
+                textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:12)))),
+            const SizedBox(height:12),
+            if(valid&&ticket!=null)
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+                Text(actionable.displayCode,key:const ValueKey('sync_display_pairing_code'),
+                  style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
+                    fontFeatures:const [FontFeature.tabularFigures()])),
+                const SizedBox(width:8),
+                InlineCopyFeedback(key:const ValueKey('sync_copy_code_btn'),payload:ticket.code,enabled:true,
+                  desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
+                  surface:t.surfaceInset,border:t.border,accent:t.accent,
+                  onCopy:()async{
+                    final current=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
+                    if(current==null||current.displayCode!=ticket.displayCode)return false;
+                    await Clipboard.setData(ClipboardData(text:current.displayCode));
+                    return mounted&&_mode==_ModalViewMode.showCode&&widget.engine.activeTicket?.code==ticket.code&&
+                      widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
+                  }),
+              ])
+            else const SizedBox(height:26),
+            const SizedBox(height:6),
+            if(ticket!=null&&!_qrRequestActive)
+              _PairingCountdownText(key:ValueKey('countdown_${ticket.code}'),remainingMs:()=>widget.engine.pairingRemainingMs,
+                forceExpired:expired,tokens:t,onExpired:(){
+                  if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
+                })
+            else const SizedBox(height:14),
+            if(!_qrRequestActive&&_qrSettled&&(!valid||expired))...[
+              const SizedBox(height:12),
+              _PrimaryButton(key:const ValueKey('sync_regenerate_code_btn'),label:expired?'Get a new code':'Try again',
+                icon:Icons.refresh_rounded,tokens:t,loading:_busy,onPressed:_busy?null:_handleGenerateCode),
             ],
-          ),
-        ),
-        if (_canScan) ...[
-          const SizedBox(height: 6),
-          TextButton(
-            key: const ValueKey('sync_qr_to_scan_btn'),
-            onPressed: _busy ? null : _handleScanQr,
-            child: Text(
-              '改为扫另一台设备的二维码',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: t.textSecondary,
-              ),
-            ),
-          ),
+          ]),
+        ),target:true),
+        if(_canScan)...[
+          const SizedBox(height:6),
+          TextButton(key:const ValueKey('sync_qr_to_scan_btn'),onPressed:_busy?null:_handleScanQr,
+            child:Text('改为扫另一台设备的二维码',style:TextStyle(fontSize:12.5,fontWeight:FontWeight.w600,color:t.textSecondary))),
         ],
       ],
     );
@@ -1266,7 +1246,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                       ),
                       if (dev.isCurrent) ...[
                         const SizedBox(width: 6),
-                        InkWell(
+                        _qrSurface(InkWell(
                           key: const ValueKey('sync_add_device_btn'),
                           onTap: _busy ? null : _handleGenerateCode,
                           borderRadius: BorderRadius.circular(999),
@@ -1287,7 +1267,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                               ),
                             ),
                           ),
-                        ),
+                        ), target: false),
                         const SizedBox(width: 2),
                         _deviceDisclosure(dev,t),
                       ] else ...[
@@ -1366,14 +1346,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
 /// Isolated 1-second countdown widget so ticking NEVER rebuilds the modal or QR code.
 class _PairingCountdownText extends StatefulWidget {
-  final int expiresAtMs;
+  final int Function() remainingMs;
   final bool forceExpired;
   final SyncPaletteTokens tokens;
   final VoidCallback onExpired;
 
   const _PairingCountdownText({
     super.key,
-    required this.expiresAtMs,
+    required this.remainingMs,
     required this.forceExpired,
     required this.tokens,
     required this.onExpired,
@@ -1407,8 +1387,7 @@ class _PairingCountdownTextState extends State<_PairingCountdownText> {
   }
 
   int _computeRemainingSec() {
-    final remMs =
-        widget.expiresAtMs - DateTime.now().millisecondsSinceEpoch;
+    final remMs = widget.remainingMs();
     if (remMs <= 0) return 0;
     return (remMs / 1000).ceil().clamp(0, 300);
   }

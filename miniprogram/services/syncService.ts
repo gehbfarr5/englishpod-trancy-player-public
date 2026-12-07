@@ -149,11 +149,11 @@ export class SyncService {
     }
   }
 
-  createPairingCode(): Promise<PairingTicket | null> {
+  createPairingCode(regenerate = false): Promise<PairingTicket | null> {
     if (!this.started) {
       this.init();
     }
-    return this.engine.createPairingCode();
+    return this.engine.createPairingCode(regenerate);
   }
 
   cancelPairingPoll(): void {

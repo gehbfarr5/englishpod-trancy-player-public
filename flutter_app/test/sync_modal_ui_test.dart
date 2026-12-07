@@ -53,7 +53,9 @@ void main() {
 
       // Generate pairing code -> verifies QR widget has light quiet zone (#FAF8F5) and XXXX-XXXX code.
       await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsNothing);
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_display_pairing_code')), findsOneWidget);
 
@@ -73,6 +75,14 @@ void main() {
       expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_generate_code_btn')), findsOneWidget);
 
+      // M05: returning to a valid invitation reuses the original ticket.
+      final createCalls=api.createCalls;
+      await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+      await tester.pumpAndSettle();
+      expect(api.createCalls,createCalls);
+      expect(find.byKey(const ValueKey('sync_pairing_qr_widget')),findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
+      await tester.pumpAndSettle();
       // Web modal keeps top-right close button.
       await tester.tap(find.byKey(const ValueKey('sync_modal_close_btn')));
       await tester.pumpAndSettle();

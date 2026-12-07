@@ -22,6 +22,12 @@ class PairingSurfaceMorphState extends State<PairingSurfaceMorph> with SingleTic
   final _surfaceKey=GlobalKey();
   int _epoch=0;
 
+  @override
+  void initState(){
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&_source==null&&_animation.value==1)widget.onSettled?.call();});
+  }
+
   void capture(){
     final render=_surfaceKey.currentContext?.findRenderObject();
     if(render is _RenderPairingMorph&&render.attached&&render.hasSize){

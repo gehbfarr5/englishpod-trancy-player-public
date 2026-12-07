@@ -713,3 +713,10 @@
 .sync-paste-row {display:flex;justify-content:flex-end;}
 .sync-paste-btn {padding:6px 10px;font-size:12px;font-weight:600;color:var(--ep-accent);}
 @media (prefers-reduced-motion:reduce){.sync-input-morph {transform:none!important;transition:none;}}
+
+/* M05: only the opaque surface moves. The QR canvas mounts after settlement. */
+.sync-qr-morph {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);}
+.sync-qr-morph.is-positioning {transition:none;}
+.sync-qr-morph .sync-qr-placeholder {width:166px;height:166px;box-sizing:border-box;}
+.sync-qr-code-placeholder {height:38px;}
+@media(prefers-reduced-motion:reduce){.sync-qr-morph {transform:none!important;transition:none;}}

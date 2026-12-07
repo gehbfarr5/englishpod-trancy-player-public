@@ -41,6 +41,8 @@ interface ModalRuntime {
   copyGeneration: number;
   menuGeneration: number;
   inputGeneration: number;
+  qrGeneration: number;
+  qrMorphTimer?: ReturnType<typeof setTimeout>;
   inputTimer?: ReturnType<typeof setTimeout>;
   menuTimer?: ReturnType<typeof setTimeout>;
   copyTimer?: ReturnType<typeof setTimeout>;
@@ -52,7 +54,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -79,8 +81,8 @@ function formatRelativeTime(ms: number): string {
   return `${diffDay} 天前`;
 }
 
-function formatCountdown(expiresAtMs: number): string {
-  const remainingSec = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
+function formatCountdown(remainingMs: number): string {
+  const remainingSec = Math.min(300, Math.max(0, Math.ceil(remainingMs / 1000)));
   const m = Math.floor(remainingSec / 60);
   const s = remainingSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
@@ -151,6 +153,7 @@ Component({
     qrSizePx: 148,
     countdownText: '05:00',
     ticketExpired: false,
+    qrMorph:false,qrTransform:'none',qrSettled:false,qrRequestActive:false,qrReady:false,
     codeInput: '',
     codeCells: buildCodeCells(''),
     codeReady: false,
@@ -171,7 +174,7 @@ Component({
 
   observers: {
     subView(next: ModalSubView) {
-      if (next !== 'qr') this.resetCopyFeedback();
+      if (next !== 'qr') {this.resetCopyFeedback();this.resetQrMorph();}
       if (next !== 'code') this.resetInputMorph();
       if (next !== 'home') {
         this.resetDeviceMenu();
@@ -227,6 +230,7 @@ Component({
       this.resetCopyFeedback();
       this.resetDeviceMenu();
       this.resetInputMorph();
+      this.resetQrMorph();
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -261,9 +265,9 @@ Component({
         });
       }
 
-      const ticketExpired =
-        snap.ticketStatus === 'expired' ||
-        (Boolean(snap.activeTicket) && snap.activeTicket!.expiresAtMs <= Date.now());
+      const remaining=snap.pairingRemainingMs??0;
+      const ticketExpired = snap.ticketStatus==='expired'||(Boolean(snap.activeTicket)&&remaining<=0);
+      const ticket=projectSyncPresentation(snap,false).actionableTicket;
 
       const patch: Record<string, unknown> = {
         subView: nextSubView,
@@ -279,16 +283,14 @@ Component({
         ticketExpired,
       };
 
-      if (snap.activeTicket) {
-        patch.displayCode = snap.activeTicket.displayCode;
-        patch.qrPayload = snap.activeTicket.qrPayload;
-        patch.countdownText = formatCountdown(snap.activeTicket.expiresAtMs);
-        this.startCountdownTimer(snap.activeTicket.expiresAtMs);
-      } else {
-        patch.displayCode = '';
-        patch.qrPayload = '';
-        this.clearCountdownTimer();
-      }
+      const ready=nextSubView==='qr'&&this.data.qrSettled&&!this.data.qrRequestActive&&Boolean(ticket);
+      patch.qrReady=ready;
+      patch.displayCode=ready&&ticket?ticket.displayCode:'';
+      patch.qrPayload=ready&&ticket?ticket.qrPayload:'';
+      patch.countdownText=formatCountdown(remaining);
+      if(nextSubView==='qr'&&snap.activeTicket&&remaining>0)this.startCountdownTimer();
+      else this.clearCountdownTimer();
+      if(!ready)getModalRuntime(this).lastDrawnQrPayload='';
 
       if ((!hasLinkedPeers && this.data.manualFeedback !== 'idle') ||
           (this.data.manualFeedback === 'success' && projectSyncPresentation(snap,false).freshness !== 'upToDate')) {
@@ -302,13 +304,11 @@ Component({
       if(this.data.menuMounted&&!devices.some(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf))this.resetDeviceMenu();
       this.setData(patch);
 
-      if (this.data.visible && nextSubView === 'qr' && snap.activeTicket?.qrPayload) {
-        this.scheduleDrawQr(snap.activeTicket.qrPayload);
-      }
+      if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
     },
 
     onClose(): void {
-      if (this.data.busy) return;
+      if (this.data.busy&&!this.data.qrRequestActive) return;
       this.triggerEvent('close');
     },
 
@@ -390,38 +390,63 @@ Component({
       });
     },
 
-    onGenerateCode(): void {
-      if (this.data.busy) return;
-      this.setData({
-        subView: 'qr',
-        busy: true,
-        errorMessage: '',
-        ticketExpired: false,
-      });
-      void syncService
-        .createPairingCode()
-        .then((ticket) => {
-          if (ticket && this.data.visible && this.data.subView === 'qr') {
-            this.scheduleDrawQr(ticket.qrPayload);
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          this.setData({ busy: false });
+    resetQrMorph():void{
+      const rt=getModalRuntime(this);rt.qrGeneration++;
+      if(rt.qrMorphTimer!==undefined)clearTimeout(rt.qrMorphTimer);
+      rt.qrMorphTimer=undefined;
+      rt.lastDrawnQrPayload='';
+      this.clearQrRetryTimer();
+      if(this.data.qrMorph||this.data.qrSettled||this.data.qrReady)this.setData({qrMorph:false,qrTransform:'none',qrSettled:false,qrReady:false});
+    },
+
+    onGenerateCode(event?:WechatMiniprogram.TouchEvent): void {
+      if(this.data.busy||this.data.qrRequestActive)return;
+      const opening=this.data.subView!=='qr';
+      const regenerate=!opening&&this.data.ticketExpired;
+      this.resetQrMorph();
+      const rt=getModalRuntime(this),generation=rt.qrGeneration;
+      const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
+        if(generation!==rt.qrGeneration||!this.data.visible)return;
+        this.setData({subView:'qr',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
+          qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',errorMessage:'',ticketExpired:false},()=>{
+          if(!source)return;
+          this.createSelectorQuery().select('#sync-qr-target').boundingClientRect(raw=>{
+            if(generation!==rt.qrGeneration||this.data.subView!=='qr')return;
+            const target=Array.isArray(raw)?raw[0]:raw;
+            if(!target||!target.width||!target.height){this.setData({qrSettled:true,qrMorph:false},()=>this.applySnapshot(syncService.getSnapshot()));return;}
+            const transform='translate('+(source.left-target.left)+'px,'+(source.top-target.top)+'px) scale('+(source.width/target.width)+','+(source.height/target.height)+')';
+            this.setData({qrTransform:transform},()=>{
+              if(generation!==rt.qrGeneration)return;
+              rt.qrMorphTimer=setTimeout(()=>{
+                if(generation!==rt.qrGeneration)return;
+                this.setData({qrTransform:'none',qrMorph:false});
+                rt.qrMorphTimer=setTimeout(()=>{
+                  if(generation!==rt.qrGeneration)return;
+                  rt.qrMorphTimer=undefined;
+                  this.setData({qrSettled:true},()=>this.applySnapshot(syncService.getSnapshot()));
+                },480);
+              },20);
+            });
+          }).exec();
         });
+        void syncService.createPairingCode(regenerate).catch(()=>undefined).finally(()=>{
+          this.setData({busy:false,qrRequestActive:false},()=>{
+            if(generation===rt.qrGeneration&&this.data.visible&&this.data.subView==='qr')this.applySnapshot(syncService.getSnapshot());
+          });
+        });
+      };
+      const id=opening?event?.currentTarget?.id:'';
+      if(!id){open();return;}
+      this.createSelectorQuery().select('#'+id).boundingClientRect(raw=>{
+        const rect=Array.isArray(raw)?raw[0]:raw;open(rect&&rect.width&&rect.height?rect:undefined);
+      }).exec();
     },
 
     onCancelSubView(): void {
+      if(this.data.busy&&!this.data.qrRequestActive)return;
       syncService.clearError();
-      getModalRuntime(this).lastDrawnQrPayload = '';
-      this.setData({
-        subView: 'home',
-        codeInput: '',
-        codeCells: buildCodeCells(''),
-        codeReady: false,
-        codeFocus: false,
-        errorMessage: '',
-      });
+      getModalRuntime(this).lastDrawnQrPayload='';
+      this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
     },
 
     resetCopyFeedback(): void {
@@ -754,7 +779,7 @@ Component({
 
     scheduleDrawQr(payload: string): void {
       const rt = getModalRuntime(this);
-      if (!payload || payload === rt.lastDrawnQrPayload) return;
+      if (!this.data.qrReady||!payload||payload!==this.data.qrPayload||payload === rt.lastDrawnQrPayload) return;
       this.clearQrRetryTimer();
       wx.nextTick(() => {
         this.drawQrCanvas(payload, 0);
@@ -762,14 +787,16 @@ Component({
     },
 
     drawQrCanvas(payload: string, attempt: number): void {
-      if (!this.data.visible || this.data.subView !== 'qr') return;
+      if (!this.data.visible||this.data.subView!=='qr'||!this.data.qrReady||payload!==this.data.qrPayload) return;
       const rt = getModalRuntime(this);
+      const generation=rt.qrGeneration;
       const qr = generateQrMatrix(payload);
       const query = this.createSelectorQuery();
       query
         .select('#syncQrCanvas')
         .fields({ node: true, size: true })
         .exec((res) => {
+          if(generation!==rt.qrGeneration||!this.data.qrReady||payload!==this.data.qrPayload)return;
           const target = res && res[0] ? res[0] : null;
           if (!target || !target.node) {
             if (attempt < 3) {
@@ -821,19 +848,18 @@ Component({
         });
     },
 
-    startCountdownTimer(expiresAtMs: number): void {
-      this.clearCountdownTimer();
-      const rt = getModalRuntime(this);
-      rt.countdownTimer = setInterval(() => {
-        const text = formatCountdown(expiresAtMs);
-        const expired = expiresAtMs <= Date.now();
-        if (text !== this.data.countdownText || expired !== this.data.ticketExpired) {
-          this.setData({ countdownText: text, ticketExpired: expired });
-        }
-        if (expired) {
+    startCountdownTimer():void {
+      const rt=getModalRuntime(this);
+      if(rt.countdownTimer!==undefined)return;
+      rt.countdownTimer=setInterval(()=>{
+        const snap=syncService.getSnapshot(),remaining=snap.pairingRemainingMs??0;
+        if(!projectSyncPresentation(snap,false).actionableTicket){
+          this.resetCopyFeedback();
+          rt.lastDrawnQrPayload='';
+          this.setData({countdownText:formatCountdown(remaining),ticketExpired:remaining<=0||snap.ticketStatus==='expired',qrReady:false,displayCode:'',qrPayload:''});
           this.clearCountdownTimer();
-        }
-      }, 1000);
+        }else this.setData({countdownText:formatCountdown(remaining)});
+      },1000);
     },
 
     clearCountdownTimer(): void {
