@@ -745,7 +745,8 @@ Component({
       if(this.data.rowPositioning||Object.keys(this.data.rowTransforms).length)this.setData({rowPositioning:false,rowTransforms:{}});
     },
 
-    animateDeviceRows(patch:Record<string,unknown>,next:DeviceViewModel[]=this.data.devices):void{
+    animateDeviceRows(patch:Record<string,unknown>,next?:DeviceViewModel[]):void{
+      const nextDevices=next??this.data.devices;
       const rt=getModalRuntime(this),generation=++rt.rowGeneration;
       if(rt.rowTimer!==undefined)clearTimeout(rt.rowTimer);
       const before=this.data.devices.map(d=>d.deviceId);
@@ -758,7 +759,7 @@ Component({
             if(generation!==rt.rowGeneration)return;
             const after=Array.isArray(nextRaw)?nextRaw:[];
             const transforms:Record<string,string>={};
-            next.forEach((d,n)=>{
+            nextDevices.forEach((d,n)=>{
               const oldIndex=before.indexOf(d.deviceId),a=old[oldIndex],b=after[n];
               if(a&&b&&(a.top!==b.top||a.left!==b.left))transforms[d.deviceId]='translate('+(a.left-b.left)+'px,'+(a.top-b.top)+'px)';
             });
