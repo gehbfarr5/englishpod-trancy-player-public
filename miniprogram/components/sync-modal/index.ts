@@ -39,6 +39,8 @@ interface ModalRuntime {
   touchDeltaY: number;
   manualGeneration: number;
   copyGeneration: number;
+  menuGeneration: number;
+  menuTimer?: ReturnType<typeof setTimeout>;
   copyTimer?: ReturnType<typeof setTimeout>;
   feedbackTimer?: ReturnType<typeof setTimeout>;
 }
@@ -48,7 +50,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -154,6 +156,8 @@ Component({
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
     copyFeedback: 'idle',
+    menuMounted:false, menuExpanded:false, menuDeviceId:'', menuName:'', menuIsSelf:false,
+    menuLeft:0,menuTop:0,menuWidth:210,menuHeight:142,menuStartTransform:'none',
     errorMessage: '',
     revokedNotice: false,
     renaming: false,
@@ -166,6 +170,7 @@ Component({
     subView(next: ModalSubView) {
       if (next !== 'qr') this.resetCopyFeedback();
       if (next !== 'home') {
+        this.resetDeviceMenu();
         const rt = getModalRuntime(this);
         rt.manualGeneration++;
         if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -216,6 +221,7 @@ Component({
 
     handleCloseCleanup(): void {
       this.resetCopyFeedback();
+      this.resetDeviceMenu();
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -288,6 +294,7 @@ Component({
         patch.manualFeedback = 'idle';
       }
       if (snap.activeTicket?.displayCode !== this.data.displayCode || ticketExpired || !snap.ticketVerified || snap.ticketStatus !== 'pending') this.resetCopyFeedback();
+      if(this.data.menuMounted&&!devices.some(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf))this.resetDeviceMenu();
       this.setData(patch);
 
       if (this.data.visible && nextSubView === 'qr' && snap.activeTicket?.qrPayload) {
@@ -550,18 +557,68 @@ Component({
       })();
     },
 
-    onOpenSelfMenu(): void {
-      if (this.data.busy) return;
-      wx.showActionSheet({
-        itemList: ['重命名本机', '退出同步组'],
-        success: (res) => {
-          if (res.tapIndex === 0) {
-            this.onStartRename();
-          } else if (res.tapIndex === 1) {
-            this.onLeaveGroup();
-          }
-        },
-      });
+    resetDeviceMenu():void {
+      const rt=getModalRuntime(this);
+      rt.menuGeneration++;
+      if(rt.menuTimer!==undefined)clearTimeout(rt.menuTimer);
+      rt.menuTimer=undefined;
+      if(this.data.menuMounted)this.setData({menuMounted:false,menuExpanded:false,menuDeviceId:''});
+    },
+
+    onOpenDeviceMenu(event:WechatMiniprogram.TouchEvent):void {
+      if(this.data.busy||!this.data.visible)return;
+      const deviceId=String(event.currentTarget.dataset.id||'');
+      const index=Number(event.currentTarget.dataset.index);
+      const dev=this.data.devices[index];
+      if(!dev||dev.deviceId!==deviceId)return;
+      const rt=getModalRuntime(this);
+      if(this.data.menuMounted&&this.data.menuDeviceId===deviceId){
+        if(this.data.menuExpanded){this.onCloseDeviceMenu();return;}
+        if(rt.menuTimer!==undefined)clearTimeout(rt.menuTimer);
+        rt.menuGeneration++;
+        this.setData({menuExpanded:true});return;
+      }
+      this.resetDeviceMenu();
+      const generation=rt.menuGeneration;
+      this.createSelectorQuery().select('#sync-more-'+index).boundingClientRect(raw=>{
+        if(generation!==rt.menuGeneration||!this.data.visible||this.data.subView!=='home')return;
+        const rect=Array.isArray(raw)?raw[0]:raw;
+        if(!rect||!rect.width||!rect.height||this.data.devices[index]?.deviceId!==deviceId)return;
+        const info=wx.getWindowInfo();
+        const safe=info.safeArea;
+        const bottom=Math.min(info.windowHeight,safe?.bottom??info.windowHeight)-8;
+        const topMin=Math.max(0,safe?.top??0)+8;
+        const leftMin=Math.max(0,safe?.left??0)+8;
+        const rightMax=Math.min(info.windowWidth,safe?.right??info.windowWidth)-8;
+        const width=Math.min(210,Math.max(28,rightMax-leftMin));
+        const height=Math.min(dev.isCurrent?142:100,Math.max(28,bottom-topMin));
+        const left=Math.max(leftMin,Math.min(rightMax-width,rect.right-width));
+        const top=Math.max(topMin,Math.min(bottom-height,rect.bottom+height<=bottom?rect.top:rect.bottom-height));
+        const start='translate('+(rect.left-left)+'px,'+(rect.top-top)+'px) scale('+(rect.width/width)+','+(rect.height/height)+')';
+        this.setData({menuMounted:true,menuExpanded:false,menuDeviceId:dev.deviceId,menuName:dev.deviceName,menuIsSelf:dev.isCurrent,
+          menuLeft:left,menuTop:top,menuWidth:width,menuHeight:height,menuStartTransform:start},()=>{
+          if(generation!==rt.menuGeneration)return;
+          rt.menuTimer=setTimeout(()=>{if(generation===rt.menuGeneration)this.setData({menuExpanded:true});rt.menuTimer=undefined;},20);
+        });
+      }).exec();
+    },
+
+    onCloseDeviceMenu():void {
+      const rt=getModalRuntime(this);
+      const generation=++rt.menuGeneration;
+      if(rt.menuTimer!==undefined)clearTimeout(rt.menuTimer);
+      this.setData({menuExpanded:false});
+      rt.menuTimer=setTimeout(()=>{if(generation===rt.menuGeneration)this.resetDeviceMenu();},380);
+    },
+
+    onDeviceMenuAction(event:WechatMiniprogram.TouchEvent):void {
+      const action=String(event.currentTarget.dataset.action||'');
+      const dev=this.data.devices.find(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf);
+      if(!dev||this.data.busy||!this.data.menuExpanded)return;
+      this.onCloseDeviceMenu();
+      if(dev.isCurrent&&action==='rename')this.onStartRename();
+      if(dev.isCurrent&&action==='leave')this.onLeaveGroup();
+      if(!dev.isCurrent&&action==='remove')this.confirmRemoveDevice(dev.deviceId,dev.deviceName);
     },
 
     onStartRename(): void {
@@ -595,9 +652,7 @@ Component({
         });
     },
 
-    onRemoveDevice(event: WechatMiniprogram.TouchEvent): void {
-      const deviceId = String(event.currentTarget.dataset.id || '');
-      const deviceName = String(event.currentTarget.dataset.name || '该设备');
+    confirmRemoveDevice(deviceId:string, deviceName:string): void {
       if (!deviceId || this.data.busy) return;
 
       wx.showModal({

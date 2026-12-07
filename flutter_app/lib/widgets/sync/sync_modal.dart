@@ -9,6 +9,7 @@ import '../../services/sync/sync_platform.dart';
 import '../../services/sync/sync_presentation.dart';
 import '../motion/inline_action_feedback.dart';
 import '../motion/inline_copy_feedback.dart';
+import '../motion/device_disclosure.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -243,80 +244,25 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     return false;
   }
 
-  Future<void> _showSelfDeviceMenu() async {
-    final t = widget.tokens;
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: t.dialogBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        final bottomPad = MediaQuery.paddingOf(ctx).bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomPad),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 34,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: t.textMuted,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '${widget.engine.deviceName}（本机）',
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  color: t.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _SheetMenuOption(
-                key: const ValueKey('sync_rename_self_btn'),
-                label: '重命名本机',
-                textColor: t.textPrimary,
-                bgColor: t.cardFill,
-                onTap: () => Navigator.of(ctx).pop('rename'),
-              ),
-              const SizedBox(height: 8),
-              _SheetMenuOption(
-                key: const ValueKey('sync_leave_group_btn'),
-                label: '退出同步组',
-                textColor: t.warning,
-                bgColor: t.cardFill,
-                onTap: () => Navigator.of(ctx).pop('leave'),
-              ),
-              const SizedBox(height: 4),
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(
-                  '取消',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: t.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
+  Widget _deviceDisclosure(SyncDeviceSummary dev, SyncPaletteTokens t) {
+    return DeviceDisclosure(
+      key:dev.isCurrent?const ValueKey('sync_self_more_btn'):ValueKey('sync_revoke_${dev.deviceId}'),
+      title:dev.deviceName,enabled:!_busy,
+      desktop:!widget.isMobileSheet && MediaQuery.sizeOf(context).width>=600,
+      surface:t.dialogBg,sourceSurface:t.cardFill,border:t.dialogBorder,text:t.textPrimary,muted:t.textSecondary,warning:t.warning,
+      actions:dev.isCurrent?const [
+        DisclosureAction('rename','Rename',ValueKey('sync_rename_self_btn')),
+        DisclosureAction('leave','Disconnect',ValueKey('sync_leave_group_btn'),destructive:true),
+      ]:[
+        DisclosureAction('remove','Remove device',ValueKey('sync_peer_remove_action_${dev.deviceId}'),destructive:true),
+      ],
+      onSelected:(action) async {
+        if(!mounted||_busy||!widget.engine.devices.any((d)=>d.deviceId==dev.deviceId&&d.isCurrent==dev.isCurrent))return;
+        if(action=='rename')await _showRenameDialog();
+        if(action=='leave')await _confirmAndLeave();
+        if(action=='remove')await _confirmAndRevokePeer(dev);
       },
     );
-    if (!mounted || action == null) return;
-    if (action == 'rename') {
-      await _showRenameDialog();
-    } else if (action == 'leave') {
-      await _confirmAndLeave();
-    }
   }
 
   Future<void> _confirmAndRevokePeer(SyncDeviceSummary dev) async {
@@ -1308,38 +1254,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                           ),
                         ),
                         const SizedBox(width: 2),
-                        InkWell(
-                          key: const ValueKey('sync_self_more_btn'),
-                          onTap: _busy ? null : _showSelfDeviceMenu,
-                          borderRadius: BorderRadius.circular(8),
-                          child: SizedBox(
-                            width: 28,
-                            height: 28,
-                            child: Icon(
-                              Icons.more_vert_rounded,
-                              size: 17,
-                              color: t.textSecondary,
-                            ),
-                          ),
-                        ),
+                        _deviceDisclosure(dev,t),
                       ] else ...[
                         const SizedBox(width: 2),
-                        InkWell(
-                          key: ValueKey('sync_revoke_${dev.deviceId}'),
-                          onTap: _busy
-                              ? null
-                              : () => _confirmAndRevokePeer(dev),
-                          borderRadius: BorderRadius.circular(8),
-                          child: SizedBox(
-                            width: 28,
-                            height: 28,
-                            child: Icon(
-                              Icons.more_vert_rounded,
-                              size: 17,
-                              color: t.textSecondary,
-                            ),
-                          ),
-                        ),
+                        _deviceDisclosure(dev,t),
                       ],
                     ],
                   ),

@@ -206,23 +206,9 @@
               <text class="sync-qr-pill__text">查看二维码</text>
             </view>
 
-            <view
-              wx:if="{{item.isCurrent}}"
-              class="sync-more-btn"
-              hover-class="sync-btn--hover"
-              bindtap="onOpenSelfMenu"
-            >
-              <text class="sync-more-btn__dots">⋮</text>
-            </view>
-            <view
-              wx:else
-              class="sync-more-btn"
-              hover-class="sync-btn--hover"
-              data-id="{{item.deviceId}}"
-              data-name="{{item.deviceName}}"
-              bindtap="onRemoveDevice"
-            >
-              <text class="sync-more-btn__dots">⋮</text>
+            <view id="sync-more-{{index}}" class="sync-more-btn" hover-class="sync-btn--hover"
+              data-id="{{item.deviceId}}" data-index="{{index}}" bindtap="onOpenDeviceMenu" aria-role="button" aria-label="Device actions">
+              <text class="sync-more-btn__dots" style="opacity:{{menuMounted && menuDeviceId === item.deviceId ? 0 : 1}}">⋮</text>
             </view>
           </view>
         </scroll-view>
@@ -255,6 +241,18 @@
 
       <view class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
         <text class="sync-subtle-link__text">或手动输入 8 位配对码</text>
+      </view>
+    </view>
+  </view>
+  <view wx:if="{{menuMounted}}" class="sync-menu-layer" catchtap="onCloseDeviceMenu">
+    <view class="sync-disclosure {{menuExpanded ? 'is-expanded' : ''}}" catchtap="noop"
+      style="left:{{menuLeft}}px;top:{{menuTop}}px;width:{{menuWidth}}px;height:{{menuHeight}}px;transform:{{menuExpanded ? 'none' : menuStartTransform}};">
+      <view class="sync-disclosure__origin">⋮</view>
+      <view class="sync-disclosure__content">
+        <text class="sync-disclosure__title">{{menuName}}</text>
+        <view wx:if="{{menuIsSelf}}" class="sync-disclosure__item" data-action="rename" catchtap="onDeviceMenuAction" aria-role="button">Rename</view>
+        <view wx:if="{{menuIsSelf}}" class="sync-disclosure__item sync-disclosure__item--danger" data-action="leave" catchtap="onDeviceMenuAction" aria-role="button">Disconnect</view>
+        <view wx:else class="sync-disclosure__item sync-disclosure__item--danger" data-action="remove" catchtap="onDeviceMenuAction" aria-role="button">Remove device</view>
       </view>
     </view>
   </view>

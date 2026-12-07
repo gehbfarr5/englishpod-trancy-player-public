@@ -158,6 +158,9 @@ void main() {
     // Revoke other device (dev-a) via menu confirmation.
     await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
     await tester.pumpAndSettle();
+    expect(api.revokeCalls,0);
+    await tester.tap(find.byKey(const ValueKey('sync_peer_remove_action_dev-a')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
     await tester.pumpAndSettle();
     expect(api.revokeCalls, 1);

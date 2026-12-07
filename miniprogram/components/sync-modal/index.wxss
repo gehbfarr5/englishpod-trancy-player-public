@@ -681,3 +681,28 @@
   @keyframes sync-copy-morph { from { transform:scale(.96); opacity:.7; } to { transform:scale(1); opacity:1; } }
 }
 @media (prefers-reduced-motion: reduce) { .sync-copy-chip--copied .sync-copy-chip__text,.sync-copy-chip--failed .sync-copy-chip__text { animation-duration:150ms; } }
+
+/* M03: one fixed target rectangle, transform-only disclosure. */
+.sync-menu-layer {position:fixed;inset:0;z-index:2;}
+.sync-disclosure {position:absolute;box-sizing:border-box;transform-origin:0 0;background:var(--ep-deck-bg);border:1px solid var(--ep-deck-border);border-radius:16px;overflow:hidden;transition:opacity 150ms ease-out;opacity:0;}
+.sync-disclosure.is-expanded {opacity:1;}
+.sync-disclosure__origin {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ep-text-passed);font-size:17px;opacity:1;}
+.sync-disclosure.is-expanded .sync-disclosure__origin {opacity:0;}
+.sync-disclosure__content {padding:8px;opacity:0;pointer-events:none;transition:opacity 150ms ease-out;}
+.sync-disclosure.is-expanded .sync-disclosure__content {opacity:1;pointer-events:auto;}
+.sync-disclosure__title,.sync-disclosure__item {height:42px;box-sizing:border-box;display:flex;align-items:center;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sync-disclosure__title {font-size:12px;color:var(--ep-text-passed);}
+.sync-disclosure__item {font-size:13px;color:var(--ep-text-primary);}
+.sync-disclosure__item--danger {color:var(--ep-accent);}
+@media (prefers-reduced-motion:no-preference) {
+  .sync-disclosure {opacity:1;transition:transform 380ms cubic-bezier(.32,.72,0,1);}
+  .sync-disclosure__origin {transition:opacity 114ms ease-out;}
+  .sync-disclosure.is-expanded .sync-disclosure__content {transition:opacity 150ms ease-out 190ms;}
+  .sync-disclosure__item {opacity:0;transition:opacity 150ms ease-out;}
+  .sync-disclosure.is-expanded .sync-disclosure__item {opacity:1;transition-delay:190ms;}
+  .sync-disclosure.is-expanded .sync-disclosure__item + .sync-disclosure__item {transition-delay:215ms;}
+}
+@media (prefers-reduced-motion:reduce) {
+  .sync-disclosure {transform:none!important;}
+  .sync-disclosure__origin {display:none;}
+}
