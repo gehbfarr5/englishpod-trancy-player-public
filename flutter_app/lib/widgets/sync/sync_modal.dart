@@ -10,6 +10,7 @@ import '../../services/sync/sync_presentation.dart';
 import '../motion/inline_action_feedback.dart';
 import '../motion/inline_copy_feedback.dart';
 import '../motion/device_disclosure.dart';
+import '../motion/pairing_surface_morph.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -92,6 +93,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   String? _bannerNotice;
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
+  final _inputMorphKey = GlobalKey<PairingSurfaceMorphState>();
+  int _pasteEpoch=0;
   final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
 
   bool get _canScan =>
@@ -179,20 +182,45 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _enterManualCodeMode() {
+    if(_busy||_mode==_ModalViewMode.enterCode)return;
+    _inputMorphKey.currentState?.capture();
+    _pasteEpoch++;
     _codeInputController.clear();
     setState(() {
       _localError = null;
       _bannerNotice = null;
       _mode = _ModalViewMode.enterCode;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _mode == _ModalViewMode.enterCode) {
-        _codeFocusNode.requestFocus();
-      }
-    });
+  }
+
+  void _focusPairingInput(){
+    if(mounted&&_mode==_ModalViewMode.enterCode&&!_busy)_codeFocusNode.requestFocus();
+  }
+
+  Widget _inputSurface(Widget child,{required bool target}){
+    final t=widget.tokens;
+    return PairingSurfaceMorph(key:_inputMorphKey,stage:target?'input':'entry',child:child,
+      surface:t.surfaceInset,border:t.border,
+      desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
+      onSettled:target?_focusPairingInput:null,
+    );
+  }
+
+  Future<void> _pastePairingCode()async{
+    if(_busy||_mode!=_ModalViewMode.enterCode)return;
+    final epoch=++_pasteEpoch;
+    String? raw;
+    try{raw=(await Clipboard.getData(Clipboard.kTextPlain))?.text;}catch(_){}
+    if(!mounted||epoch!=_pasteEpoch||_mode!=_ModalViewMode.enterCode||_busy)return;
+    final code=raw==null?null:normalizePairingCode(raw);
+    if(code==null){setState(()=>_localError='No valid pairing code on clipboard.');return;}
+    _onCodeInputChanged(formatDisplayPairingCode(code));
+    setState(()=>_localError=null);
   }
 
   Future<void> _submitPairingInput(String raw) async {
+    if(_busy)return;
+    _pasteEpoch++;
     setState(() {
       _busy = true;
       _localError = null;
@@ -645,7 +673,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             onTap: _busy
                 ? null
                 : () {
-                                    setState(() {
+                    if(_mode==_ModalViewMode.enterCode){_inputMorphKey.currentState?.capture();_pasteEpoch++;_codeFocusNode.unfocus();}
+                    setState(() {
                       _mode = _ModalViewMode.home;
                       _localError = null;
                     });
@@ -745,7 +774,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         Row(
           children: [
             Expanded(
-              child: _DirectionTile(
+              child: _inputEntryTile(canScan, _DirectionTile(
                 key: ValueKey(
                   canScan ? 'sync_scan_qr_btn' : 'sync_enter_code_btn',
                 ),
@@ -759,7 +788,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 onTap: configured && !_busy
                     ? (canScan ? _handleScanQr : _enterManualCodeMode)
                     : null,
-              ),
+              )),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -778,7 +807,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
         if (canScan) ...[
           const SizedBox(height: 10),
-          Material(
+          _inputSurface(Material(
             color: t.surfaceInset,
             borderRadius: BorderRadius.circular(12),
             child: InkWell(
@@ -815,11 +844,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 ),
               ),
             ),
-          ),
+          ),target:false),
         ],
       ],
     );
   }
+
+  Widget _inputEntryTile(bool canScan,Widget child)=>canScan?child:_inputSurface(child,target:false);
 
   // ---------------------------------------------------------------------------
   // View 2: Show QR & 8-Char Code (cached QR + isolated countdown)
@@ -952,7 +983,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           style: TextStyle(fontSize: 12, color: t.textSecondary),
         ),
         const SizedBox(height: 12),
-        GestureDetector(
+        _inputSurface(GestureDetector(
           onTap: () => _codeFocusNode.requestFocus(),
           child: Stack(
             alignment: Alignment.center,
@@ -1007,7 +1038,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ],
           ),
-        ),
+        ),target:true),
+        Align(alignment:Alignment.centerRight,child:TextButton(
+          key:const ValueKey('sync_paste_code_btn'),onPressed:_busy?null:_pastePairingCode,
+          child:Text('Paste',style:TextStyle(color:t.accent,fontSize:12,fontWeight:FontWeight.w600)),
+        )),
         const SizedBox(height: 14),
         _PrimaryButton(
           key: const ValueKey('sync_submit_claim_btn'),
@@ -1267,7 +1302,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           ),
         ),
         const SizedBox(height: 12),
-        _PrimaryButton(
+        _inputEntryTile(_canScan,_PrimaryButton(
           key: ValueKey(
             _canScan ? 'sync_linked_scan_btn' : 'sync_linked_enter_code_btn',
           ),
@@ -1280,10 +1315,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           onPressed: !_busy
               ? (_canScan ? _handleScanQr : _enterManualCodeMode)
               : null,
-        ),
+        )),
         if (_canScan) ...[
           const SizedBox(height: 4),
-          TextButton(
+          _inputSurface(TextButton(
             key: const ValueKey('sync_linked_enter_code_btn'),
             onPressed: _busy ? null : _enterManualCodeMode,
             style: TextButton.styleFrom(
@@ -1298,7 +1333,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 color: t.textSecondary,
               ),
             ),
-          ),
+          ),target:false),
         ],
       ],
     );

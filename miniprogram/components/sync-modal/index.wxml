@@ -89,7 +89,7 @@
         请输入另一台设备显示的 8 位配对码{{hasLinkedPeers ? '（将与当前组智能合并）' : ''}}
       </text>
 
-      <view class="sync-code-boxes" bindtap="onFocusCodeInput">
+      <view id="sync-input-target" class="sync-code-boxes sync-input-morph {{inputMorph?'is-positioning':''}}" style="transform:{{inputTransform}}" bindtap="onFocusCodeInput">
         <block wx:for="{{codeCells}}" wx:key="index">
           <text wx:if="{{index === 4}}" class="sync-code-dash">-</text>
           <view class="sync-code-cell {{item.filled ? 'is-filled' : ''}} {{item.active ? 'is-active' : ''}}">
@@ -107,6 +107,7 @@
         />
       </view>
 
+      <view class="sync-paste-row"><view class="sync-paste-btn" aria-role="button" bindtap="onPasteCode">Paste</view></view>
       <view
         class="sync-btn sync-btn--primary {{!codeReady || busy ? 'is-disabled' : ''}}"
         hover-class="sync-btn--hover"
@@ -152,7 +153,7 @@
         </view>
       </view>
 
-      <view class="sync-manual-row" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
+      <view id="sync-input-entry-unlinked" class="sync-manual-row" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
         <text class="sync-manual-row__text">手动输入 8 位配对码</text>
         <text class="sync-manual-row__arrow">›</text>
       </view>
@@ -239,7 +240,7 @@
         <text class="sync-btn__text">扫码关联新设备</text>
       </view>
 
-      <view class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
+      <view id="sync-input-entry-linked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
         <text class="sync-subtle-link__text">或手动输入 8 位配对码</text>
       </view>
     </view>

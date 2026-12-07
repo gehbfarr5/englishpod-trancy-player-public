@@ -122,6 +122,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('sync_paste_code_btn')),findsOneWidget);
     await tester.enterText(
       find.byKey(const ValueKey('sync_code_text_field')),
       'k7m9p2xr',

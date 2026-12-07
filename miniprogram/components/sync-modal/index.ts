@@ -40,6 +40,8 @@ interface ModalRuntime {
   manualGeneration: number;
   copyGeneration: number;
   menuGeneration: number;
+  inputGeneration: number;
+  inputTimer?: ReturnType<typeof setTimeout>;
   menuTimer?: ReturnType<typeof setTimeout>;
   copyTimer?: ReturnType<typeof setTimeout>;
   feedbackTimer?: ReturnType<typeof setTimeout>;
@@ -50,7 +52,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -153,6 +155,7 @@ Component({
     codeCells: buildCodeCells(''),
     codeReady: false,
     codeFocus: false,
+    inputMorph:false,inputTransform:'none',
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
     copyFeedback: 'idle',
@@ -169,6 +172,7 @@ Component({
   observers: {
     subView(next: ModalSubView) {
       if (next !== 'qr') this.resetCopyFeedback();
+      if (next !== 'code') this.resetInputMorph();
       if (next !== 'home') {
         this.resetDeviceMenu();
         const rt = getModalRuntime(this);
@@ -222,6 +226,7 @@ Component({
     handleCloseCleanup(): void {
       this.resetCopyFeedback();
       this.resetDeviceMenu();
+      this.resetInputMorph();
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -450,15 +455,60 @@ Component({
       });
     },
 
-    onShowCodeInput(): void {
-      syncService.clearError();
-      this.setData({
-        subView: 'code',
-        codeInput: '',
-        codeCells: buildCodeCells(''),
-        codeReady: false,
-        codeFocus: true,
-        errorMessage: '',
+    resetInputMorph():void{
+      const rt=getModalRuntime(this);rt.inputGeneration++;
+      if(rt.inputTimer!==undefined)clearTimeout(rt.inputTimer);
+      rt.inputTimer=undefined;
+      if(this.data.inputMorph)this.setData({inputMorph:false,inputTransform:'none'});
+    },
+
+    onShowCodeInput(event?:WechatMiniprogram.TouchEvent): void {
+      if(this.data.busy||!this.data.visible||this.data.subView==='code')return;
+      this.resetInputMorph();
+      const rt=getModalRuntime(this),generation=rt.inputGeneration;
+      const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
+        if(generation!==rt.inputGeneration||!this.data.visible)return;
+        syncService.clearError();
+        this.setData({subView:'code',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
+          codeFocus:!source,errorMessage:'',inputMorph:Boolean(source),inputTransform:'none'},()=>{
+          if(!source)return;
+          this.createSelectorQuery().select('#sync-input-target').boundingClientRect(raw=>{
+            if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code')return;
+            const target=Array.isArray(raw)?raw[0]:raw;
+            if(!target||!target.width||!target.height){this.setData({inputMorph:false,codeFocus:true});return;}
+            const transform='translate('+(source.left-target.left)+'px,'+(source.top-target.top)+'px) scale('+(source.width/target.width)+','+(source.height/target.height)+')';
+            this.setData({inputTransform:transform},()=>{
+              if(generation!==rt.inputGeneration)return;
+              rt.inputTimer=setTimeout(()=>{
+                if(generation!==rt.inputGeneration)return;
+                this.setData({inputTransform:'none',inputMorph:false});
+                rt.inputTimer=setTimeout(()=>{
+                  if(generation===rt.inputGeneration&&this.data.subView==='code')this.setData({codeFocus:true});
+                  rt.inputTimer=undefined;
+                },480);
+              },20);
+            });
+          }).exec();
+        });
+      };
+      const id=event?.currentTarget?.id;
+      if(!id){open();return;}
+      this.createSelectorQuery().select('#'+id).boundingClientRect(raw=>{
+        const rect=Array.isArray(raw)?raw[0]:raw;open(rect&&rect.width&&rect.height?rect:undefined);
+      }).exec();
+    },
+
+    onPasteCode():void{
+      if(this.data.busy||this.data.subView!=='code')return;
+      const rt=getModalRuntime(this),generation=rt.inputGeneration;
+      wx.getClipboardData({
+        success:res=>{
+          if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code'||this.data.busy)return;
+          const code=normalizePairingCode(res.data);
+          if(!code){this.setData({errorMessage:'No valid pairing code on clipboard.'});return;}
+          this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,errorMessage:''});
+        },
+        fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')this.setData({errorMessage:'Clipboard unavailable.'});},
       });
     },
 

@@ -706,3 +706,10 @@
   .sync-disclosure {transform:none!important;}
   .sync-disclosure__origin {display:none;}
 }
+
+/* M04 — measured pairing entry to real input surface, no layout animation. */
+.sync-input-morph {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);}
+.sync-input-morph.is-positioning {transition:none;}
+.sync-paste-row {display:flex;justify-content:flex-end;}
+.sync-paste-btn {padding:6px 10px;font-size:12px;font-weight:600;color:var(--ep-accent);}
+@media (prefers-reduced-motion:reduce){.sync-input-morph {transform:none!important;transition:none;}}
