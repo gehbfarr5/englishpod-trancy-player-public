@@ -153,7 +153,7 @@ Component({
     qrSizePx: 148,
     countdownText: '05:00',
     ticketExpired: false,
-    qrMorph:false,qrTransform:'none',qrSettled:false,qrRequestActive:false,qrReady:false,
+    qrMorph:false,qrTransform:'none',qrSettled:false,qrRequestActive:false,qrReady:false,qrVerifiedCode:'',
     codeInput: '',
     codeCells: buildCodeCells(''),
     codeReady: false,
@@ -283,7 +283,7 @@ Component({
         ticketExpired,
       };
 
-      const ready=nextSubView==='qr'&&this.data.qrSettled&&!this.data.qrRequestActive&&Boolean(ticket);
+      const ready=nextSubView==='qr'&&this.data.qrSettled&&!this.data.qrRequestActive&&Boolean(ticket)&&snap.activeTicket?.code===this.data.qrVerifiedCode;
       patch.qrReady=ready;
       patch.displayCode=ready&&ticket?ticket.displayCode:'';
       patch.qrPayload=ready&&ticket?ticket.qrPayload:'';
@@ -396,7 +396,7 @@ Component({
       rt.qrMorphTimer=undefined;
       rt.lastDrawnQrPayload='';
       this.clearQrRetryTimer();
-      if(this.data.qrMorph||this.data.qrSettled||this.data.qrReady)this.setData({qrMorph:false,qrTransform:'none',qrSettled:false,qrReady:false});
+      if(this.data.qrMorph||this.data.qrSettled||this.data.qrReady||this.data.qrVerifiedCode)this.setData({qrMorph:false,qrTransform:'none',qrSettled:false,qrReady:false,qrVerifiedCode:''});
     },
 
     onGenerateCode(event?:WechatMiniprogram.TouchEvent): void {
@@ -429,8 +429,9 @@ Component({
             });
           }).exec();
         });
-        void syncService.createPairingCode(regenerate).catch(()=>undefined).finally(()=>{
-          this.setData({busy:false,qrRequestActive:false},()=>{
+        let verifiedCode='';
+        void syncService.createPairingCode(regenerate).then(ticket=>{verifiedCode=ticket?.code??'';}).catch(()=>undefined).finally(()=>{
+          this.setData({busy:false,qrRequestActive:false,qrVerifiedCode:generation===rt.qrGeneration?verifiedCode:''},()=>{
             if(generation===rt.qrGeneration&&this.data.visible&&this.data.subView==='qr')this.applySnapshot(syncService.getSnapshot());
           });
         });

@@ -97,6 +97,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   final _qrMorphKey = GlobalKey<PairingSurfaceMorphState>();
   bool _qrSettled = false;
   bool _qrRequestActive = false;
+  String? _qrVerifiedCode;
   int _pasteEpoch=0;
   final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
 
@@ -152,6 +153,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (opening) _qrMorphKey.currentState?.capture();
     setState(() {
       _qrRequestActive = true;
+      _qrVerifiedCode = null;
       _qrSettled = !opening || MediaQuery.disableAnimationsOf(context);
       _mode = _ModalViewMode.showCode;
       _busy = true;
@@ -160,11 +162,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _bannerNotice = null;
     });
     try {
-      await widget.engine.generatePairingCode(regenerate: regenerate);
+      final generated = await widget.engine.generatePairingCode(regenerate: regenerate);
       if (!mounted) return;
       setState(() {
         _busy = false;
         _qrRequestActive = false;
+        _qrVerifiedCode = _mode == _ModalViewMode.showCode ? generated.code : null;
         _ticketExpired = widget.engine.pairingRemainingMs <= 0;
       });
     } catch (e) {
@@ -882,7 +885,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget _buildShowCodeBody(SyncPaletteTokens t) {
     final ticket = widget.engine.activeTicket;
     final actionable = SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
-    final valid = !_qrRequestActive && _qrSettled && !_ticketExpired && actionable != null;
+    final valid = !_qrRequestActive && _qrSettled && !_ticketExpired && actionable != null &&
+        ticket != null && ticket.code == _qrVerifiedCode;
     final expired = !_qrRequestActive && (_ticketExpired || (ticket!=null && widget.engine.pairingRemainingMs<=0));
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -900,7 +904,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               SizedBox(width:152,height:152,child:Center(child:Text(expired?'Code expired':_qrRequestActive||!_qrSettled?'Preparing code…':'Code unavailable',
                 textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:12)))),
             const SizedBox(height:12),
-            if(valid&&ticket!=null)
+            if(valid)
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[
                 Text(actionable.displayCode,key:const ValueKey('sync_display_pairing_code'),
                   style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
@@ -919,7 +923,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ])
             else const SizedBox(height:26),
             const SizedBox(height:6),
-            if(ticket!=null&&!_qrRequestActive)
+            if(ticket!=null&&!_qrRequestActive&&ticket.code==_qrVerifiedCode)
               _PairingCountdownText(key:ValueKey('countdown_${ticket.code}'),remainingMs:()=>widget.engine.pairingRemainingMs,
                 forceExpired:expired,tokens:t,onExpired:(){
                   if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
