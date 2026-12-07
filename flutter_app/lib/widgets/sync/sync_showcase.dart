@@ -56,6 +56,13 @@ abstract final class SyncShowcaseC2 {
   static const updateMs=[2700,2150,1450];
   static const curve=Cubic(.22,1,.36,1);
   static const stageWidth=290.0,stageHeight=254.0,cardWidth=228.0,cardHeight=104.0;
+  /// Back-to-front stack order. Unknown host types are represented by Web.
+  static List<String> platformsFor(String platform,{required bool reversePeers}){
+    final current=switch(platform){'ios'||'ipad'=>'ios','android'=>'android',_=>'web'};
+    final peers=_platforms.where((item)=>item!=current).toList();
+    if(reversePeers){final first=peers[0];peers[0]=peers[1];peers[1]=first;}
+    return [...peers,current];
+  }
   static double ease(double value)=>curve.transform(value.clamp(0.0,1.0).toDouble());
   static double expanded(double ms)=>ms<collapseMs?ease((ms-expandMs)/620):1-ease((ms-collapseMs)/620);
   static bool updated(int index,double ms)=>ms>=updateMs[index]&&ms<resetMs;
@@ -68,14 +75,15 @@ abstract final class SyncShowcaseC2 {
   static Offset offset(int index,double ms)=>Offset.lerp(
     const [Offset(-20,-35),Offset(0,-15),Offset(20,5)][index],
     const [Offset(-25,-66),Offset(0,0),Offset(25,66)][index],expanded(ms))!;
-  static double scale(int index,double ms)=>[.91,.96,1.0][index]+(index==0?.01:0)*expanded(ms);
+  static double scale(int index,double ms)=>[.91,.96,1.0][index]+(index==0 ? .01 : 0)*expanded(ms);
 }
 
 /// Exactly three illustrative cards. Actual progress is displayed by the
 /// parent header only, not copied into this demo or into real device status.
 class SyncShowcase extends StatefulWidget{
-  const SyncShowcase({super.key,required this.tokens,required this.completedCount,required this.totalCount});
+  const SyncShowcase({super.key,required this.tokens,required this.completedCount,required this.totalCount,required this.currentPlatform});
   final SyncPaletteTokens tokens;
+  final String currentPlatform;
   // Kept for source compatibility. Neither value is used in this illustration.
   final int completedCount,totalCount;
   @override
@@ -83,13 +91,23 @@ class SyncShowcase extends StatefulWidget{
 }
 class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderStateMixin,WidgetsBindingObserver{
   late final AnimationController _motion=AnimationController(vsync:this,duration:const Duration(milliseconds:SyncShowcaseC2.cycleMs));
+  late List<String> _cardPlatforms;
   bool _enabled=false,_foreground=true,_reduced=false;
   Timer? _pause;
   int _epoch=0;
   double get _ms=>_motion.value*SyncShowcaseC2.cycleMs;
   @override
-  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);
+  void initState(){super.initState();
+    _cardPlatforms=SyncShowcaseC2.platformsFor(widget.currentPlatform,reversePeers:math.Random().nextBool());
+    WidgetsBinding.instance.addObserver(this);
     final state=WidgetsBinding.instance.lifecycleState;_foreground=state==null||state==AppLifecycleState.resumed;}
+  @override
+  void didUpdateWidget(covariant SyncShowcase oldWidget){
+    super.didUpdateWidget(oldWidget);
+    if(oldWidget.currentPlatform!=widget.currentPlatform){
+      _cardPlatforms=SyncShowcaseC2.platformsFor(widget.currentPlatform,reversePeers:math.Random().nextBool());
+    }
+  }
   @override
   void didChangeDependencies(){
     super.didChangeDependencies();
@@ -139,7 +157,8 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
         Text('How sync works · Example',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w600)),
         Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.',
           child:ExcludeSemantics(child:LayoutBuilder(builder:(ctx,c){
-            final available=math.max(90.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-250);
+            // Reserve room for the surrounding modal, caption and actions.
+            final available=math.max(90.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-410);
             final scale=math.min(1.0,math.min(c.maxWidth/SyncShowcaseC2.stageWidth,available/SyncShowcaseC2.stageHeight));
             return SizedBox(key:const ValueKey('showcase-c2-stage'),
               width:SyncShowcaseC2.stageWidth*scale,height:SyncShowcaseC2.stageHeight*scale,
@@ -167,16 +186,17 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
       ]));
   }
   Widget _courseCard(int i,double ms,SyncPaletteTokens t){
-    final check=SyncShowcaseC2.confirmed(i,ms),updated=SyncShowcaseC2.updated(i,ms);
+    final platform=_cardPlatforms[i],timingIndex=_platforms.indexOf(platform);
+    final check=SyncShowcaseC2.confirmed(timingIndex,ms),updated=SyncShowcaseC2.updated(timingIndex,ms);
     return Container(key:ValueKey('showcase-platform-$i'),width:SyncShowcaseC2.cardWidth,height:SyncShowcaseC2.cardHeight,
       padding:const EdgeInsets.symmetric(horizontal:12,vertical:10),
       decoration:BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(15),
         border:Border.all(color:Color.lerp(t.border,t.accent,check)!),
-        boxShadow:[BoxShadow(color:Colors.black.withValues(alpha:t.isDark?.35:.09),blurRadius:15,offset:const Offset(0,5))]),
+        boxShadow:[BoxShadow(color:Colors.black.withValues(alpha:t.isDark ? .35 : .09),blurRadius:15,offset:const Offset(0,5))]),
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
-          SyncPlatformMark(_platforms[i],color:t.textSecondary,size:15),const SizedBox(width:6),
-          Expanded(child:Text(_labels[i],style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.textSecondary))),
+          SyncPlatformMark(platform,color:t.textSecondary,size:15),const SizedBox(width:6),
+          Expanded(child:Text(_labels[timingIndex],style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.textSecondary))),
           Opacity(opacity:check,child:Transform.scale(scale:_reduced?1:.6+.4*check,child:Container(width:17,height:17,
             decoration:BoxDecoration(shape:BoxShape.circle,color:t.accentSoft),
             child:Icon(Icons.check_rounded,color:t.accent,size:11)))),
@@ -186,7 +206,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
         const SizedBox(height:9),
         SizedBox(height:4,child:ClipRRect(borderRadius:BorderRadius.circular(3),child:Stack(fit:StackFit.expand,children:[
           ColoredBox(color:t.folderBackFill),
-          Transform.scale(scaleX:SyncShowcaseC2.progress(i,ms),alignment:Alignment.centerLeft,child:DecoratedBox(
+          Transform.scale(scaleX:SyncShowcaseC2.progress(timingIndex,ms),alignment:Alignment.centerLeft,child:DecoratedBox(
             decoration:BoxDecoration(color:t.accent,borderRadius:BorderRadius.circular(3)))),
         ]))),
         const SizedBox(height:6),

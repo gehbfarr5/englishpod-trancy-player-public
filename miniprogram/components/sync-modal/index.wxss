@@ -760,6 +760,7 @@
 /* M08: illustrative stack and one-shot real result, never tied to a fake timer. */
 /* C2: a fixed three-card local illustration. Default is a static completed
  * sample for hosts without a dependable reduced-motion media query. */
+.sync-sheet--showcase {max-height:100vh;overflow-y:auto;-webkit-overflow-scrolling:touch;}
 .sync-showcase {margin-bottom:12px;padding:10px 12px 15px;border-radius:16px;border:1px solid var(--ep-border);background:var(--ep-surface-inset);display:flex;flex-direction:column;align-items:center;}
 .sync-showcase-caption {font-size:10.5px;color:var(--ep-text-passed);text-align:center;}
 .sync-showcase-title {font-size:14px;font-weight:800;color:var(--ep-text-primary);margin-top:3px;}

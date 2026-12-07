@@ -10,7 +10,7 @@
 
 import { generateQrMatrix } from '../../core/qrMatrix';
 import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
-import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay } from '../../core/syncShowcase';
+import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay, showcasePlatformsFor, ShowcasePlatform } from '../../core/syncShowcase';
 import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon, invertSurface } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
@@ -56,6 +56,7 @@ interface ModalRuntime {
   showcaseTimer?:ReturnType<typeof setTimeout>;
   showcaseElapsed?:number;
   showcaseStartedAt?:number;
+  showcasePlatforms?:ShowcasePlatform[];
   returnGeneration:number;
   returnTimer?:ReturnType<typeof setTimeout>;
   capsuleTimer?:ReturnType<typeof setTimeout>;
@@ -247,12 +248,17 @@ Component({
       const inIntro=this.data.visible&&this.data.subView==='home'&&!this.data.hasLinkedPeers;
       if(!inIntro||!this.data.showcaseForeground){this.stopShowcase(!inIntro);return;}
       if(rt.showcaseStartedAt!==undefined)return;
+      if(!rt.showcasePlatforms){
+        const info=typeof wx.getDeviceInfo==='function'?wx.getDeviceInfo():wx.getSystemInfoSync();
+        rt.showcasePlatforms=showcasePlatformsFor(info.platform,Math.random()<0.5);
+      }
+      const platforms=rt.showcasePlatforms;
       const epoch=(rt.showcaseEpoch??0)+1;rt.showcaseEpoch=epoch;
       rt.showcaseStartedAt=Date.now()-(rt.showcaseElapsed??0);
       const tick=()=>{
         if(epoch!==rt.showcaseEpoch||rt.showcaseStartedAt===undefined||!this.data.visible||this.data.subView!=='home'||this.data.hasLinkedPeers||!this.data.showcaseForeground)return;
         const elapsed=Math.max(0,Date.now()-rt.showcaseStartedAt)%C2_CYCLE_MS;
-        this.setData({showcaseFrame:showcaseFrameAt(elapsed)});
+        this.setData({showcaseFrame:showcaseFrameAt(elapsed,platforms)});
         rt.showcaseTimer=setTimeout(tick,nextShowcaseDelay(elapsed));
       };
       tick();
@@ -296,6 +302,7 @@ Component({
 
     handleCloseCleanup(): void {
       this.stopShowcase(true);
+      getModalRuntime(this).showcasePlatforms=undefined;
       this.resetCapsuleFlight();
       this.resetReturnMorph();
       this.resetCopyFeedback();

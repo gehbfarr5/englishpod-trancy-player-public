@@ -653,6 +653,27 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           : _buildUnlinkedHomeBody(t),
     };
 
+    final Widget surfaceContents = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isMobile)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 10),
+            child: Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: t.textMuted,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        body,
+      ],
+    );
     final Widget rawSurface = RepaintBoundary(
       child: Material(
         color: Colors.transparent,
@@ -673,27 +694,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (isMobile)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 10),
-                  child: Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: t.textMuted,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                ),
-              body,
-            ],
-          ),
+          child: _mode==_ModalViewMode.home&&!engine.hasLinkedPeers
+              ? SingleChildScrollView(child:surfaceContents)
+              : surfaceContents,
         ),
       ),
     );
@@ -918,7 +921,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         ),
         const SizedBox(height: 14),
         _buildBanners(t),
-        SyncShowcase(tokens:t,completedCount:widget.completedCount,totalCount:widget.totalCount),
+        SyncShowcase(tokens:t,completedCount:widget.completedCount,totalCount:widget.totalCount,currentPlatform:widget.engine.platform),
         const SizedBox(height:12),
         _pairingActions(t,linked:false,enabled:configured&&!_busy),
       ],

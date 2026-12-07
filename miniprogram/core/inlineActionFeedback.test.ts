@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay } from './syncShowcase';
+import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay, showcasePlatformsFor } from './syncShowcase';
 import assert from 'node:assert/strict';
 import {MOTION,feedbackPhase} from './motionTokens';
 import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel,projectPairFeedback,invertSurface} from './syncPresentation';
@@ -67,4 +67,69 @@ test('C2 three-card example updates in order and resets after 6.8s',()=>{
  assert.equal(nextShowcaseDelay(0),650);
  assert.equal(nextShowcaseDelay(650),800);
  assert.equal(nextShowcaseDelay(6799),1);
+});
+
+test('C2 keeps current platform in front and randomly orders the other two',()=>{
+ for(const [host,expected] of [['ios','apple'],['ipad','apple'],['android','android'],['web','web'],['ohos','web'],['windows','web']] as const){
+  const first=showcasePlatformsFor(host,false);
+  const second=showcasePlatformsFor(host,true);
+  assert.equal(first[2].key,expected);
+  assert.equal(second[2].key,expected);
+  assert.deepEqual(first.map(p=>p.key).sort(),['android','apple','web']);
+  assert.deepEqual(first.slice(0,2).map(p=>p.key),second.slice(0,2).map(p=>p.key).reverse());
+  for(const [ms,updated] of [[1450,['web']],[2150,['android','web']],[2700,['android','apple','web']]] as const){
+   assert.deepEqual(showcaseFrameAt(ms,second).cards.filter(c=>c.updated).map(c=>c.key).sort(),updated);
+  }
+ }
+});
+
+test('C2 component stops timers on page hide, subview change, and detach',async()=>{
+ const globals=globalThis as unknown as {Component:unknown;wx:unknown};
+ const oldComponent=globals.Component,oldWx=globals.wx;
+ let definition:any;
+ globals.Component=(value:unknown)=>{definition=value;};
+ globals.wx={getDeviceInfo:()=>({platform:'android'}),getStorageSync:()=>undefined,setStorageSync:()=>{},removeStorageSync:()=>{}};
+ try{
+  await import('../components/sync-modal/index');
+  assert.ok(definition);
+  const oldSetTimeout=globalThis.setTimeout,oldClearTimeout=globalThis.clearTimeout,oldNow=Date.now;
+  let now=10000,nextId=0;
+  const timers=new Map<number,{fn:()=>void;delay:number}>();
+  globalThis.setTimeout=((fn:()=>void,delay:number)=>{const id=++nextId;timers.set(id,{fn,delay});return id;}) as unknown as typeof setTimeout;
+  globalThis.clearTimeout=((id:number)=>{timers.delete(id);}) as unknown as typeof clearTimeout;
+  Date.now=()=>now;
+  try{
+   let writes=0;
+   const modal:any={...definition.methods,data:{visible:true,showcaseForeground:true,subView:'home',hasLinkedPeers:false},
+    setData(patch:Record<string,unknown>){Object.assign(this.data,patch);writes++;
+     if(['visible','showcaseForeground','subView','hasLinkedPeers'].some(key=>key in patch))
+      definition.observers['visible, showcaseForeground, subView, hasLinkedPeers'].call(this);
+    }};
+   modal.reconcileShowcase();
+   assert.equal(modal.data.showcaseFrame.cards[2].label,'Android');
+   assert.equal(timers.size,1);
+   const stale=[...timers.values()][0].fn;
+   now+=300;
+   definition.pageLifetimes.hide.call(modal);
+   assert.equal(timers.size,0);
+   const afterHide=writes;
+   stale();
+   assert.equal(writes,afterHide);
+   now+=10000;
+   definition.pageLifetimes.show.call(modal);
+   assert.equal([...timers.values()][0].delay,350);
+   now+=350;
+   const [id,timer]=[...timers.entries()][0];timers.delete(id);timer.fn();
+   assert.equal(modal.data.showcaseFrame.expanded,true);
+   modal.setData({subView:'qr'});
+   assert.equal(timers.size,0);
+   modal.setData({subView:'home'});
+   assert.equal(timers.size,1);
+   for(const name of ['resetCapsuleFlight','resetReturnMorph','resetCopyFeedback','resetDeviceMenu','resetInputMorph','resetQrMorph','resetRowMotion','clearCountdownTimer','clearQrRetryTimer'])modal[name]=()=>{};
+   definition.lifetimes.detached.call(modal);
+   assert.equal(timers.size,0);
+  }finally{
+   globalThis.setTimeout=oldSetTimeout;globalThis.clearTimeout=oldClearTimeout;Date.now=oldNow;
+  }
+ }finally{globals.Component=oldComponent;globals.wx=oldWx;}
 });

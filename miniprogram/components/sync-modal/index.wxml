@@ -2,7 +2,7 @@
 <view class="sync-mask {{visible ? 'is-visible' : ''}}" bindtap="onClose">
   <view
     id="sync-capsule-target"
-    class="sync-sheet {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
+    class="sync-sheet {{subView === 'home' && !hasLinkedPeers ? 'sync-sheet--showcase' : ''}} {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
     style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
     bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
   >
@@ -185,7 +185,7 @@
           <text class="sync-showcase-dynamic">{{showcaseFrame.status}}</text><text class="sync-showcase-static">All devices in sync</text>
         </view>
         <text class="sync-showcase-title">Pick up where you left off.</text>
-        <text class="sync-showcase-caption sync-showcase-description">Sync your progress across devices.\nNo account needed.</text>
+        <view class="sync-showcase-caption sync-showcase-description"><view>Sync your progress across devices.</view><view>No account needed.</view></view>
       </view>
       <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>

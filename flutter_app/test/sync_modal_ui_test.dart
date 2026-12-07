@@ -10,6 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'sync_engine_test.dart' show FakeSyncApiClient;
 import 'tesla_contract_test.dart' show FakeAudio, make;
 
+// The showcase loops indefinitely, so wait for the modal transition rather
+// than asking the entire widget tree to settle while it is visible.
+Future<void> pumpShowcaseTransition(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump();
+}
+
 void main() {
   testWidgets('M-QA5 initial sync pending retries progress, never claims again', (tester) async {
     tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(430,880);
@@ -76,12 +84,13 @@ void main() {
       final pill = find.byKey(const ValueKey('top_right_progress_sync_pill'));
       expect(pill, findsOneWidget);
       await tester.tap(pill);
-      await tester.pumpAndSettle();
+      await pumpShowcaseTransition(tester);
 
       expect(find.text('Progress Sync'), findsOneWidget);
       expect(find.text('Show pairing code'), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_showcase')),findsOneWidget);
       for(final platform in ['iPhone','Android','Web']){expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text(platform)),findsOneWidget);}
+      expect(find.descendant(of:find.byKey(const ValueKey('showcase-platform-2')),matching:find.text('Web')),findsOneWidget);
       expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('008 · A New Job')),findsNWidgets(3));
       expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('HarmonyOS')),findsNothing);
       expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('Mini Program')),findsNothing);
@@ -107,7 +116,7 @@ void main() {
 
       // Returning from solo QR (1 device, no peer scanned) must STILL show the 2-direction unlinked view.
       await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
-      await tester.pumpAndSettle();
+      await pumpShowcaseTransition(tester);
       expect(engine.hasLinkedPeers, isFalse);
       expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_generate_code_btn')), findsOneWidget);
@@ -119,7 +128,7 @@ void main() {
       expect(api.createCalls,createCalls);
       expect(find.byKey(const ValueKey('sync_pairing_qr_widget')),findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
-      await tester.pumpAndSettle();
+      await pumpShowcaseTransition(tester);
       // Web modal keeps top-right close button.
       await tester.tap(find.byKey(const ValueKey('sync_modal_close_btn')));
       await tester.pumpAndSettle();
@@ -301,16 +310,28 @@ void main() {
 
     // Open sync modal from top-right pill at 1256x706, resize to 773x601, then close.
     await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
-    await tester.pumpAndSettle();
+    await pumpShowcaseTransition(tester);
 
     tester.view.physicalSize = const Size(773, 601);
     await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.takeException(),isNull);
+
+    // A short viewport must still expose the pairing action without overflow.
+    tester.view.physicalSize = const Size(773, 380);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.takeException(),isNull);
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.takeException(),isNull);
 
     expect(player.playing, isTrue);
     expect(loads, loadsBeforeModal);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_modal_close_btn')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sync_modal_close_btn')));
     await tester.pumpAndSettle();
+    expect(find.text('Progress Sync'),findsNothing);
     expect(player.playing, isTrue);
     expect(loads, loadsBeforeModal);
 
@@ -349,12 +370,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
-    await tester.pumpAndSettle();
+    await pumpShowcaseTransition(tester);
 
     // Mobile sheet has NO top-right close button (dismiss via backdrop tap or drag-down).
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
     expect(find.text('Enter code or scan'), findsOneWidget);
     expect(find.text('Show pairing code'), findsOneWidget);
+    expect(find.descendant(of:find.byKey(const ValueKey('showcase-platform-2')),matching:find.text('iPhone')),findsOneWidget);
 
     // B2: the scanner is available inside the code-entry view.
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
