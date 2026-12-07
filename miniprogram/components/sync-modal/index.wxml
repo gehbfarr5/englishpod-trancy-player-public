@@ -129,7 +129,7 @@
 
     <view wx:elif="{{subView==='result'}}" class="sync-panel sync-pair-result">
       <view class="sync-head"><text class="sync-head__title">Progress Sync</text></view>
-      <view class="sync-result-mark sync-result-mark--{{pairFeedback}}">
+      <view class="sync-result-mark sync-result-mark--{{pairFeedback}} {{pairCelebrate?'is-celebrating':''}}">
         <view wx:if="{{pairFeedback==='completed'||pairFeedback==='alreadyConnected'}}" class="sync-result-check"></view>
         <text wx:else class="sync-result-symbol">{{pairFeedback==='pending'||pairFeedback==='unknown'||pairFeedback==='disconnected'?'!':'↻'}}</text>
       </view>
@@ -167,11 +167,11 @@
 
       <view class="sync-showcase">
         <text class="sync-showcase-caption">How sync works</text>
-        <view class="sync-showcase-stack {{visible?'is-visible':''}}">
-          <view wx:for="{{showcasePlatforms}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}}" style="top:{{index*8}}px;">
+        <view class="sync-showcase-stack {{visible && showcaseForeground?'is-visible':''}}">
+          <view wx:for="{{showcasePlatforms}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}}" style="top:{{index*23}}px;">
             <view class="sync-platform-mark sync-platform-mark--{{item.key}}"></view>
-            <view class="sync-showcase-card-info"><text>{{item.label}}</text><text class="sync-showcase-count">{{completedCount}} / {{totalCount}} Done</text></view>
-            <text class="sync-showcase-check">✓</text>
+            <view class="sync-showcase-card-info"><text>{{item.label}}</text></view>
+            <text class="sync-showcase-count">{{completedCount}} / {{totalCount}}</text>
           </view>
         </view>
         <text class="sync-showcase-title">Pick up where you left off.</text>

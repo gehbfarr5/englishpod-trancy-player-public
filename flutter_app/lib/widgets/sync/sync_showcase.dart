@@ -84,24 +84,22 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
       decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(16),border:Border.all(color:t.border)),
       child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text('How sync works',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w700)),
-        SizedBox(height:92,child:LayoutBuilder(builder:(ctx,c){
+        SizedBox(height:132,child:LayoutBuilder(builder:(ctx,c){
           final width=(c.maxWidth-38).clamp(100.0,250.0).toDouble();
           return AnimatedBuilder(animation:_motion,builder:(ctx,_){
             final pulse=math.sin(math.pi*_motion.value);
+            // Expose each card's leading icon and name at rest, not just its border.
             return Stack(alignment:Alignment.topCenter,children:[
               for(var i=0;i<5;i++)
-                Transform.translate(offset:Offset((i-2)*8*pulse,i*8.0+(i==4?0:3*pulse)),
-                  child:Container(key:ValueKey('showcase-platform-$i'),width:width,height:58,
+                Transform.translate(offset:Offset((i-2)*4*pulse,i*23.0),
+                  child:Container(key:ValueKey('showcase-platform-$i'),width:width,height:38,
                     padding:const EdgeInsets.symmetric(horizontal:10),
                     decoration:BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(11),border:Border.all(color:t.border)),
                     child:Row(children:[
-                      SyncPlatformMark(_platforms[i],color:t.accent),
+                      Align(alignment:Alignment.topCenter,child:Padding(padding:const EdgeInsets.only(top:3),child:SyncPlatformMark(_platforms[i],color:t.accent,size:16))),
                       const SizedBox(width:8),
-                      Expanded(child:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[
-                        Text(_labels[i],maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:11,fontWeight:FontWeight.w700)),
-                        Text('${widget.completedCount} / ${widget.totalCount} Done',style:TextStyle(color:t.textSecondary,fontSize:10)),
-                      ])),
-                      Icon(Icons.check_rounded,color:t.accent,size:14),
+                      Expanded(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.only(top:5),child:Text(_labels[i],maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:11,fontWeight:FontWeight.w700))))),
+                      Align(alignment:Alignment.topCenter,child:Padding(padding:const EdgeInsets.only(top:5),child:Text('${widget.completedCount} / ${widget.totalCount}',style:TextStyle(color:t.textSecondary,fontSize:10)))),
                     ]),
                   )),
             ]);
@@ -131,8 +129,8 @@ class _PairCompletionMarkState extends State<PairCompletionMark> with SingleTick
   void didUpdateWidget(covariant PairCompletionMark oldWidget){super.didUpdateWidget(oldWidget);if(widget.phase!=oldWidget.phase)_update();}
   void _update(){
     if(widget.phase!=PairFeedback.completed){_motion.stop();_motion.value=1;return;}
+    if(MediaQuery.disableAnimationsOf(context)){_played=true;_motion.stop();_motion.value=1;return;}
     if(_played)return;_played=true;
-    if(MediaQuery.disableAnimationsOf(context)){_motion.value=1;return;}
     _motion.forward(from:0);
   }
   @override

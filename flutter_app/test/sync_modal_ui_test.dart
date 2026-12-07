@@ -50,6 +50,7 @@ void main() {
       expect(find.text('Progress Sync'), findsOneWidget);
       expect(find.text('Show pairing code'), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_showcase')),findsOneWidget);
+      for(final platform in ['Web','iPhone','Android','HarmonyOS','Mini Program']){expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text(platform)),findsOneWidget);}
       expect(find.textContaining(' / '), findsWidgets);
       expect(find.text('Enter pairing code'), findsOneWidget);
 

@@ -83,6 +83,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   String? _bannerNotice;
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
+  final _resultFocus=FocusNode(debugLabel:'Pairing result');
+  final _entryFocus=FocusNode(debugLabel:'Pairing entry');
+  void _focusAfterFrame(FocusNode node,_ModalViewMode mode){
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&_mode==mode&&node.context!=null)node.requestFocus();});
+  }
   final _inputMorphKey = GlobalKey<PairingSurfaceMorphState>();
   final _qrMorphKey = GlobalKey<PairingSurfaceMorphState>();
   bool _qrSettled = false;
@@ -128,6 +133,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     widget.engine.removeListener(_onEngineChanged);
     _codeInputController.dispose();
     _codeFocusNode.dispose();
+    _resultFocus.dispose();
+    _entryFocus.dispose();
     _dragSpring.dispose();
     _dragOffset.dispose();
     super.dispose();
@@ -149,10 +156,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         _qrVerifiedCode=null;
         _bannerNotice=null;
       });
+      _focusAfterFrame(_resultFocus,_ModalViewMode.result);
       return;
     }
     if(_mode==_ModalViewMode.showCode&&widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome){
-      setState(()=>_mode=_ModalViewMode.result);return;
+      setState(()=>_mode=_ModalViewMode.result);_focusAfterFrame(_resultFocus,_ModalViewMode.result);return;
     }
     if (_mode == _ModalViewMode.showCode && st?.status == 'expired') {
       if (!_ticketExpired) {
@@ -280,6 +288,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       _busy=true;_pairFlowActive=true;_mode=_ModalViewMode.result;
       _localError=null;_bannerNotice=null;
     });
+    _focusAfterFrame(_resultFocus,_ModalViewMode.result);
     try{
       await widget.engine.claimPairingCode(raw,confirmMerge:_confirmMerge);
       if(!mounted||epoch!=_pairFlowEpoch)return;
@@ -300,6 +309,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     if(_busy||phase==PairFeedback.connecting||phase==PairFeedback.syncing||phase==PairFeedback.unknown)return;
     setState((){_mode=_ModalViewMode.home;_localError=null;_bannerNotice=null;_codeInputController.clear();});
     widget.engine.acknowledgePairOutcome();
+    _focusAfterFrame(_entryFocus,_ModalViewMode.home);
   }
 
   Future<void> _retryPairResult()async{
@@ -360,8 +370,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       const SizedBox(height:12),
       Center(child:PairCompletionMark(phase:phase,tokens:t)),
       const SizedBox(height:10),
-      Semantics(liveRegion:true,child:Text(title,key:const ValueKey('sync_pair_result_title'),textAlign:TextAlign.center,
-        style:TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:t.textPrimary))),
+      Focus(focusNode:_resultFocus,child:Semantics(header:true,liveRegion:true,child:Text(title,key:const ValueKey('sync_pair_result_title'),textAlign:TextAlign.center,
+        style:TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:t.textPrimary)))),
       const SizedBox(height:4),
       Text(description,textAlign:TextAlign.center,style:TextStyle(fontSize:12,color:t.textSecondary)),
       if(widget.engine.isLinked&&phase!=PairFeedback.unknown&&phase!=PairFeedback.connecting&&devices.isNotEmpty)...[
@@ -904,7 +914,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       _qrSurface(_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
         label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null),target:false),
       const SizedBox(height:4),
-      _inputSurface(TextButton(key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
+      _inputSurface(TextButton(focusNode:_entryFocus,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
         onPressed:enabled?_enterManualCodeMode:null,
         style:TextButton.styleFrom(minimumSize:const Size.fromHeight(36),foregroundColor:t.accent),
         child:Text(_canScan?'Enter code or scan':'Enter pairing code',

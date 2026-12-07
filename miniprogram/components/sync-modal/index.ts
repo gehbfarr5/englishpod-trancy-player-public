@@ -48,6 +48,7 @@ interface ModalRuntime {
   capsuleReturn?:{surface:string;label:string;dot:string};
   capsuleStartedAt?:number;
   pairFlowGeneration:number;
+  pairCelebrated:boolean;
   returnGeneration:number;
   returnTimer?:ReturnType<typeof setTimeout>;
   capsuleTimer?:ReturnType<typeof setTimeout>;
@@ -64,7 +65,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,returnGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,returnGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -164,6 +165,7 @@ Component({
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
     subView: 'home' as ModalSubView,
+    showcaseForeground:true,pairCelebrate:false,
     pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
     resultDevices:[] as DeviceViewModel[],showcasePlatforms:[{key:'web',label:'Web'},{key:'apple',label:'iPhone'},{key:'android',label:'Android'},{key:'harmonyos',label:'HarmonyOS'},{key:'miniprogram',label:'Mini Program'}],
     displayCode: '',
@@ -215,11 +217,17 @@ Component({
     },
   },
 
+  pageLifetimes:{
+    hide(){this.setData({showcaseForeground:false});},
+    show(){this.setData({showcaseForeground:true});},
+  },
+
   methods: {
     handleOpen(): void {
       const rt = getModalRuntime(this);
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
+      rt.pairCelebrated=false;
       syncService.init();
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = syncService.subscribe((snap) => {
@@ -228,7 +236,7 @@ Component({
 
       this.setData({
         subView:syncService.getSnapshot().pairOutcome==='unknownOutcome'?'result':'home',
-        pairFlowActive:false,pairFeedback:'none',
+        pairFlowActive:false,pairFeedback:'none',pairCelebrate:false,
         codeInput: '',
         codeCells: buildCodeCells(''),
         codeReady: false,
@@ -743,10 +751,13 @@ Component({
 
     pairResultPatch(snap:SyncEngineSnapshot):Record<string,unknown>{
       const phase=projectPairFeedback(snap,this.data.pairFlowActive||Boolean(snap.pairingBusy));
+      const rt=getModalRuntime(this);
+      const celebrate=phase==='completed'&&(!rt.pairCelebrated||(this.data.pairFeedback==='completed'&&this.data.pairCelebrate));
+      if(phase==='completed')rt.pairCelebrated=true;
       const titles:Record<PairFeedback,string>={none:'Connecting…',connecting:'Connecting…',syncing:'Syncing your progress…',completed:"You're all set.",pending:'Device connected.',alreadyConnected:'Already connected.',unknown:'Connection not confirmed.',disconnected:'Device disconnected.'};
       const descriptions:Record<PairFeedback,string>={none:'Checking the pairing request.',connecting:'Checking the pairing request.',syncing:'Your device is connected. Checking learning progress.',completed:'Your progress now syncs automatically.',pending:'Progress sync is pending. You can try again.',alreadyConnected:'This device is already in your sync group.',unknown:'Recover the original request before pairing again.',disconnected:'Your local progress is preserved.'};
       const visibleDevices=snap.linked&&phase!=='unknown'&&phase!=='connecting'&&phase!=='none'?projectSyncPresentation(snap,false).devices.slice(0,2):[];
-      return {pairFeedback:phase,pairResultTitle:titles[phase],pairResultDescription:descriptions[phase],
+      return {pairFeedback:phase,pairCelebrate:celebrate,pairResultTitle:titles[phase],pairResultDescription:descriptions[phase],
         pairCanDone:['completed','alreadyConnected','pending','disconnected'].includes(phase),
         pairCanRetry:phase==='pending'||phase==='unknown',resultDevices:toDeviceViewModels(visibleDevices)};
     },
@@ -754,7 +765,8 @@ Component({
     async performPlanAClaim(normalizedCode:string):Promise<void>{
       if(this.data.busy||!this.data.visible)return;
       const previous=this.data.subView,rt=getModalRuntime(this),generation=++rt.pairFlowGeneration;
-      this.setData({busy:true,pairFlowActive:true,subView:'result',pairFeedback:'connecting',pairResultTitle:'Connecting…',
+      rt.pairCelebrated=false;
+      this.setData({busy:true,pairFlowActive:true,subView:'result',pairFeedback:'connecting',pairCelebrate:false,pairResultTitle:'Connecting…',
         pairResultDescription:'Checking the pairing request.',pairCanDone:false,pairCanRetry:false,resultDevices:[],errorMessage:'',codeFocus:false});
       try{
         await syncService.claimPairingCode(normalizedCode,()=>new Promise<boolean>(resolve=>{
@@ -779,6 +791,7 @@ Component({
     onPairDone():void{
       if(this.data.busy||!this.data.pairCanDone)return;
       this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
+      getModalRuntime(this).pairCelebrated=false;
       syncService.acknowledgePairOutcome();
     },
 
