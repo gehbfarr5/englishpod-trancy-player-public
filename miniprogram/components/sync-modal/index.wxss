@@ -799,3 +799,5 @@
  .sync-sheet.capsule-start,.sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transform:none!important;}
  .sync-input-morph,.sync-qr-morph,.sync-device-row,.sync-disclosure {transform:none!important;}
 }
+
+.sync-platform-mark--muted {background:var(--ep-text-passed);}

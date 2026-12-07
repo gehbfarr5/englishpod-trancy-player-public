@@ -18,11 +18,11 @@
 
     <!-- 提示横幅 -->
     <view wx:if="{{revokedNotice || errorMessage}}" class="sync-banner">
-      <text class="sync-banner__text">{{revokedNotice ? '此设备已被移出同步组，本机所有学习记录已完整保留。' : errorMessage}}</text>
-      <text class="sync-banner__dismiss" bindtap="onDismissNotice">知道了</text>
+      <text class="sync-banner__text">{{revokedNotice ? 'Device disconnected. Local progress is preserved.' : errorMessage}}</text>
+      <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
     </view>
 
-    <!-- 视图 1：展示本机二维码 -->
+    <!-- 视图 1：展示This device二维码 -->
     <view wx:if="{{subView === 'qr'}}" class="sync-panel">
       <view
         class="sync-subhead"
@@ -31,9 +31,9 @@
         bindtouchend="onSheetTouchEnd"
       >
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
-          <text class="sync-back-btn__text">‹ 返回</text>
+          <text class="sync-back-btn__text">‹ Back</text>
         </view>
-        <text class="sync-subhead__title">本机配对二维码</text>
+        <text class="sync-subhead__title">Pairing code</text>
       </view>
 
       <view id="sync-qr-target" class="sync-qr-card sync-qr-morph {{qrMorph?'is-positioning':''}}" style="transform:{{qrTransform}}">
@@ -60,7 +60,7 @@
 
         <view wx:if="{{!qrReady}}" class="sync-qr-code-placeholder"></view>
         <text class="sync-qr-countdown {{ticketExpired ? 'is-warn' : ''}}">
-          {{ticketExpired ? '配对码已过期，请重新生成' : '5 分钟有效 · 剩余 ' + countdownText}}
+          {{ticketExpired ? 'Code expired' : 'Expires in ' + countdownText}}
         </text>
 
         <view wx:if="{{qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
@@ -68,8 +68,8 @@
         </view>
       </view>
 
-      <view class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
-        <text class="sync-subtle-link__text">改为扫另一台设备的二维码</text>
+      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
+        <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
 
@@ -82,13 +82,13 @@
         bindtouchend="onSheetTouchEnd"
       >
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
-          <text class="sync-back-btn__text">‹ 返回</text>
+          <text class="sync-back-btn__text">‹ Back</text>
         </view>
-        <text class="sync-subhead__title">{{hasLinkedPeers ? '输入配对码关联设备' : '输入配对码连接'}}</text>
+        <text class="sync-subhead__title">Enter pairing code</text>
       </view>
 
       <text class="sync-code-hint">
-        请输入另一台设备显示的 8 位配对码{{hasLinkedPeers ? '（将与当前组智能合并）' : ''}}
+        Find it on your other device.
       </text>
 
       <view id="sync-input-target" class="sync-code-boxes sync-input-morph {{inputMorph?'is-positioning':''}}" style="transform:{{inputTransform}}" bindtap="onFocusCodeInput">
@@ -115,11 +115,11 @@
         hover-class="sync-btn--hover"
         bindtap="onSubmitCode"
       >
-        <text class="sync-btn__text">{{busy ? '连接中…' : (hasLinkedPeers ? '确认关联并合并进度' : '确认连接')}}</text>
+        <text class="sync-btn__text">{{busy ? 'Connecting…' : 'Connect'}}</text>
       </view>
 
-      <view class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
-        <text class="sync-subtle-link__text">改为打开相机扫码</text>
+      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
+        <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
 
@@ -153,10 +153,10 @@
         bindtouchend="onSheetTouchEnd"
       >
         <view class="sync-head__titles">
-          <text class="sync-head__title">多端进度同步</text>
+          <text class="sync-head__title">Progress Sync</text>
           <view class="sync-progress-summary">
             <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
-            <text class="sync-head__sub">· 未连接其他设备</text>
+            <text class="sync-head__sub">· Not connected</text>
           </view>
         </view>
       </view>
@@ -173,27 +173,11 @@
         <text class="sync-showcase-title">Pick up where you left off.</text>
         <text class="sync-showcase-caption">Sync across devices. No account needed.</text>
       </view>
-      <view class="sync-dual-grid">
-        <view class="sync-dir-tile is-primary" hover-class="sync-btn--hover" bindtap="onScanQr">
-          <view class="sync-dir-tile__ico is-primary">
-            <view class="sync-ico sync-ico--scan sync-ico--accent-fg"></view>
-          </view>
-          <text class="sync-dir-tile__title">扫码连接</text>
-          <text class="sync-dir-tile__desc">扫描另一台设备二维码</text>
-        </view>
-
-        <view id="sync-qr-entry-unlinked" class="sync-dir-tile" hover-class="sync-btn--hover" bindtap="onGenerateCode">
-          <view class="sync-dir-tile__ico">
-            <view class="sync-ico sync-ico--qr sync-ico--accent"></view>
-          </view>
-          <text class="sync-dir-tile__title">展示二维码</text>
-          <text class="sync-dir-tile__desc">让另一台设备扫我</text>
-        </view>
+      <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+        <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-
-      <view id="sync-input-entry-unlinked" class="sync-manual-row" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
-        <text class="sync-manual-row__text">手动输入 8 位配对码</text>
-        <text class="sync-manual-row__arrow">›</text>
+      <view id="sync-input-entry-unlinked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+        <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
     </view>
 
@@ -206,7 +190,7 @@
         bindtouchend="onSheetTouchEnd"
       >
         <view class="sync-head__titles">
-          <text class="sync-head__title">多端进度同步</text>
+          <text class="sync-head__title">Progress Sync</text>
           <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
           <view class="sync-status-row">
             <view class="sync-status-dot {{status === 'offline' || status === 'error' ? 'is-warn' : ''}}"></view>
@@ -216,7 +200,7 @@
         <inline-action-feedback phase="{{manualFeedback}}" enabled="{{!busy}}" visible="{{visible && subView === 'home'}}" bind:action="onSyncNow" />
       </view>
 
-      <text class="sync-section-label">我的设备 ({{deviceCount}})</text>
+      <text class="sync-section-label">Devices ({{deviceCount}})</text>
 
       <view class="sync-devices-card">
         <scroll-view
@@ -227,25 +211,15 @@
           <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{rowPositioning?'is-positioning':''}}" style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
             <view class="sync-device-row-line {{item.isCurrent ? 'is-self' : ''}}">
             <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
-              <view class="sync-ico {{item.isWeb ? 'sync-ico--laptop' : 'sync-ico--phone'}} {{item.isCurrent ? 'sync-ico--accent' : 'sync-ico--muted'}}"></view>
+              <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
             </view>
 
             <view class="sync-device-row__info">
               <view class="sync-device-row__name-line">
                 <text class="sync-device-row__name">{{item.deviceName}}</text>
-                <text wx:if="{{item.isCurrent}}" class="sync-self-tag">本机</text>
+                <text wx:if="{{item.isCurrent}}" class="sync-self-tag">This device</text>
               </view>
-              <text class="sync-device-row__meta">{{item.platformLabel}} · {{item.lastSeenLabel}}</text>
-            </view>
-
-            <view
-              wx:if="{{item.isCurrent}}"
-              id="sync-qr-entry-linked"
-              class="sync-qr-pill"
-              hover-class="sync-btn--hover"
-              bindtap="onGenerateCode"
-            >
-              <text class="sync-qr-pill__text">查看二维码</text>
+              <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
             </view>
 
             <view id="sync-more-{{index}}" class="sync-more-btn" hover-class="sync-btn--hover"
@@ -264,7 +238,7 @@
           </view>
         </scroll-view>
 
-        <!-- 本机内联重命名条 -->
+        <!-- This device内联重命名条 -->
         <view wx:if="{{renaming}}" class="sync-rename-row">
           <input
             class="sync-rename-input"
@@ -272,26 +246,24 @@
             maxlength="32"
             focus="{{renaming}}"
             value="{{renameInput}}"
-            placeholder="输入本机名称"
+            placeholder="输入This device名称"
             bindinput="onRenameInput"
             bindconfirm="onConfirmRename"
           />
           <view class="sync-chip-btn" bindtap="onCancelRename">
-            <text class="sync-chip-btn__text">取消</text>
+            <text class="sync-chip-btn__text">Cancel</text>
           </view>
           <view class="sync-chip-btn sync-chip-btn--accent" bindtap="onConfirmRename">
-            <text class="sync-chip-btn__text">保存</text>
+            <text class="sync-chip-btn__text">Save</text>
           </view>
         </view>
       </view>
 
-      <view class="sync-btn sync-btn--primary" hover-class="sync-btn--hover" bindtap="onScanQr">
-        <view class="sync-ico sync-ico--scan sync-ico--accent-fg sync-btn__ico"></view>
-        <text class="sync-btn__text">扫码关联新设备</text>
+      <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+        <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-
-      <view id="sync-input-entry-linked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput">
-        <text class="sync-subtle-link__text">或手动输入 8 位配对码</text>
+      <view id="sync-input-entry-linked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+        <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
     </view>
   </view>

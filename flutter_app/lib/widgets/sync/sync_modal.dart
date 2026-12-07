@@ -482,7 +482,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           side: BorderSide(color: t.dialogBorder),
         ),
         title: Text(
-          '退出同步组',
+          'Disconnect this device?',
           style: TextStyle(
             color: t.textPrimary,
             fontSize: 16,
@@ -490,17 +490,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           ),
         ),
         content: Text(
-          '仅解除多端同步关系，本机已学进度不会丢失。确认退出？',
+          'Your saved progress will stay on this device.',
           style: TextStyle(color: t.textSecondary, fontSize: 13.5, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('取消', style: TextStyle(color: t.textSecondary)),
+            child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('确认退出', style: TextStyle(color: t.warning)),
+            child: Text('Disconnect', style: TextStyle(color: t.warning)),
           ),
         ],
       ),
@@ -512,7 +512,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     setState(() {
       _busy = false;
       _mode = _ModalViewMode.home;
-      _bannerNotice = widget.engine.statusMessage ?? '已退出同步组，本机进度完整保留';
+      _bannerNotice = 'Device disconnected. Local progress is preserved.';
     });
   }
 
@@ -528,7 +528,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           side: BorderSide(color: t.dialogBorder),
         ),
         title: Text(
-          '重命名本机',
+          'Rename device',
           style: TextStyle(
             color: t.textPrimary,
             fontSize: 16,
@@ -541,7 +541,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           autofocus: true,
           style: TextStyle(color: t.textPrimary),
           decoration: InputDecoration(
-            hintText: '例如：HUAWEI Pura X View',
+            hintText: 'Device name',
             hintStyle: TextStyle(color: t.textMuted),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
@@ -556,11 +556,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('取消', style: TextStyle(color: t.textSecondary)),
+            child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
-            child: Text('保存', style: TextStyle(color: t.accent)),
+            child: Text('Save', style: TextStyle(color: t.accent)),
           ),
         ],
       ),
@@ -569,7 +569,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     if (updatedName == null || updatedName.isEmpty || !mounted) return;
     await widget.engine.renameCurrentDevice(updatedName);
     if (!mounted) return;
-    setState(() => _bannerNotice = '设备名称已更新为「$updatedName」');
+    setState(() => _bannerNotice = 'Name updated to $updatedName.');
   }
 
   void _onCodeInputChanged(String raw) {
@@ -767,7 +767,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         engine.statusMessage != null) {
       items.add(
         _NoticeBanner(
-          text: engine.statusMessage!,
+          text: 'Device disconnected. Local progress is preserved.',
           bgColor: t.warning.withValues(alpha: 0.14),
           borderColor: t.warning,
           textColor: t.textPrimary,
@@ -777,7 +777,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     if (!engine.isConfigured) {
       items.add(
         _NoticeBanner(
-          text: '当前构建未配置同步服务端地址，暂以单机离线模式运行。',
+          text: 'Sync is unavailable in this build. Progress stays on this device.',
           bgColor: t.surfaceInset,
           borderColor: t.border,
           textColor: t.textSecondary,
@@ -819,7 +819,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                 border: Border.all(color: t.border),
               ),
               child: Text(
-                '‹ 返回',
+                '‹ Back',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -856,7 +856,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   // ---------------------------------------------------------------------------
   Widget _buildUnlinkedHomeBody(SyncPaletteTokens t) {
     final configured = widget.engine.isConfigured;
-    final canScan = _canScan;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -870,7 +869,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '多端进度同步',
+                    'Progress Sync',
                     style: TextStyle(
                       fontSize: 17.5,
                       fontWeight: FontWeight.w800,
@@ -879,7 +878,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Row(children:[Flexible(child:_sharedProgressLabel()),const SizedBox(width:6),Flexible(child:Text('· 未连接其他设备',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:t.textSecondary)))]),
+                  Row(children:[Flexible(child:_sharedProgressLabel()),const SizedBox(width:6),Flexible(child:Text('· Not connected',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:t.textSecondary)))]),
                 ],
               ),
             ),
@@ -893,86 +892,23 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         _buildBanners(t),
         SyncShowcase(tokens:t,completedCount:widget.completedCount,totalCount:widget.totalCount),
         const SizedBox(height:12),
-        Row(
-          children: [
-            Expanded(
-              child: _inputEntryTile(canScan, _DirectionTile(
-                key: ValueKey(
-                  canScan ? 'sync_scan_qr_btn' : 'sync_enter_code_btn',
-                ),
-                tokens: t,
-                isPrimary: true,
-                icon: canScan
-                    ? Icons.qr_code_scanner_rounded
-                    : Icons.keyboard_alt_outlined,
-                title: canScan ? '扫码连接' : '输入配对码',
-                subtitle: canScan ? '扫描另一台设备二维码' : '输入对方 8 位配对码',
-                onTap: configured && !_busy
-                    ? (canScan ? _handleScanQr : _enterManualCodeMode)
-                    : null,
-              )),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _qrSurface(_DirectionTile(
-                key: const ValueKey('sync_generate_code_btn'),
-                tokens: t,
-                isPrimary: false,
-                loading: _busy,
-                icon: Icons.qr_code_2_rounded,
-                title: '展示二维码',
-                subtitle: '让另一台设备扫我',
-                onTap: configured && !_busy ? _handleGenerateCode : null,
-              ), target: false),
-            ),
-          ],
-        ),
-        if (canScan) ...[
-          const SizedBox(height: 10),
-          _inputSurface(Material(
-            color: t.surfaceInset,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              key: const ValueKey('sync_enter_code_btn'),
-              onTap: configured && !_busy ? _enterManualCodeMode : null,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: t.border),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '手动输入 8 位配对码',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: t.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '›',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: t.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),target:false),
-        ],
+        _pairingActions(t,linked:false,enabled:configured&&!_busy),
       ],
     );
   }
 
-  Widget _inputEntryTile(bool canScan,Widget child)=>canScan?child:_inputSurface(child,target:false);
+  Widget _pairingActions(SyncPaletteTokens t,{required bool linked,required bool enabled}){
+    return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      _qrSurface(_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
+        label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null),target:false),
+      const SizedBox(height:4),
+      _inputSurface(TextButton(key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
+        onPressed:enabled?_enterManualCodeMode:null,
+        style:TextButton.styleFrom(minimumSize:const Size.fromHeight(36),foregroundColor:t.accent),
+        child:Text(_canScan?'Enter code or scan':'Enter pairing code',
+          style:const TextStyle(fontSize:13,fontWeight:FontWeight.w700))),target:false),
+    ]);
+  }
 
   // ---------------------------------------------------------------------------
   // View 2: Show QR & 8-Char Code (cached QR + isolated countdown)
@@ -996,7 +932,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSubViewHeader(t, '本机配对二维码'),
+        _buildSubViewHeader(t, 'Pairing code'),
         _buildBanners(t),
         _qrSurface(Container(
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
@@ -1043,7 +979,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         if(_canScan)...[
           const SizedBox(height:6),
           TextButton(key:const ValueKey('sync_qr_to_scan_btn'),onPressed:_busy?null:_handleScanQr,
-            child:Text('改为扫另一台设备的二维码',style:TextStyle(fontSize:12.5,fontWeight:FontWeight.w600,color:t.textSecondary))),
+            child:Text('Scan QR code',style:TextStyle(fontSize:12.5,fontWeight:FontWeight.w600,color:t.textSecondary))),
         ],
       ],
     );
@@ -1053,7 +989,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   // View 3: Enter 8-Char Code (segmented boxes inspired by WeChat Input)
   // ---------------------------------------------------------------------------
   Widget _buildEnterCodeBody(SyncPaletteTokens t) {
-    final linked = widget.engine.hasLinkedPeers;
     final cleanCode = _codeInputController.text.replaceAll('-', '');
     final codeReady = cleanCode.length == 8;
 
@@ -1061,12 +996,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSubViewHeader(t, linked ? '输入配对码关联设备' : '输入配对码连接'),
+        _buildSubViewHeader(t, 'Enter pairing code'),
         _buildBanners(t),
         Text(
-          linked
-              ? '请输入另一台设备显示的 8 位配对码（将与当前组智能合并）'
-              : '请输入另一台设备显示的 8 位配对码',
+          'Find it on your other device.',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: t.textSecondary),
         ),
@@ -1134,7 +1067,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         const SizedBox(height: 14),
         _PrimaryButton(
           key: const ValueKey('sync_submit_claim_btn'),
-          label: linked ? '确认关联并合并进度' : '确认连接',
+          label: 'Connect',
           icon: Icons.link_rounded,
           tokens: t,
           loading: _busy,
@@ -1149,7 +1082,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             key: const ValueKey('sync_scan_qr_btn'),
             onPressed: _busy ? null : _handleScanQr,
             child: Text(
-              '改为打开相机扫码',
+              'Scan QR code',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -1169,7 +1102,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     final engine = widget.engine;
     final devices = engine.devices;
     _renderedDeviceIds=devices.map((d)=>d.deviceId).toList();
-    final lastSyncedLabel = _formatRelativeTime(engine.lastSyncedAtMs);
     final presentation = SyncPresentation.fromEngine(engine, canScanQr: _canScan);
     final freshness = presentation.freshness;
     final isWarn = freshness == SyncFreshness.pending || freshness == SyncFreshness.offline || freshness == SyncFreshness.error;
@@ -1188,7 +1120,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '多端进度同步',
+                    'Progress Sync',
                     style: TextStyle(
                       fontSize: 17.5,
                       fontWeight: FontWeight.w800,
@@ -1240,7 +1172,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 7),
           child: Text(
-            '我的设备 (${devices.length})',
+            'Devices (${devices.length})',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -1264,51 +1196,19 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
               child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                 for(var idx=0;idx<devices.length;idx++) ...[
                   if(idx>0) Divider(height:1,thickness:1,color:t.border),
-                  _buildDeviceRow(devices[idx],idx,devices.length,t,lastSyncedLabel),
+                  _buildDeviceRow(devices[idx],t),
                 ],
               ]),
             ),
           ),
         ),
         const SizedBox(height: 12),
-        _inputEntryTile(_canScan,_PrimaryButton(
-          key: ValueKey(
-            _canScan ? 'sync_linked_scan_btn' : 'sync_linked_enter_code_btn',
-          ),
-          label: _canScan ? '扫码关联新设备' : '输入配对码关联设备',
-          icon: _canScan
-              ? Icons.qr_code_scanner_rounded
-              : Icons.keyboard_alt_outlined,
-          tokens: t,
-          loading: _busy,
-          onPressed: !_busy
-              ? (_canScan ? _handleScanQr : _enterManualCodeMode)
-              : null,
-        )),
-        if (_canScan) ...[
-          const SizedBox(height: 4),
-          _inputSurface(TextButton(
-            key: const ValueKey('sync_linked_enter_code_btn'),
-            onPressed: _busy ? null : _enterManualCodeMode,
-            style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(34),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: Text(
-              '或手动输入 8 位配对码',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: t.textSecondary,
-              ),
-            ),
-          ),target:false),
-        ],
+        _pairingActions(t,linked:true,enabled:engine.isConfigured&&!_busy),
       ],
     );
   }
 
-  Widget _buildDeviceRow(SyncDeviceSummary dev,int index,int count,SyncPaletteTokens t,String lastSyncedLabel){
+  Widget _buildDeviceRow(SyncDeviceSummary dev,SyncPaletteTokens t){
     final expanded=_confirmRemovalId==dev.deviceId&&!dev.isCurrent;
     return DeviceRowMotion(
       key:_deviceRowKeys.putIfAbsent(dev.deviceId,()=>GlobalKey<DeviceRowMotionState>()),
@@ -1333,11 +1233,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                                 : t.border,
                           ),
                         ),
-                        child: Icon(
-                          _platformIcon(dev.platform),
-                          size: 17,
-                          color: dev.isCurrent ? t.accent : t.textSecondary,
-                        ),
+                        child: Center(child:SyncPlatformMark(dev.platform,size:17,color:dev.isCurrent?t.accent:t.textSecondary)),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -1370,7 +1266,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
-                                      '本机',
+                                      'This device',
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.w800,
@@ -1383,7 +1279,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                             ),
                             const SizedBox(height: 1.5),
                             Text(
-                              '${_platformLabel(dev.platform)} · ${dev.isCurrent ? lastSyncedLabel : _formatRelativeTime(dev.lastSeenAtMs)}',
+                              'Last seen ${_formatRelativeTime(dev.lastSeenAtMs)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1394,47 +1290,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                           ],
                         ),
                       ),
-                      if (dev.isCurrent) ...[
-                        const SizedBox(width: 6),
-                        _qrSurface(InkWell(
-                          key: const ValueKey('sync_add_device_btn'),
-                          onTap: _busy ? null : _handleGenerateCode,
-                          borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            height: 28,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: t.accent,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '查看二维码',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: t.accentFg,
-                              ),
-                            ),
-                          ),
-                        ), target: false),
-                        const SizedBox(width: 2),
-                        _deviceDisclosure(dev,t),
-                      ] else ...[
-                        const SizedBox(width: 2),
-                        _deviceDisclosure(dev,t),
-                      ],
+                      const SizedBox(width:6),
+                      _deviceDisclosure(dev,t),
                     ],
                   ),
                 ),
       details:expanded?_removalDetails(dev,t):null,
     );
   }
-
-  static String _platformLabel(String p) => p == 'web' ? '网页端' : '移动设备';
-
-  static IconData _platformIcon(String p) =>
-      p == 'web' ? Icons.laptop_mac_rounded : Icons.smartphone_rounded;
 
   static String _formatSyncTime(int tsMs) {
     if (tsMs <= 0) return 'Never';
@@ -1445,15 +1308,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     return '${seconds ~/ 86400}d ago';
   }
 
-  static String _formatRelativeTime(int tsMs) {
-    if (tsMs <= 0) return '尚未同步';
-    final diffSec =
-        ((DateTime.now().millisecondsSinceEpoch - tsMs) / 1000).floor();
-    if (diffSec < 60) return '刚刚';
-    if (diffSec < 3600) return '${diffSec ~/ 60} 分钟前';
-    if (diffSec < 86400) return '${diffSec ~/ 3600} 小时前';
-    return '${diffSec ~/ 86400} 天前';
-  }
+  static String _formatRelativeTime(int tsMs)=>_formatSyncTime(tsMs);
 }
 
 /// Isolated 1-second countdown widget so ticking NEVER rebuilds the modal or QR code.
@@ -1516,7 +1371,7 @@ class _PairingCountdownTextState extends State<_PairingCountdownText> {
     final mm = (_remainingSec ~/ 60).toString().padLeft(2, '0');
     final ss = (_remainingSec % 60).toString().padLeft(2, '0');
     return Text(
-      expired ? '配对码已过期，请重新生成' : '5 分钟有效 · 剩余 $mm:$ss',
+      expired ? 'Code expired' : 'Expires in $mm:$ss',
       style: TextStyle(
         fontSize: 11.5,
         fontWeight: FontWeight.w600,

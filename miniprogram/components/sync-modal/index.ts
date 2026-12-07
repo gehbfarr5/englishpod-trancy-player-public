@@ -114,9 +114,9 @@ function toDeviceViewModels(devices: readonly SyncDeviceSummary[]): DeviceViewMo
     return {
       deviceId: d.deviceId,
       deviceName: d.deviceName,
-      platformLabel: isWeb ? '网页端' : '移动设备',
+      platformLabel: syncPlatformIcon(d.platform),
       isWeb,platformMark:syncPlatformIcon(d.platform),
-      lastSeenLabel: formatRelativeTime(d.lastSeenAtMs),
+      lastSeenLabel: formatSyncTime(d.lastSeenAtMs),
       isCurrent: d.isCurrent,
     };
   });
@@ -149,11 +149,12 @@ Component({
   data: {
     capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none',
     capsuleLabelLeft:0,capsuleLabelTop:0,capsuleLabelWidth:0,capsuleLabelHeight:0,capsuleLabelText:'',
+    canScan: false,
     hasLinkedPeers: false,
     linked: false,
     status: 'unlinked',
-    statusLabel: '未连接其他设备',
-    deviceName: '微信小程序',
+    statusLabel: 'Not connected',
+    deviceName: 'WeChat Mini Program',
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
     subView: 'home' as ModalSubView,
@@ -235,6 +236,7 @@ Component({
       });
 
       const snap = syncService.getSnapshot();
+      this.setData({canScan:typeof wx.scanCode==='function'});
       this.applySnapshot(snap);
       this.startCapsuleOpening();
       if (snap.linked) {
@@ -287,7 +289,7 @@ Component({
         hasLinkedPeers,
         status: snap.status,
         statusLabel: this.computeStatusLabel(snap),
-        deviceName: snap.deviceName || '微信小程序',
+        deviceName: snap.deviceName || 'WeChat Mini Program',
         deviceCount: devices.length,
         devices,
         errorMessage: snap.errorMessage,
@@ -461,7 +463,7 @@ Component({
         success: (res) => {
           const code = normalizePairingCode(res.result || '');
           if (!code) {
-            this.setData({ errorMessage: '未识别到有效的 EnglishPod 同步二维码' });
+            this.setData({ errorMessage: 'Invalid pairing QR code.' });
             return;
           }
           void this.performPlanAClaim(code);
@@ -472,12 +474,12 @@ Component({
           if (msg.includes('auth deny') || msg.includes('authorize')) {
             this.onShowCodeInput();
             this.setData({
-              errorMessage: '未获得相机权限，可在此直接手动输入 8 位配对码。',
+              errorMessage: 'Camera access denied. Enter the pairing code instead.',
             });
             return;
           }
           this.onShowCodeInput();
-          this.setData({ errorMessage: '未能打开相机扫码，请在下方手动输入 8 位配对码' });
+          this.setData({ errorMessage: 'Camera unavailable. Enter the pairing code instead.' });
         },
       });
     },
@@ -648,7 +650,7 @@ Component({
       if (this.data.busy || !this.data.codeReady) return;
       const code = normalizePairingCode(this.data.codeInput);
       if (!code) {
-        this.setData({ errorMessage: '请输入完整的 8 位配对码（如 K7M9-P2XR）' });
+        this.setData({ errorMessage: 'Enter the 8-character pairing code.' });
         return;
       }
       void this.performPlanAClaim(code);
@@ -837,7 +839,7 @@ Component({
         .then((ok) => {
           if (ok) {
             this.setData({ renaming: false });
-            wx.showToast({ title: '设备名称已更新', icon: 'success' });
+            wx.showToast({ title: 'Name updated.', icon: 'success' });
           }
         })
         .finally(() => {
@@ -908,9 +910,9 @@ Component({
     onLeaveGroup(): void {
       if (this.data.busy || !this.data.linked) return;
       wx.showModal({
-        title: '退出同步组',
-        content: '仅解除多端同步关系，本机已学进度不会丢失。确认退出？',
-        confirmText: '确认退出',
+        title: 'Disconnect this device?',
+        content: 'Your saved progress will stay on this device.',
+        confirmText: 'Disconnect',
         confirmColor: '#D9534F',
         success: (res) => {
           if (!res.confirm) return;
@@ -919,7 +921,7 @@ Component({
             .leaveGroup()
             .then(() => {
               this.setData({ subView: 'home', renaming: false });
-              wx.showToast({ title: '已退出同步组', icon: 'success' });
+              wx.showToast({ title: 'Device disconnected.', icon: 'success' });
             })
             .finally(() => {
               this.setData({ busy: false });

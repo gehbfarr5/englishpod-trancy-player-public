@@ -47,11 +47,11 @@ void main() {
       await tester.tap(pill);
       await tester.pumpAndSettle();
 
-      expect(find.text('多端进度同步'), findsOneWidget);
-      expect(find.text('展示二维码'), findsOneWidget);
+      expect(find.text('Progress Sync'), findsOneWidget);
+      expect(find.text('Show pairing code'), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_showcase')),findsOneWidget);
       expect(find.textContaining(' / '), findsWidgets);
-      expect(find.text('输入配对码'), findsOneWidget);
+      expect(find.text('Enter pairing code'), findsOneWidget);
 
       // Generate pairing code -> verifies QR widget has light quiet zone (#FAF8F5) and XXXX-XXXX code.
       await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
@@ -88,7 +88,7 @@ void main() {
       // Web modal keeps top-right close button.
       await tester.tap(find.byKey(const ValueKey('sync_modal_close_btn')));
       await tester.pumpAndSettle();
-      expect(find.text('多端进度同步'), findsNothing);
+      expect(find.text('Progress Sync'), findsNothing);
 
       engine.dispose();
     });
@@ -154,11 +154,11 @@ void main() {
     expect(engine.hasLinkedPeers, isTrue);
     expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
     expect(find.text("You're all set."),findsOneWidget);
-    expect(find.text('我的设备 (2)'),findsNothing);
+    expect(find.text('Devices (2)'),findsNothing);
     await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
-    expect(find.text('我的设备 (2)'), findsOneWidget);
+    expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('iPhone 17'), findsOneWidget);
-    expect(find.text('查看二维码'), findsOneWidget);
+    expect(find.text('Show pairing code'), findsOneWidget);
     // Already-linked Web view STILL provides manual code association CTA.
     expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
 
@@ -318,10 +318,12 @@ void main() {
 
     // Mobile sheet has NO top-right close button (dismiss via backdrop tap or drag-down).
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
-    expect(find.text('扫码连接'), findsOneWidget);
-    expect(find.text('展示二维码'), findsOneWidget);
+    expect(find.text('Enter code or scan'), findsOneWidget);
+    expect(find.text('Show pairing code'), findsOneWidget);
 
-    // 1-tap direct QR scan from unlinked home.
+    // B2: the scanner is available inside the code-entry view.
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
     await tester.pumpAndSettle();
 
@@ -329,7 +331,7 @@ void main() {
     expect(api.claimCalls, 1);
     expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('sync_linked_scan_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_add_device_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
 
@@ -360,17 +362,19 @@ void main() {
         isCurrent: false,
       ),
     ];
-    await tester.tap(find.byKey(const ValueKey('sync_linked_scan_btn')));
+    await tester.tap(find.byKey(const ValueKey('sync_linked_enter_code_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
     await tester.pumpAndSettle();
     expect(api.claimCalls, 2);
     expect(api.lastClaimBearerToken, 'tok-b');
     await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
-    expect(find.text('我的设备 (3)'), findsOneWidget);
+    expect(find.text('Devices (3)'), findsOneWidget);
 
     // Dismiss mobile sheet by tapping blank backdrop above it.
     await tester.tapAt(const Offset(200, 120));
     await tester.pumpAndSettle();
-    expect(find.text('多端进度同步'), findsNothing);
+    expect(find.text('Progress Sync'), findsNothing);
 
     engine.dispose();
   });
