@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/sync/sync_engine.dart';
@@ -11,6 +12,7 @@ import '../motion/inline_action_feedback.dart';
 import '../motion/inline_copy_feedback.dart';
 import '../motion/device_disclosure.dart';
 import '../motion/pairing_surface_morph.dart';
+import '../motion/device_row_motion.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -98,6 +100,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   bool _qrSettled = false;
   bool _qrRequestActive = false;
   String? _qrVerifiedCode;
+  String? _confirmRemovalId;
+  int _deviceRowRevision=0;
+  final _deviceRowKeys=<String,GlobalKey<DeviceRowMotionState>>{};
+  List<String> _renderedDeviceIds=const [];
   int _pasteEpoch=0;
   final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
 
@@ -126,6 +132,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   void _onEngineChanged() {
     if (!mounted) return;
+    final ids=widget.engine.devices.map((d)=>d.deviceId).toList();
+    if(_mode==_ModalViewMode.home&&!listEquals(ids,_renderedDeviceIds)) {
+      _captureDeviceRows();
+      if(!ids.contains(_confirmRemovalId))_confirmRemovalId=null;
+      _deviceRowKeys.removeWhere((id,key)=>!ids.contains(id));
+    }
     final st = widget.engine.lastPairingStatus;
     if (_mode == _ModalViewMode.showCode && st?.status == 'consumed') {
       setState(() {
@@ -310,62 +322,57 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     );
   }
 
+  void _captureDeviceRows(){
+    for(final key in _deviceRowKeys.values){key.currentState?.capture();}
+    _deviceRowRevision++;
+  }
+
   Future<void> _confirmAndRevokePeer(SyncDeviceSummary dev) async {
-    final t = widget.tokens;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: t.dialogBg,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: t.dialogBorder),
-        ),
-        title: Text(
-          '移除「${dev.deviceName}」？',
-          style: TextStyle(
-            color: t.textPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: Text(
-          '移除后该设备将断开同步，但对方本地已学进度会完整保留。',
-          style: TextStyle(color: t.textSecondary, fontSize: 13.5, height: 1.45),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('取消', style: TextStyle(color: t.textSecondary)),
-          ),
-          TextButton(
-            key: const ValueKey('sync_confirm_revoke_btn'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('确认移除', style: TextStyle(color: t.warning)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() {
-      _busy = true;
-      _localError = null;
-    });
-    try {
+    if(_busy||dev.isCurrent||!widget.engine.devices.any((d)=>d.deviceId==dev.deviceId&&!d.isCurrent))return;
+    _captureDeviceRows();
+    setState(()=>_confirmRemovalId=dev.deviceId);
+  }
+
+  void _cancelRemoval(){
+    if(_busy)return;
+    _captureDeviceRows();
+    setState(()=>_confirmRemovalId=null);
+  }
+
+  Future<void> _submitRemoval(SyncDeviceSummary dev) async {
+    if(_busy||_confirmRemovalId!=dev.deviceId||dev.isCurrent||
+        !widget.engine.devices.any((d)=>d.deviceId==dev.deviceId&&!d.isCurrent))return;
+    setState(()=>_busy=true);
+    try{
       await widget.engine.revokeDevice(dev.deviceId);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _bannerNotice = widget.engine.hasLinkedPeers
-            ? '已移除「${dev.deviceName}」'
-            : '已移除「${dev.deviceName}」，当前仅剩本机，可随时重新配对';
+      if(!mounted)return;
+      final removed=widget.engine.isLinked&&!widget.engine.devices.any((d)=>d.deviceId==dev.deviceId);
+      _captureDeviceRows();
+      setState((){
+        _busy=false;_confirmRemovalId=null;
+        if(removed)_bannerNotice='Device removed.';
       });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _localError = widget.engine.errorMessage ?? '移除失败，请稍后重试';
-      });
+    }catch(_){
+      if(!mounted)return;
+      setState(()=>_busy=false);
+      setState(()=>_localError=widget.engine.errorMessage??"Couldn't remove device.");
     }
+  }
+
+  Widget _removalDetails(SyncDeviceSummary dev,SyncPaletteTokens t){
+    return Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Column(
+      crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
+        Text('Remove ${dev.deviceName}?',maxLines:2,overflow:TextOverflow.ellipsis,
+          style:TextStyle(color:t.textPrimary,fontSize:13,fontWeight:FontWeight.w800)),
+        const SizedBox(height:4),
+        Text('Saved progress will stay on this device.',style:TextStyle(color:t.textSecondary,fontSize:12)),
+        Align(alignment:Alignment.centerRight,child:Wrap(spacing:4,children:[
+          TextButton(key:const ValueKey('sync_cancel_revoke_btn'),onPressed:_busy?null:_cancelRemoval,child:const Text('Cancel')),
+          TextButton(key:const ValueKey('sync_confirm_revoke_btn'),onPressed:_busy?null:()=>_submitRemoval(dev),
+            style:TextButton.styleFrom(foregroundColor:t.warning),child:Text(_busy?'Removing…':'Remove device')),
+        ])),
+      ],
+    ));
   }
 
   Future<void> _confirmAndLeave() async {
@@ -1064,6 +1071,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget _buildLinkedHomeBody(SyncPaletteTokens t) {
     final engine = widget.engine;
     final devices = engine.devices;
+    _renderedDeviceIds=devices.map((d)=>d.deviceId).toList();
     final lastSyncedLabel = _formatRelativeTime(engine.lastSyncedAtMs);
     final presentation = SyncPresentation.fromEngine(engine, canScanQr: _canScan);
     final freshness = presentation.freshness;
@@ -1157,18 +1165,64 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           clipBehavior: Clip.antiAlias,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 204),
-            child: ListView.separated(
-              shrinkWrap: true,
-              physics: devices.length > 3
+            child: SingleChildScrollView(
+              physics: devices.length > 3 || _confirmRemovalId!=null
                   ? const ClampingScrollPhysics()
                   : const NeverScrollableScrollPhysics(),
-              padding: EdgeInsets.zero,
-              itemCount: devices.length,
-              separatorBuilder: (_, __) =>
-                  Divider(height: 1, thickness: 1, color: t.border),
-              itemBuilder: (_, idx) {
-                final dev = devices[idx];
-                return Padding(
+              child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                for(var idx=0;idx<devices.length;idx++) ...[
+                  if(idx>0) Divider(height:1,thickness:1,color:t.border),
+                  _buildDeviceRow(devices[idx],idx,devices.length,t,lastSyncedLabel),
+                ],
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _inputEntryTile(_canScan,_PrimaryButton(
+          key: ValueKey(
+            _canScan ? 'sync_linked_scan_btn' : 'sync_linked_enter_code_btn',
+          ),
+          label: _canScan ? '扫码关联新设备' : '输入配对码关联设备',
+          icon: _canScan
+              ? Icons.qr_code_scanner_rounded
+              : Icons.keyboard_alt_outlined,
+          tokens: t,
+          loading: _busy,
+          onPressed: !_busy
+              ? (_canScan ? _handleScanQr : _enterManualCodeMode)
+              : null,
+        )),
+        if (_canScan) ...[
+          const SizedBox(height: 4),
+          _inputSurface(TextButton(
+            key: const ValueKey('sync_linked_enter_code_btn'),
+            onPressed: _busy ? null : _enterManualCodeMode,
+            style: TextButton.styleFrom(
+              minimumSize: const Size.fromHeight(34),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              '或手动输入 8 位配对码',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: t.textSecondary,
+              ),
+            ),
+          ),target:false),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDeviceRow(SyncDeviceSummary dev,int index,int count,SyncPaletteTokens t,String lastSyncedLabel){
+    final expanded=_confirmRemovalId==dev.deviceId&&!dev.isCurrent;
+    return DeviceRowMotion(
+      key:_deviceRowKeys.putIfAbsent(dev.deviceId,()=>GlobalKey<DeviceRowMotionState>()),
+      revision:_deviceRowRevision,expanded:expanded,
+      desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
+      child:Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 10,
@@ -1280,46 +1334,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                       ],
                     ],
                   ),
-                );
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _inputEntryTile(_canScan,_PrimaryButton(
-          key: ValueKey(
-            _canScan ? 'sync_linked_scan_btn' : 'sync_linked_enter_code_btn',
-          ),
-          label: _canScan ? '扫码关联新设备' : '输入配对码关联设备',
-          icon: _canScan
-              ? Icons.qr_code_scanner_rounded
-              : Icons.keyboard_alt_outlined,
-          tokens: t,
-          loading: _busy,
-          onPressed: !_busy
-              ? (_canScan ? _handleScanQr : _enterManualCodeMode)
-              : null,
-        )),
-        if (_canScan) ...[
-          const SizedBox(height: 4),
-          _inputSurface(TextButton(
-            key: const ValueKey('sync_linked_enter_code_btn'),
-            onPressed: _busy ? null : _enterManualCodeMode,
-            style: TextButton.styleFrom(
-              minimumSize: const Size.fromHeight(34),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: Text(
-              '或手动输入 8 位配对码',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: t.textSecondary,
-              ),
-            ),
-          ),target:false),
-        ],
-      ],
+                ),
+      details:expanded?_removalDetails(dev,t):null,
     );
   }
 

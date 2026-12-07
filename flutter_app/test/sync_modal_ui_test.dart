@@ -172,6 +172,16 @@ void main() {
     expect(api.revokeCalls,0);
     await tester.tap(find.byKey(const ValueKey('sync_peer_remove_action_dev-a')));
     await tester.pumpAndSettle();
+    expect(api.revokeCalls,0);
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
+    await tester.tap(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
+    await tester.pumpAndSettle();
+    expect(api.revokeCalls,0);
+    await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_peer_remove_action_dev-a')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
     await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
     await tester.pumpAndSettle();
     expect(api.revokeCalls, 1);

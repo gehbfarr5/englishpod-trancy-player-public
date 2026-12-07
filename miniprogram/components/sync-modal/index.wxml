@@ -183,10 +183,11 @@
       <view class="sync-devices-card">
         <scroll-view
           class="sync-devices-scroll"
-          scroll-y="{{deviceCount > 3}}"
+          scroll-y="{{deviceCount > 3 || !!confirmRemovalId}}"
           show-scrollbar="{{false}}"
         >
-          <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{item.isCurrent ? 'is-self' : ''}}">
+          <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{rowPositioning?'is-positioning':''}}" style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
+            <view class="sync-device-row-line {{item.isCurrent ? 'is-self' : ''}}">
             <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
               <view class="sync-ico {{item.isWeb ? 'sync-ico--laptop' : 'sync-ico--phone'}} {{item.isCurrent ? 'sync-ico--accent' : 'sync-ico--muted'}}"></view>
             </view>
@@ -212,6 +213,15 @@
             <view id="sync-more-{{index}}" class="sync-more-btn" hover-class="sync-btn--hover"
               data-id="{{item.deviceId}}" data-index="{{index}}" bindtap="onOpenDeviceMenu" aria-role="button" aria-label="Device actions">
               <text class="sync-more-btn__dots" style="opacity:{{menuMounted && menuDeviceId === item.deviceId ? 0 : 1}}">⋮</text>
+            </view>
+            </view>
+            <view wx:if="{{confirmRemovalId===item.deviceId && !item.isCurrent}}" class="sync-removal-confirm">
+              <text class="sync-removal-title">Remove {{item.deviceName}}?</text>
+              <text class="sync-removal-hint">Saved progress will stay on this device.</text>
+              <view class="sync-removal-actions">
+                <view class="sync-paste-btn" bindtap="cancelRemoveDevice" aria-role="button">Cancel</view>
+                <view class="sync-paste-btn sync-removal-submit" data-id="{{item.deviceId}}" bindtap="submitRemoveDevice" aria-role="button">{{busy?'Removing…':'Remove device'}}</view>
+              </view>
             </view>
           </view>
         </scroll-view>

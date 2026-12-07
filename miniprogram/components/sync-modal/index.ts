@@ -42,6 +42,8 @@ interface ModalRuntime {
   menuGeneration: number;
   inputGeneration: number;
   qrGeneration: number;
+  rowGeneration:number;
+  rowTimer?:ReturnType<typeof setTimeout>;
   qrMorphTimer?: ReturnType<typeof setTimeout>;
   inputTimer?: ReturnType<typeof setTimeout>;
   menuTimer?: ReturnType<typeof setTimeout>;
@@ -54,7 +56,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -162,6 +164,7 @@ Component({
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
     copyFeedback: 'idle',
+    confirmRemovalId:'',rowPositioning:false,rowTransforms:{} as Record<string,string>,
     menuMounted:false, menuExpanded:false, menuDeviceId:'', menuName:'', menuIsSelf:false,
     menuLeft:0,menuTop:0,menuWidth:210,menuHeight:142,menuStartTransform:'none',
     errorMessage: '',
@@ -177,6 +180,8 @@ Component({
       if (next !== 'qr') {this.resetCopyFeedback();this.resetQrMorph();}
       if (next !== 'code') this.resetInputMorph();
       if (next !== 'home') {
+        this.resetRowMotion();
+        if(this.data.confirmRemovalId)this.setData({confirmRemovalId:''});
         this.resetDeviceMenu();
         const rt = getModalRuntime(this);
         rt.manualGeneration++;
@@ -231,6 +236,8 @@ Component({
       this.resetDeviceMenu();
       this.resetInputMorph();
       this.resetQrMorph();
+      this.resetRowMotion();
+      if(this.data.confirmRemovalId)this.setData({confirmRemovalId:''});
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -302,7 +309,10 @@ Component({
       }
       if (snap.activeTicket?.displayCode !== this.data.displayCode || ticketExpired || !snap.ticketVerified || snap.ticketStatus !== 'pending') this.resetCopyFeedback();
       if(this.data.menuMounted&&!devices.some(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf))this.resetDeviceMenu();
-      this.setData(patch);
+      if(this.data.confirmRemovalId&&!devices.some(d=>d.deviceId===this.data.confirmRemovalId&&!d.isCurrent))patch.confirmRemovalId='';
+      const changed=devices.map(d=>d.deviceId).join('|')!==this.data.devices.map(d=>d.deviceId).join('|');
+      if(changed&&hasLinkedPeers&&this.data.hasLinkedPeers&&this.data.subView==='home'&&nextSubView==='home')this.animateDeviceRows(patch,devices);
+      else this.setData(patch);
 
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
     },
@@ -728,29 +738,63 @@ Component({
         });
     },
 
-    confirmRemoveDevice(deviceId:string, deviceName:string): void {
-      if (!deviceId || this.data.busy) return;
+    resetRowMotion():void{
+      const rt=getModalRuntime(this);rt.rowGeneration++;
+      if(rt.rowTimer!==undefined)clearTimeout(rt.rowTimer);
+      rt.rowTimer=undefined;
+      if(this.data.rowPositioning||Object.keys(this.data.rowTransforms).length)this.setData({rowPositioning:false,rowTransforms:{}});
+    },
 
-      wx.showModal({
-        title: `移除「${deviceName}」？`,
-        content: '移除后该设备将断开同步，但对方本地已学进度会完整保留。',
-        confirmText: '确认移除',
-        confirmColor: '#D9534F',
-        success: (res) => {
-          if (!res.confirm) return;
-          this.setData({ busy: true });
-          void syncService
-            .removeDevice(deviceId)
-            .then((ok) => {
-              if (ok) {
-                wx.showToast({ title: '已移除设备', icon: 'success' });
-              }
-            })
-            .finally(() => {
-              this.setData({ busy: false });
+    animateDeviceRows(patch:Record<string,unknown>,next:DeviceViewModel[]=this.data.devices):void{
+      const rt=getModalRuntime(this),generation=++rt.rowGeneration;
+      if(rt.rowTimer!==undefined)clearTimeout(rt.rowTimer);
+      const before=this.data.devices.map(d=>d.deviceId);
+      this.createSelectorQuery().selectAll('.sync-device-row').boundingClientRect(raw=>{
+        if(generation!==rt.rowGeneration)return;
+        const old=Array.isArray(raw)?raw:[];
+        this.setData({...patch,rowPositioning:true,rowTransforms:{}},()=>{
+          if(generation!==rt.rowGeneration)return;
+          this.createSelectorQuery().selectAll('.sync-device-row').boundingClientRect(nextRaw=>{
+            if(generation!==rt.rowGeneration)return;
+            const after=Array.isArray(nextRaw)?nextRaw:[];
+            const transforms:Record<string,string>={};
+            next.forEach((d,n)=>{
+              const oldIndex=before.indexOf(d.deviceId),a=old[oldIndex],b=after[n];
+              if(a&&b&&(a.top!==b.top||a.left!==b.left))transforms[d.deviceId]='translate('+(a.left-b.left)+'px,'+(a.top-b.top)+'px)';
             });
-        },
-      });
+            this.setData({rowTransforms:transforms},()=>{
+              if(generation!==rt.rowGeneration)return;
+              rt.rowTimer=setTimeout(()=>{
+                if(generation===rt.rowGeneration)this.setData({rowPositioning:false,rowTransforms:{}});
+                rt.rowTimer=undefined;
+              },20);
+            });
+          }).exec();
+        });
+      }).exec();
+    },
+
+    confirmRemoveDevice(deviceId:string, _deviceName:string): void {
+      if(!deviceId||this.data.busy||!this.data.devices.some(d=>d.deviceId===deviceId&&!d.isCurrent))return;
+      this.animateDeviceRows({confirmRemovalId:deviceId});
+    },
+
+    cancelRemoveDevice():void{
+      if(this.data.busy)return;
+      this.animateDeviceRows({confirmRemovalId:''});
+    },
+
+    submitRemoveDevice(event:WechatMiniprogram.TouchEvent):void{
+      const id=String(event.currentTarget.dataset.id||'');
+      if(this.data.busy||id!==this.data.confirmRemovalId||!this.data.devices.some(d=>d.deviceId===id&&!d.isCurrent))return;
+      this.setData({busy:true,errorMessage:''});
+      void syncService.removeDevice(id).then(ok=>{
+        if(ok&&this.data.visible&&this.data.subView==='home') {
+          this.setData({confirmRemovalId:''});
+          wx.showToast({title:'Device removed.',icon:'success'});
+        }
+      }).catch(()=>{if(this.data.visible)this.setData({errorMessage:"Couldn't remove device."});})
+        .finally(()=>this.setData({busy:false}));
     },
 
     onLeaveGroup(): void {

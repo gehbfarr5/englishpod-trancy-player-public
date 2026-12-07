@@ -479,11 +479,13 @@
 
 .sync-device-row {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  padding: 10px 12px;
+  flex-direction: column;
   border-bottom: 1px solid var(--ep-border);
+  transition:transform 280ms ease-in-out;
+  background-color:var(--ep-surface-1);
 }
+.sync-device-row-line {display:flex;flex-direction:row;align-items:center;padding:10px 12px;}
+.sync-device-row.is-positioning {transition:none;}
 
 .sync-device-row:last-child {
   border-bottom: none;
@@ -720,3 +722,12 @@
 .sync-qr-morph .sync-qr-placeholder {width:166px;height:166px;box-sizing:border-box;}
 .sync-qr-code-placeholder {height:38px;}
 @media(prefers-reduced-motion:reduce){.sync-qr-morph {transform:none!important;transition:none;}}
+
+/* M06: confirmation belongs to its stable device row. */
+.sync-removal-confirm {padding:0 12px 10px;display:flex;flex-direction:column;gap:4px;animation:sync-removal-reveal 380ms cubic-bezier(.32,.72,0,1);}
+.sync-removal-title {font-size:13px;font-weight:800;color:var(--ep-text-primary);overflow-wrap:anywhere;}
+.sync-removal-hint {font-size:12px;color:var(--ep-text-passed);}
+.sync-removal-actions {display:flex;justify-content:flex-end;gap:4px;}
+.sync-removal-submit {color:var(--ep-accent);}
+@keyframes sync-removal-reveal {0%,45%{opacity:0;}100%{opacity:1;}}
+@media(prefers-reduced-motion:reduce){.sync-device-row {transform:none!important;transition:none;}.sync-removal-confirm{animation-duration:150ms;}}
