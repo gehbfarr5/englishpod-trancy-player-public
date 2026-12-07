@@ -155,7 +155,7 @@ class _CompletionPainter extends CustomPainter{
     final successful=phase==PairFeedback.completed||phase==PairFeedback.alreadyConnected;
     final color=successful?t.accent:phase==PairFeedback.pending||phase==PairFeedback.unknown||phase==PairFeedback.disconnected?t.warning:t.textSecondary;
     final pen=Paint()..color=color..strokeWidth=2.5..style=PaintingStyle.stroke..strokeCap=StrokeCap.round..strokeJoin=StrokeJoin.round;
-    c.drawCircle(center,24,Paint()..color:color.withValues(alpha:.10));
+    c.drawCircle(center,24,Paint()..color=color.withValues(alpha:.10));
     if(successful){
       c.drawCircle(center,23,pen);
       final path=Path()..moveTo(center.dx-10,center.dy)..lineTo(center.dx-2,center.dy+8)..lineTo(center.dx+12,center.dy-7);
