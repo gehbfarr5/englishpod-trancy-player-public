@@ -364,6 +364,7 @@
 }
 
 .sync-copy-chip {
+  width: 44px;
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
@@ -670,3 +671,13 @@
   font-weight: 600;
   color: var(--ep-text-passed);
 }
+
+/* M02: stable copy surface; only the existing text node changes state. */
+.sync-copy-chip--disabled { opacity:.45; }
+.sync-copy-chip--copied .sync-copy-chip__text, .sync-copy-chip--failed .sync-copy-chip__text { animation:sync-copy-feedback 220ms cubic-bezier(.32,.72,0,1); }
+@keyframes sync-copy-feedback { from { opacity:.7; } to { opacity:1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sync-copy-chip--copied .sync-copy-chip__text { animation-name:sync-copy-morph; }
+  @keyframes sync-copy-morph { from { transform:scale(.96); opacity:.7; } to { transform:scale(1); opacity:1; } }
+}
+@media (prefers-reduced-motion: reduce) { .sync-copy-chip--copied .sync-copy-chip__text,.sync-copy-chip--failed .sync-copy-chip__text { animation-duration:150ms; } }

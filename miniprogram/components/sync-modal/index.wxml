@@ -50,8 +50,10 @@
 
         <view wx:if="{{displayCode}}" class="sync-code-row">
           <text class="sync-qr-code">{{displayCode}}</text>
-          <view class="sync-copy-chip" hover-class="sync-btn--hover" bindtap="onCopyCode">
-            <text class="sync-copy-chip__text">复制</text>
+          <view class="sync-copy-chip sync-copy-chip--{{copyFeedback}} {{ticketExpired ? 'sync-copy-chip--disabled' : ''}}"
+            hover-class="sync-btn--hover" bindtap="onCopyCode" aria-role="button" aria-disabled="{{ticketExpired}}"
+            aria-label="{{copyFeedback === 'copied' ? 'Pairing code copied' : copyFeedback === 'failed' ? 'Copy failed. Try again' : 'Copy pairing code'}}">
+            <text class="sync-copy-chip__text">{{copyFeedback === 'copied' ? 'Copied' : copyFeedback === 'failed' ? 'Retry' : 'Copy'}}</text>
           </view>
         </view>
 

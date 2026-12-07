@@ -38,6 +38,8 @@ interface ModalRuntime {
   touchStartY: number | null;
   touchDeltaY: number;
   manualGeneration: number;
+  copyGeneration: number;
+  copyTimer?: ReturnType<typeof setTimeout>;
   feedbackTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -46,7 +48,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -151,6 +153,7 @@ Component({
     codeFocus: false,
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
+    copyFeedback: 'idle',
     errorMessage: '',
     revokedNotice: false,
     renaming: false,
@@ -161,6 +164,7 @@ Component({
 
   observers: {
     subView(next: ModalSubView) {
+      if (next !== 'qr') this.resetCopyFeedback();
       if (next !== 'home') {
         const rt = getModalRuntime(this);
         rt.manualGeneration++;
@@ -211,6 +215,7 @@ Component({
     },
 
     handleCloseCleanup(): void {
+      this.resetCopyFeedback();
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
@@ -282,6 +287,7 @@ Component({
         rt.feedbackTimer = undefined;
         patch.manualFeedback = 'idle';
       }
+      if (snap.activeTicket?.displayCode !== this.data.displayCode || ticketExpired || !snap.ticketVerified || snap.ticketStatus !== 'pending') this.resetCopyFeedback();
       this.setData(patch);
 
       if (this.data.visible && nextSubView === 'qr' && snap.activeTicket?.qrPayload) {
@@ -406,13 +412,34 @@ Component({
       });
     },
 
+    resetCopyFeedback(): void {
+      const rt=getModalRuntime(this);
+      rt.copyGeneration++;
+      if(rt.copyTimer!==undefined) clearTimeout(rt.copyTimer);
+      rt.copyTimer=undefined;
+      if(this.data.copyFeedback!=='idle') this.setData({copyFeedback:'idle'});
+    },
+
     onCopyCode(): void {
-      if (!this.data.displayCode || this.data.ticketExpired) return;
+      const snapshot=syncService.getSnapshot();
+      const ticket=projectSyncPresentation(snapshot,false).actionableTicket;
+      if (!this.data.visible || this.data.subView!=='qr' || this.data.copyFeedback==='running' ||
+          this.data.ticketExpired || !ticket || ticket.displayCode!==this.data.displayCode) return;
+      this.resetCopyFeedback();
+      const rt=getModalRuntime(this);
+      const generation=rt.copyGeneration;
+      this.setData({copyFeedback:'running'});
+      const finish=(ok:boolean)=>{
+        if(generation!==rt.copyGeneration||!this.data.visible||this.data.subView!=='qr') return;
+        const current=projectSyncPresentation(syncService.getSnapshot(),false).actionableTicket;
+        if(!current||current.displayCode!==ticket.displayCode){this.resetCopyFeedback();return;}
+        this.setData({copyFeedback:ok?'copied':'failed'});
+        rt.copyTimer=setTimeout(()=>{if(generation===rt.copyGeneration)this.resetCopyFeedback();},2000);
+      };
       wx.setClipboardData({
-        data: this.data.displayCode,
-        success: () => {
-          wx.showToast({ title: '配对码已复制', icon: 'success' });
-        },
+        data: ticket.displayCode,
+        success: () => { wx.hideToast(); finish(true); },
+        fail: () => finish(false),
       });
     },
 

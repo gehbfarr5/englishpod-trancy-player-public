@@ -8,6 +8,7 @@ import '../../services/sync/sync_models.dart';
 import '../../services/sync/sync_platform.dart';
 import '../../services/sync/sync_presentation.dart';
 import '../motion/inline_action_feedback.dart';
+import '../motion/inline_copy_feedback.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -921,35 +922,20 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  InkWell(
+                  InlineCopyFeedback(
                     key: const ValueKey('sync_copy_code_btn'),
-                    onTap: () {
-                      unawaited(
-                        Clipboard.setData(
-                          ClipboardData(text: ticket.displayCode),
-                        ),
-                      );
-                      setState(() => _bannerNotice = '已复制 ${ticket.displayCode}');
+                    payload: ticket.code,
+                    enabled: !_ticketExpired && widget.engine.ticketVerified &&
+                        widget.engine.pairingRemainingMs > 0,
+                    desktop: !widget.isMobileSheet && MediaQuery.sizeOf(context).width >= 600,
+                    surface: t.surfaceInset, border: t.border, accent: t.accent,
+                    onCopy: () async {
+                      final current = SyncPresentation.fromEngine(widget.engine, canScanQr: _canScan).actionableTicket;
+                      if (current == null || current.displayCode != ticket.displayCode) return false;
+                      await Clipboard.setData(ClipboardData(text: current.displayCode));
+                      return mounted && widget.engine.activeTicket?.code == ticket.code &&
+                          widget.engine.ticketVerified && widget.engine.pairingRemainingMs > 0;
                     },
-                    borderRadius: BorderRadius.circular(999),
-                    child: Container(
-                      height: 26,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: t.surfaceInset,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: t.border),
-                      ),
-                      child: Text(
-                        '复制',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: t.accent,
-                        ),
-                      ),
-                    ),
                   ),
                 ],
               ),
