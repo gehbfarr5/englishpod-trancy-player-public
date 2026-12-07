@@ -1,9 +1,10 @@
 <!-- 多端学习进度同步弹窗（移动端原生 Bottom Sheet：下拉或点空白遮罩关闭，无右上角关闭按钮） -->
 <view class="sync-mask {{visible ? 'is-visible' : ''}}" bindtap="onClose">
   <view
-    class="sync-sheet {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}}"
-    style="{{dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : ''}}"
-    catchtap="noop"
+    id="sync-capsule-target"
+    class="sync-sheet {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
+    style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
+    bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
   >
     <!-- 顶部拖拽把手（支持下拉关闭） -->
     <view
@@ -132,7 +133,10 @@
       >
         <view class="sync-head__titles">
           <text class="sync-head__title">多端进度同步</text>
-          <text class="sync-head__sub">本机已学 {{completedCount}} / {{totalCount}} 课 · 未连接其他设备</text>
+          <view class="sync-progress-summary">
+            <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
+            <text class="sync-head__sub">· 未连接其他设备</text>
+          </view>
         </view>
       </view>
 
@@ -170,6 +174,7 @@
       >
         <view class="sync-head__titles">
           <text class="sync-head__title">多端进度同步</text>
+          <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
           <view class="sync-status-row">
             <view class="sync-status-dot {{status === 'offline' || status === 'error' ? 'is-warn' : ''}}"></view>
             <text class="sync-head__sub">{{statusLabel}}</text>
@@ -269,4 +274,7 @@
       </view>
     </view>
   </view>
+  <view wx:if="{{capsuleStage==='start'||capsuleStage==='opening'||capsuleStage==='closing'}}"
+    class="sync-capsule-label-flight capsule-{{capsuleStage}}"
+    style="left:{{capsuleLabelLeft}}px;top:{{capsuleLabelTop}}px;width:{{capsuleLabelWidth}}px;height:{{capsuleLabelHeight}}px;transform:{{capsuleLabelTransform}};">{{capsuleLabelText}}</view>
 </view>

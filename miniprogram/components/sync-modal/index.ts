@@ -43,6 +43,8 @@ interface ModalRuntime {
   inputGeneration: number;
   qrGeneration: number;
   rowGeneration:number;
+  capsuleGeneration:number;
+  capsuleTimer?:ReturnType<typeof setTimeout>;
   rowTimer?:ReturnType<typeof setTimeout>;
   qrMorphTimer?: ReturnType<typeof setTimeout>;
   inputTimer?: ReturnType<typeof setTimeout>;
@@ -56,7 +58,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -131,6 +133,7 @@ Component({
         }
       },
     },
+    capsuleOrigin:{type:Object,value:null},
     completedCount: {
       type: Number,
       value: 0,
@@ -142,6 +145,8 @@ Component({
   },
 
   data: {
+    capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none',
+    capsuleLabelLeft:0,capsuleLabelTop:0,capsuleLabelWidth:0,capsuleLabelHeight:0,capsuleLabelText:'',
     hasLinkedPeers: false,
     linked: false,
     status: 'unlinked',
@@ -226,12 +231,14 @@ Component({
 
       const snap = syncService.getSnapshot();
       this.applySnapshot(snap);
+      this.startCapsuleOpening();
       if (snap.linked) {
         void syncService.refreshDevices();
       }
     },
 
     handleCloseCleanup(): void {
+      this.resetCapsuleFlight();
       this.resetCopyFeedback();
       this.resetDeviceMenu();
       this.resetInputMorph();
@@ -317,9 +324,86 @@ Component({
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
     },
 
+    resetCapsuleFlight():void{
+      const rt=getModalRuntime(this);rt.capsuleGeneration++;
+      if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
+      rt.capsuleTimer=undefined;
+      if(this.data.capsuleStage!=='idle')this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none'});
+      this.triggerEvent('capsuleflight',{hidden:false});
+    },
+
+    startCapsuleOpening():void{
+      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;text:string;width:number;height:number}|null;
+      const info=wx.getWindowInfo();
+      if(!origin?.surface||!origin.label||origin.width!==info.windowWidth||origin.height!==info.windowHeight)return;
+      const rt=getModalRuntime(this),generation=++rt.capsuleGeneration;
+      this.setData({capsuleStage:'measure',capsuleTransform:'none'},()=>{
+        this.measureCapsuleFlight(generation,false);
+      });
+    },
+
+    measureCapsuleFlight(generation:number,closing:boolean):void{
+      const rt=getModalRuntime(this);
+      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;text:string;width:number;height:number}|null;
+      const info=wx.getWindowInfo();
+      if(!origin||origin.width!==info.windowWidth||origin.height!==info.windowHeight){
+        this.resetCapsuleFlight();if(closing)this.triggerEvent('close');return;
+      }
+      const query=this.createSelectorQuery();
+      query.select('#sync-capsule-target').boundingClientRect();
+      query.select('#sync-progress-target').boundingClientRect();
+      query.exec(rects=>{
+        if(generation!==rt.capsuleGeneration||!this.data.visible)return;
+        const [target,label]=rects;
+        if(!target?.width||!target.height){this.resetCapsuleFlight();if(closing)this.triggerEvent('close');return;}
+        // Drag coordinates are measured from the painted current position.
+        const baseTop=target.top-(this.data.dragging?this.data.dragOffsetPx:0);
+        const transform='translate('+(origin.surface.left-target.left)+'px,'+(origin.surface.top-baseTop)+'px) scale('+(origin.surface.width/target.width)+','+(origin.surface.height/target.height)+')';
+        const finalLabel=label?.width?label:origin.label;
+        const labelTransform='translate('+(origin.label.left-finalLabel.left)+'px,'+(origin.label.top-finalLabel.top)+'px)';
+        const patch={capsuleLabelLeft:finalLabel.left,capsuleLabelTop:finalLabel.top,
+          capsuleLabelWidth:Math.max(origin.label.width,finalLabel.width),capsuleLabelHeight:finalLabel.height,
+          capsuleLabelText:origin.text,capsuleLabelTransform:closing?'none':labelTransform,
+          capsuleTransform:closing?(this.data.dragging?'translateY('+this.data.dragOffsetPx+'px)':'none'):transform,
+          capsuleStage:'start',dragging:false,dragOffsetPx:0};
+        this.setData(patch,()=>{
+          if(generation!==rt.capsuleGeneration)return;
+          this.triggerEvent('capsuleflight',{hidden:true});
+          rt.capsuleTimer=setTimeout(()=>{
+            if(generation!==rt.capsuleGeneration)return;
+            this.setData({capsuleStage:closing?'closing':'opening',
+              capsuleTransform:closing?transform:'none',capsuleLabelTransform:closing?labelTransform:'none'});
+            rt.capsuleTimer=setTimeout(()=>this.finishCapsuleFlight(generation,closing),580);
+          },20);
+        });
+      });
+    },
+
+    finishCapsuleFlight(generation:number,closing:boolean):void{
+      const rt=getModalRuntime(this);
+      if(generation!==rt.capsuleGeneration)return;
+      if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
+      rt.capsuleTimer=undefined;
+      this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none'});
+      if(closing){this.triggerEvent('capsuleflight',{hidden:false});this.triggerEvent('close');}
+    },
+
+    onCapsuleTransitionEnd(event:WechatMiniprogram.CustomEvent):void{
+      if(event.target.id!=='sync-capsule-target')return;
+      const stage=this.data.capsuleStage;
+      if(stage==='opening'||stage==='closing')this.finishCapsuleFlight(getModalRuntime(this).capsuleGeneration,stage==='closing');
+    },
+
     onClose(): void {
-      if (this.data.busy&&!this.data.qrRequestActive) return;
-      this.triggerEvent('close');
+      if(this.data.busy&&!this.data.qrRequestActive)return;
+      if(this.data.capsuleStage==='closing')return;
+      const rt=getModalRuntime(this);
+      if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
+      const generation=++rt.capsuleGeneration;
+      if(!this.data.capsuleOrigin||this.data.capsuleStage==='measure'||this.data.capsuleStage==='start'||this.data.capsuleStage==='opening'){
+        this.resetCapsuleFlight();this.triggerEvent('close');return;
+      }
+      this.measureCapsuleFlight(generation,true);
     },
 
     noop(): void {
@@ -356,7 +440,6 @@ Component({
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
       if (shouldClose) {
-        this.setData({ dragging: false, dragOffsetPx: 0 });
         this.onClose();
       } else if (this.data.dragging || this.data.dragOffsetPx > 0) {
         this.setData({ dragging: false, dragOffsetPx: 0 });

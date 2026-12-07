@@ -12,6 +12,7 @@
     completion-text="{{completionText}}"
     sync-enabled="{{syncEnabled}}"
     sync-status="{{syncStatus}}"
+    morph-hidden="{{syncPillHidden}}"
     safe-top-px="{{safeTopPx}}"
     nav-bar-px="{{navBarPx}}"
     bind:completiontap="onCompletionTap"
@@ -91,6 +92,8 @@
   <sync-modal
     wx:if="{{syncEnabled}}"
     visible="{{syncModalVisible}}"
+    capsule-origin="{{syncCapsuleOrigin}}"
+    bind:capsuleflight="onSyncCapsuleFlight"
     completed-count="{{completedCount}}"
     total-count="{{totalLessonCount || 335}}"
     bind:close="onSyncModalClose"

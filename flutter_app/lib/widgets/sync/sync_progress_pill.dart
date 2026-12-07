@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/sync/sync_models.dart';
 import '../optical_capsule.dart';
+import '../motion/progress_capsule_morph.dart';
 import 'sync_theme.dart';
 
 /// Top-right library completion pill that also serves as the single restrained entry
@@ -23,13 +24,25 @@ class SyncProgressPill extends StatefulWidget {
   });
 
   @override
-  State<SyncProgressPill> createState() => _SyncProgressPillState();
+  State<SyncProgressPill> createState() => SyncProgressPillState();
 }
 
-class _SyncProgressPillState extends State<SyncProgressPill>
+class SyncProgressPillState extends State<SyncProgressPill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
   bool _pressed = false;
+  bool _morphActive=false;
+  final _surfaceKey=GlobalKey(),_labelKey=GlobalKey(),_dotKey=GlobalKey();
+  String get _label => '${widget.completedCount} / ${widget.totalCount} Done';
+  TextStyle get _labelStyle=>TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:widget.tokens.accent,
+    fontFeatures:const [FontFeature.tabularFigures()],height:1);
+  ProgressCapsuleOrigin? captureOrigin(){
+    final surface=measuredCapsuleRect(_surfaceKey),label=measuredCapsuleRect(_labelKey);
+    if(surface==null||label==null)return null;
+    return ProgressCapsuleOrigin(surface:surface,label:label,viewport:MediaQuery.sizeOf(context),text:_label,
+      textStyle:_labelStyle,dot:measuredCapsuleRect(_dotKey),dotColor:_dotColor(widget.tokens));
+  }
+  void setMorphActive(bool active){if(mounted&&active!=_morphActive)setState(()=>_morphActive=active);}
 
   @override
   void initState() {
@@ -39,8 +52,10 @@ class _SyncProgressPillState extends State<SyncProgressPill>
       duration: const Duration(milliseconds: 900),
       value: 1.0,
     );
-    _syncPulse();
   }
+
+  @override
+  void didChangeDependencies(){super.didChangeDependencies();_syncPulse();}
 
   @override
   void didUpdateWidget(covariant SyncProgressPill oldWidget) {
@@ -51,7 +66,7 @@ class _SyncProgressPillState extends State<SyncProgressPill>
   }
 
   void _syncPulse() {
-    if (widget.syncStatus == SyncStatus.syncing) {
+    if (widget.syncStatus == SyncStatus.syncing && !MediaQuery.disableAnimationsOf(context)) {
       _pulseCtrl.repeat(reverse: true);
     } else {
       _pulseCtrl.stop();
@@ -102,10 +117,11 @@ class _SyncProgressPillState extends State<SyncProgressPill>
             widthFactor: 1.0,
             heightFactor: 1.0,
             child: AnimatedScale(
-              scale: _pressed ? 0.96 : 1.0,
+              scale: _pressed && !MediaQuery.disableAnimationsOf(context) ? 0.96 : 1.0,
               duration: const Duration(milliseconds: 100),
               curve: Curves.easeOut,
-              child: Container(
+              child: Opacity(opacity:_morphActive?0:1,child:Container(
+                key:_surfaceKey,
                 height: 28,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
@@ -122,6 +138,7 @@ class _SyncProgressPillState extends State<SyncProgressPill>
                           opacity:
                               _pulseCtrl.drive(Tween(begin: 0.35, end: 1.0)),
                           child: Container(
+                            key:_dotKey,
                             width: 5,
                             height: 5,
                             decoration: BoxDecoration(
@@ -133,16 +150,10 @@ class _SyncProgressPillState extends State<SyncProgressPill>
                   leadingKind: OpticalCapsuleAdornment.dot,
                   leadingSize: 5.0,
                   label: OpticalCapsuleLabel(
-                    '${widget.completedCount} / ${widget.totalCount} Done',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: t.accent,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                    _label,key:_labelKey,style:_labelStyle,
                   ),
                 ),
-              ),
+              )),
             ),
           ),
         ),

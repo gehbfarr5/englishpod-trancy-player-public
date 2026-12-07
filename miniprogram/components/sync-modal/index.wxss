@@ -731,3 +731,28 @@
 .sync-removal-submit {color:var(--ep-accent);}
 @keyframes sync-removal-reveal {0%,45%{opacity:0;}100%{opacity:1;}}
 @media(prefers-reduced-motion:reduce){.sync-device-row {transform:none!important;transition:none;}.sync-removal-confirm{animation-duration:150ms;}}
+
+/* M07: source capsule and measured sheet share one moving surface; no layout property animation. */
+.sync-progress-summary {display:flex;gap:6px;align-items:center;}
+.sync-progress-label {font-size:12px;font-weight:700;color:var(--ep-text-passed);white-space:nowrap;}
+.sync-sheet.capsule-measure {transition:none;visibility:hidden;transform:none!important;}
+.sync-sheet.capsule-start {transition:none;opacity:0;}
+.sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transition:opacity 150ms ease-out;}
+.sync-sheet.capsule-opening {opacity:1;}
+.sync-sheet.capsule-closing {opacity:0;}
+.sync-capsule-label-flight {position:fixed;z-index:3;display:none;pointer-events:none;font-size:11.5px;font-weight:700;color:var(--ep-accent);white-space:nowrap;}
+@media(prefers-reduced-motion:no-preference){
+  .sync-sheet.capsule-start {transform-origin:0 0;opacity:1;border-radius:999px;background:var(--ep-surface-inset);}
+  .sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transform-origin:0 0;opacity:1;transition:transform 550ms cubic-bezier(.32,.72,0,1),border-radius 550ms cubic-bezier(.32,.72,0,1),background-color 550ms ease-out;}
+  .sync-sheet.capsule-opening {border-radius:24px 24px 0 0;}
+  .sync-sheet.capsule-closing {border-radius:999px;background:var(--ep-surface-inset);}
+  .sync-sheet.capsule-start .sync-panel,.sync-sheet.capsule-start .sync-sheet__grabber-wrap,.sync-sheet.capsule-closing .sync-panel,.sync-sheet.capsule-closing .sync-sheet__grabber-wrap {opacity:0;}
+  .sync-sheet.capsule-opening .sync-panel,.sync-sheet.capsule-opening .sync-sheet__grabber-wrap {animation:sync-capsule-content 550ms ease-out;}
+  .sync-progress-label.is-flight {opacity:0;}
+  .sync-capsule-label-flight {display:block;transition:transform 550ms cubic-bezier(.32,.72,0,1),color 550ms ease-out;}
+  .sync-capsule-label-flight.capsule-start {transition:none;}
+  .sync-capsule-label-flight.capsule-opening {color:var(--ep-text-passed);}
+}
+@keyframes sync-capsule-content {0%,50%{opacity:0;}100%{opacity:1;}}
+
+@media(prefers-reduced-motion:reduce){.sync-sheet.capsule-start,.sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transform:none!important;}}

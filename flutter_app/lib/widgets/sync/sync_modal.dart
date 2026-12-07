@@ -13,6 +13,9 @@ import '../motion/inline_copy_feedback.dart';
 import '../motion/device_disclosure.dart';
 import '../motion/pairing_surface_morph.dart';
 import '../motion/device_row_motion.dart';
+import '../motion/progress_capsule_morph.dart';
+import '../motion/motion_tokens.dart';
+import 'package:flutter/physics.dart';
 import 'sync_qr_code.dart';
 import 'sync_theme.dart';
 
@@ -27,43 +30,25 @@ Future<void> showProgressSyncModal({
   required int completedCount,
   required int totalCount,
   QrScannerCallback? onScanQr,
-}) {
-  final isMobileSheet = !syncIsWeb && engine.platform != 'web';
-  return showGeneralDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close progress sync modal',
-    barrierColor: tokens.scrimColor,
-    transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (dialogCtx, _, __) {
-      return _ProgressSyncDialog(
-        engine: engine,
-        tokens: tokens,
-        completedCount: completedCount,
-        totalCount: totalCount,
-        isMobileSheet: isMobileSheet,
-        onScanQr: onScanQr,
-      );
-    },
-    transitionBuilder: (ctx, animation, _, child) {
-      final reduced = MediaQuery.disableAnimationsOf(ctx);
-      if (reduced) {
-        return child;
-      }
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: isMobileSheet ? const Offset(0, 1) : const Offset(0, 0.06),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      );
-    },
+  ProgressCapsuleOrigin? origin,
+}) async {
+  final isMobileSheet=!syncIsWeb&&engine.platform!='web';
+  final reduced=MediaQuery.disableAnimationsOf(context);
+  final desktop=!isMobileSheet&&MediaQuery.sizeOf(context).width>=600;
+  final navigator=Navigator.of(context,rootNavigator:true);
+  // RawDialogRoute is the route used by showGeneralDialog. Waiting for completed
+  // restores the original capsule only after the reverse paint has finished.
+  final route=RawDialogRoute<void>(
+    barrierDismissible:true,barrierLabel:'Close progress sync modal',barrierColor:tokens.scrimColor,
+    transitionDuration:Duration(milliseconds:reduced||origin==null?150:desktop?365:550),
+    pageBuilder:(dialogCtx,animation,_)=>_ProgressSyncDialog(
+      engine:engine,tokens:tokens,completedCount:completedCount,totalCount:totalCount,
+      isMobileSheet:isMobileSheet,onScanQr:onScanQr,origin:reduced?null:origin,routeAnimation:animation),
+    transitionBuilder:(ctx,animation,_,child)=>reduced||origin==null
+        ?FadeTransition(opacity:animation,child:child):child,
   );
+  await navigator.push(route);
+  await route.completed;
 }
 
 class _ProgressSyncDialog extends StatefulWidget {
@@ -73,6 +58,8 @@ class _ProgressSyncDialog extends StatefulWidget {
   final int totalCount;
   final bool isMobileSheet;
   final QrScannerCallback? onScanQr;
+  final ProgressCapsuleOrigin? origin;
+  final Animation<double> routeAnimation;
 
   const _ProgressSyncDialog({
     required this.engine,
@@ -80,14 +67,14 @@ class _ProgressSyncDialog extends StatefulWidget {
     required this.completedCount,
     required this.totalCount,
     required this.isMobileSheet,
-    this.onScanQr,
+    this.onScanQr,this.origin,required this.routeAnimation,
   });
 
   @override
   State<_ProgressSyncDialog> createState() => _ProgressSyncDialogState();
 }
 
-class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
+class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTickerProviderStateMixin {
   _ModalViewMode _mode = _ModalViewMode.home;
   bool _busy = false;
   bool _ticketExpired = false;
@@ -106,6 +93,16 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   List<String> _renderedDeviceIds=const [];
   int _pasteEpoch=0;
   final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
+  final _progressLabelKey=GlobalKey(),_progressDotKey=GlobalKey();
+  late final AnimationController _dragSpring=AnimationController.unbounded(vsync:this)..addListener(()=>_dragOffset.value=_dragSpring.value.clamp(0.0,420.0).toDouble());
+  bool get _canMorph=>widget.origin!=null&&widget.origin!.viewport==MediaQuery.sizeOf(context)&&!MediaQuery.disableAnimationsOf(context);
+  TextStyle get _progressStyle=>TextStyle(color:widget.tokens.textSecondary,fontSize:12,fontWeight:FontWeight.w700,fontFeatures:const [FontFeature.tabularFigures()]);
+  Widget _sharedProgressLabel()=>AnimatedBuilder(animation:widget.routeAnimation,builder:(ctx,_)=>Opacity(
+    opacity:_canMorph&&widget.routeAnimation.value<1?0:1,
+    child:Text('${widget.completedCount} / ${widget.totalCount} Done',key:_progressLabelKey,maxLines:1,overflow:TextOverflow.ellipsis,style:_progressStyle)));
+  Widget _sharedStatusDot(Color color)=>AnimatedBuilder(animation:widget.routeAnimation,builder:(ctx,_)=>Opacity(
+    opacity:_canMorph&&widget.origin?.dot!=null&&widget.routeAnimation.value<1?0:1,
+    child:Container(key:_progressDotKey,width:6,height:6,decoration:BoxDecoration(shape:BoxShape.circle,color:color))));
 
   bool get _canScan =>
       !syncIsWeb &&
@@ -126,6 +123,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     widget.engine.removeListener(_onEngineChanged);
     _codeInputController.dispose();
     _codeFocusNode.dispose();
+    _dragSpring.dispose();
     _dragOffset.dispose();
     super.dispose();
   }
@@ -500,6 +498,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   void _handleDragUpdate(DragUpdateDetails details) {
     if (!widget.isMobileSheet || _busy) return;
+    _dragSpring.stop();
     final next = (_dragOffset.value + details.delta.dy).clamp(0.0, 420.0);
     _dragOffset.value = next;
   }
@@ -510,7 +509,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (_dragOffset.value > 68.0 || velocity > 550.0) {
       Navigator.of(context).pop();
     } else {
-      _dragOffset.value = 0.0;
+      if(MediaQuery.disableAnimationsOf(context)){_dragOffset.value=0;return;}
+      _dragSpring.animateWith(SpringSimulation(const SpringDescription(mass:1,stiffness:360,damping:34),_dragOffset.value,0,velocity));
     }
   }
 
@@ -531,7 +531,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           : _buildUnlinkedHomeBody(t),
     };
 
-    final Widget sheetSurface = RepaintBoundary(
+    final Widget rawSurface = RepaintBoundary(
       child: Material(
         color: Colors.transparent,
         child: Container(
@@ -576,6 +576,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       ),
     );
 
+    final Widget sheetSurface=_canMorph?ProgressCapsuleMorph(animation:widget.routeAnimation,origin:widget.origin!,
+      labelKey:_progressLabelKey,dotKey:_progressDotKey,fill:t.dialogBg,sourceFill:t.surfaceInset,border:t.dialogBorder,
+      targetRadius:isMobile?24:22,targetTextStyle:_progressStyle,child:rawSurface):rawSurface;
+
     if (isMobile) {
       return AnimatedPadding(
         duration: const Duration(milliseconds: 140),
@@ -589,6 +593,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               behavior: HitTestBehavior.translucent,
               onVerticalDragUpdate: _handleDragUpdate,
               onVerticalDragEnd: _handleDragEnd,
+              onVerticalDragCancel:(){if(MediaQuery.disableAnimationsOf(context)){_dragOffset.value=0;}else{_dragSpring.animateWith(SpringSimulation(const SpringDescription(mass:1,stiffness:360,damping:34),_dragOffset.value,0,0));}},
               child: ValueListenableBuilder<double>(
                 valueListenable: _dragOffset,
                 builder: (_, dy, child) => dy == 0.0
@@ -775,16 +780,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Text(
-                    '本机已学 ${widget.completedCount} / ${widget.totalCount} 课 · 未连接其他设备',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: t.textSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  Row(children:[Flexible(child:_sharedProgressLabel()),const SizedBox(width:6),Flexible(child:Text('· 未连接其他设备',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,color:t.textSecondary)))]),
                 ],
               ),
             ),
@@ -1100,16 +1096,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     ),
                   ),
                   const SizedBox(height: 3),
+                  _sharedProgressLabel(),
+                  const SizedBox(height: 3),
                   Row(
                     children: [
-                      Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: isWarn ? t.warning : t.accent,
-                        ),
-                      ),
+                      _sharedStatusDot(isWarn?t.warning:t.accent),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(

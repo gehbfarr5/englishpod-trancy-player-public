@@ -49,6 +49,7 @@ void main() {
 
       expect(find.text('多端进度同步'), findsOneWidget);
       expect(find.text('展示二维码'), findsOneWidget);
+      expect(find.textContaining(' / '), findsWidgets);
       expect(find.text('输入配对码'), findsOneWidget);
 
       // Generate pairing code -> verifies QR widget has light quiet zone (#FAF8F5) and XXXX-XXXX code.

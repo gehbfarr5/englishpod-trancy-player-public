@@ -10,6 +10,7 @@
     </view>
     <view
       class="deck__completion {{syncEnabled && syncStatus !== 'unlinked' ? 'is-linked' : ''}}"
+      style="opacity:{{morphHidden?0:1}}"
       hover-class="{{syncEnabled ? 'deck__completion--hover' : 'none'}}"
       hover-stay-time="120"
       bindtap="onCompletionTap"

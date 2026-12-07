@@ -67,6 +67,8 @@ interface PageData {
   syncEnabled: boolean;
   syncStatus: string;
   syncModalVisible: boolean;
+  syncCapsuleOrigin: Record<string,unknown>|null;
+  syncPillHidden:boolean;
   safeTopPx: number;
   navBarPx: number;
   isIndexLoading: boolean;
@@ -105,8 +107,9 @@ interface PageCustom {
   getContinueLessonId(): string;
   syncBackgroundAudioState(): void;
 
-  onCompletionTap(): void;
+  onCompletionTap(event:WechatMiniprogram.CustomEvent<{origin:Record<string,unknown>|null}>): void;
   onSyncModalClose(): void;
+  onSyncCapsuleFlight(event:WechatMiniprogram.CustomEvent<{hidden:boolean}>):void;
   onWellScrollToLower(): void;
   onLessonTap(event: WechatMiniprogram.CustomEvent<{ lessonId: string }>): void;
   onContinueTap(): void;
@@ -125,6 +128,7 @@ Page<PageData, PageCustom>({
     syncEnabled: ENABLE_MULTI_DEVICE_SYNC,
     syncStatus: 'unlinked',
     syncModalVisible: false,
+    syncCapsuleOrigin:null,syncPillHidden:false,
     safeTopPx: 44,
     navBarPx: 44,
     isIndexLoading: true,
@@ -347,13 +351,15 @@ Page<PageData, PageCustom>({
     this.updateRenderedLessons();
   },
 
-  onCompletionTap(): void {
-    if (!ENABLE_MULTI_DEVICE_SYNC) return;
-    this.setData({ syncModalVisible: true });
+  onCompletionTap(event):void {
+    if(!ENABLE_MULTI_DEVICE_SYNC||this.data.syncModalVisible)return;
+    this.setData({syncCapsuleOrigin:event.detail?.origin??null,syncModalVisible:true});
   },
 
-  onSyncModalClose(): void {
-    this.setData({ syncModalVisible: false });
+  onSyncCapsuleFlight(event):void {this.setData({syncPillHidden:Boolean(event.detail.hidden)});},
+
+  onSyncModalClose():void {
+    this.setData({syncModalVisible:false,syncPillHidden:false,syncCapsuleOrigin:null});
   },
 
   buildVisibleLessons(): LessonCardModel[] {

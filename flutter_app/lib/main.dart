@@ -4384,6 +4384,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   int _progressRevision = 0;
   bool _progressSaved = true;
   SyncEngine? _syncEngine;
+  final _syncProgressPillKey=GlobalKey<SyncProgressPillState>();
+  bool _syncModalOpening=false;
   bool _ownsSyncEngine = false;
 
   /// Whether the last progress snapshot actually reached disk. Kept for the
@@ -5384,28 +5386,26 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   Future<void> _openSyncModal(AppPalette p) async {
-    if (_syncEngine == null) {
-      await _initSyncEngine(webPlayer: _web);
+    if(_syncModalOpening)return;
+    _syncModalOpening=true;
+    try{
+      if(_syncEngine==null)await _initSyncEngine(webPlayer:_web);
+      if(!mounted||_syncEngine==null)return;
+      final completedCount=_progressMap.values.where((r)=>r.isCompleted||(!_useWeb&&r.progressPct>=95)).length;
+      final totalCount=_lessons.length;
+      final canScan=_syncEngine!.platform!='web'&&!syncIsWeb&&
+          (widget.qrScanner!=null||await detectSyncQrCapability());
+      if(!mounted)return;
+      final pill=_syncProgressPillKey.currentState;
+      final origin=MediaQuery.disableAnimationsOf(context)?null:pill?.captureOrigin();
+      if(origin!=null)pill?.setMorphActive(true);
+      await showProgressSyncModal(context:context,engine:_syncEngine!,tokens:_syncTokensFor(p),
+        completedCount:completedCount,totalCount:totalCount,origin:origin,
+        onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??(ctx)=>_scanQrWithPermissionFeedback(ctx,p)));
+    }finally{
+      _syncProgressPillKey.currentState?.setMorphActive(false);
+      _syncModalOpening=false;
     }
-    if (!mounted || _syncEngine == null) return;
-    final completedCount = _progressMap.values
-        .where((r) => r.isCompleted || (!_useWeb && r.progressPct >= 95))
-        .length;
-    final totalCount = _lessons.length;
-    final canScan = _syncEngine!.platform != 'web' && !syncIsWeb &&
-        (widget.qrScanner != null || await detectSyncQrCapability());
-    if (!mounted) return;
-    await showProgressSyncModal(
-      context: context,
-      engine: _syncEngine!,
-      tokens: _syncTokensFor(p),
-      completedCount: completedCount,
-      totalCount: totalCount,
-      onScanQr: !canScan || syncIsWeb
-          ? null
-          : (widget.qrScanner ??
-              (ctx) => _scanQrWithPermissionFeedback(ctx, p)),
-    );
   }
 
   Future<void> _initWebPlayer() async {
@@ -7693,6 +7693,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                       _buildThemeToggleButton(p),
                       const SizedBox(width: 8),
                       SyncProgressPill(
+                        key:_syncProgressPillKey,
                         completedCount: completedCount,
                         totalCount: _lessons.length,
                         syncStatus: (_syncEngine != null &&
