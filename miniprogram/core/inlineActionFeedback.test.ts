@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {MOTION,feedbackPhase} from './motionTokens';
-import {manualSyncSucceeded,manualSyncStatusLabel} from './syncPresentation';
+import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel} from './syncPresentation';
 import {SyncEngineSnapshot} from './syncModels';
 const snapshot: SyncEngineSnapshot={linked:true,hasLinkedPeers:true,status:'synced',groupId:'g',deviceId:'a',deviceName:'A',lastSyncedSeq:1,lastSyncedAtMs:1,pendingCount:0,activeTicket:null,ticketStatus:null,lastClaimedDevice:null,errorMessage:'',errorCode:'',revokedNotice:false,remoteChecked:true,devices:[
  {deviceId:'a',deviceName:'A',platform:'wechat',createdAtMs:1,lastSeenAtMs:1,isCurrent:true},
@@ -20,4 +20,14 @@ test('M01 phase precedence and timing tokens',()=>{
  assert.equal(feedbackPhase(false,false),'idle');
  assert.equal(MOTION.feedbackSuccess,220);
  assert.equal(MOTION.reduced,150);
+});
+
+test('M02 copy rejects stale, expired, unverified and consumed tickets',()=>{
+ const ticket={groupId:'g',deviceId:'a',code:'K7M9P2XR',displayCode:'K7M9-P2XR',qrPayload:'epsync://v1/pair?c=K7M9P2XR',expiresAtMs:300000,serverTimeMs:1};
+ const ready:SyncEngineSnapshot={...snapshot,activeTicket:ticket,ticketStatus:'pending',ticketVerified:true,pairingRemainingMs:1000};
+ assert.equal(copyablePairingCode(ready,ticket.displayCode),ticket.displayCode);
+ assert.equal(copyablePairingCode(ready,'OTHER'),null);
+ assert.equal(copyablePairingCode({...ready,ticketVerified:false},ticket.displayCode),null);
+ assert.equal(copyablePairingCode({...ready,pairingRemainingMs:0},ticket.displayCode),null);
+ assert.equal(copyablePairingCode({...ready,ticketStatus:'consumed'},ticket.displayCode),null);
 });

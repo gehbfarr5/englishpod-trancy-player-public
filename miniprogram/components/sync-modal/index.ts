@@ -10,7 +10,7 @@
 
 import { generateQrMatrix } from '../../core/qrMatrix';
 import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
-import { manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation } from '../../core/syncPresentation';
+import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
@@ -422,23 +422,23 @@ Component({
 
     onCopyCode(): void {
       const snapshot=syncService.getSnapshot();
-      const ticket=projectSyncPresentation(snapshot,false).actionableTicket;
+      const code=copyablePairingCode(snapshot,this.data.displayCode);
       if (!this.data.visible || this.data.subView!=='qr' || this.data.copyFeedback==='running' ||
-          this.data.ticketExpired || !ticket || ticket.displayCode!==this.data.displayCode) return;
+          this.data.ticketExpired || !code) return;
       this.resetCopyFeedback();
       const rt=getModalRuntime(this);
       const generation=rt.copyGeneration;
       this.setData({copyFeedback:'running'});
       const finish=(ok:boolean)=>{
         if(generation!==rt.copyGeneration||!this.data.visible||this.data.subView!=='qr') return;
-        const current=projectSyncPresentation(syncService.getSnapshot(),false).actionableTicket;
-        if(!current||current.displayCode!==ticket.displayCode){this.resetCopyFeedback();return;}
+        const current=copyablePairingCode(syncService.getSnapshot(),this.data.displayCode);
+        if(current!==code){this.resetCopyFeedback();return;}
         this.setData({copyFeedback:ok?'copied':'failed'});
         rt.copyTimer=setTimeout(()=>{if(generation===rt.copyGeneration)this.resetCopyFeedback();},2000);
       };
       wx.setClipboardData({
-        data: ticket.displayCode,
-        success: () => { wx.hideToast(); finish(true); },
+        data: code,
+        success: () => { if(generation===rt.copyGeneration&&this.data.visible) wx.hideToast(); finish(true); },
         fail: () => finish(false),
       });
     },

@@ -61,3 +61,9 @@ export function manualSyncStatusLabel(freshness: SyncFreshness, lastSyncedLabel:
     default: return manualActive ? 'Checking…' : 'Not checked yet';
   }
 }
+
+/** M02: only an engine-verified, unexpired ticket matching the visible code is copyable. */
+export function copyablePairingCode(snapshot: SyncEngineSnapshot, visibleCode: string): string | null {
+  const ticket = projectSyncPresentation(snapshot, false).actionableTicket;
+  return ticket && visibleCode && ticket.displayCode === visibleCode ? ticket.displayCode : null;
+}

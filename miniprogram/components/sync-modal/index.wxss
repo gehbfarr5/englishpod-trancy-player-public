@@ -364,7 +364,7 @@
 }
 
 .sync-copy-chip {
-  width: 44px;
+  width: 58px;
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;

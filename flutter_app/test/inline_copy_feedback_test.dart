@@ -15,9 +15,9 @@ void main() {
     final button=find.byType(InlineCopyFeedback);
     final bounds=tester.getRect(button);
     await tester.tap(button); await tester.pump();
-    expect(find.text('Copied'),findsNothing);
+    expect(find.text('✓ Copied'),findsNothing);
     pending.complete(true);await tester.pump();await tester.pumpAndSettle();
-    expect(find.text('Copied'),findsOneWidget);
+    expect(find.text('✓ Copied'),findsOneWidget);
     expect(tester.getRect(button),bounds);
     pending=Completer<bool>();
     await tester.tap(button);await tester.pump();
@@ -35,7 +35,7 @@ void main() {
     )))));
     await tester.tap(find.byType(InlineCopyFeedback));await tester.pumpAndSettle();
     expect(find.text('Retry'),findsOneWidget);
-    expect(find.text('Copied'),findsNothing);
+    expect(find.text('✓ Copied'),findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

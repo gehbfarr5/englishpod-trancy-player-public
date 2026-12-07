@@ -87,7 +87,7 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
       builder: (context, _) {
         final p = _position.clamp(0.0, 1.0).toDouble();
         final copied = p >= .5 && !_failed;
-        final label = _failed ? 'Retry' : copied ? 'Copied' : 'Copy';
+        final label = _failed ? 'Retry' : copied ? '✓ Copied' : 'Copy';
         final opacity = 1 - .30 * (1 - (2*p-1).abs());
         return Semantics(
           button: true, enabled: widget.enabled,
@@ -101,7 +101,7 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
               decoration: BoxDecoration(color: widget.surface,
                 borderRadius: BorderRadius.circular(999), border: Border.all(color: widget.border)),
               // Reserve the longest approved label so the pairing code never shifts.
-              child: SizedBox(width: 44, child: Center(child: Opacity(
+              child: SizedBox(width: 58, child: Center(child: Opacity(
                 opacity: widget.enabled ? opacity : .45,
                 child: Transform.scale(scale: reduced ? 1 : .96 + .04 * (2*p-1).abs(),
                   child: Text(label, key: const ValueKey('inline_copy_label'),
