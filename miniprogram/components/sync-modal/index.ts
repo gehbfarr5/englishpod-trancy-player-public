@@ -45,6 +45,8 @@ interface ModalRuntime {
   qrGeneration: number;
   rowGeneration:number;
   capsuleGeneration:number;
+  capsuleReturn?:{surface:string;label:string;dot:string};
+  capsuleStartedAt?:number;
   pairFlowGeneration:number;
   returnGeneration:number;
   returnTimer?:ReturnType<typeof setTimeout>;
@@ -151,6 +153,8 @@ Component({
   data: {
     capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none',
     capsuleLabelLeft:0,capsuleLabelTop:0,capsuleLabelWidth:0,capsuleLabelHeight:0,capsuleLabelText:'',
+    capsuleDotVisible:false,capsuleDotHasTarget:false,capsuleDotLeft:0,capsuleDotTop:0,capsuleDotWidth:6,capsuleDotHeight:6,
+    capsuleDotTransform:'none',capsuleDotStatus:'unlinked',
     canScan: false,
     hasLinkedPeers: false,
     linked: false,
@@ -333,12 +337,13 @@ Component({
       const rt=getModalRuntime(this);rt.capsuleGeneration++;
       if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
       rt.capsuleTimer=undefined;
-      if(this.data.capsuleStage!=='idle')this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none'});
+      rt.capsuleReturn=undefined;rt.capsuleStartedAt=undefined;
+      if(this.data.capsuleStage!=='idle')this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none',capsuleDotVisible:false,capsuleDotTransform:'none'});
       this.triggerEvent('capsuleflight',{hidden:false});
     },
 
     startCapsuleOpening():void{
-      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;text:string;width:number;height:number}|null;
+      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;dot?:WechatMiniprogram.BoundingClientRectCallbackResult|null;dotStatus?:string;text:string;width:number;height:number}|null;
       const info=wx.getWindowInfo();
       if(!origin?.surface||!origin.label||origin.width!==info.windowWidth||origin.height!==info.windowHeight)return;
       const rt=getModalRuntime(this),generation=++rt.capsuleGeneration;
@@ -349,7 +354,7 @@ Component({
 
     measureCapsuleFlight(generation:number,closing:boolean):void{
       const rt=getModalRuntime(this);
-      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;text:string;width:number;height:number}|null;
+      const origin=this.data.capsuleOrigin as {surface:WechatMiniprogram.BoundingClientRectCallbackResult;label:WechatMiniprogram.BoundingClientRectCallbackResult;dot?:WechatMiniprogram.BoundingClientRectCallbackResult|null;dotStatus?:string;text:string;width:number;height:number}|null;
       const info=wx.getWindowInfo();
       if(!origin||origin.width!==info.windowWidth||origin.height!==info.windowHeight){
         this.resetCapsuleFlight();if(closing)this.triggerEvent('close');return;
@@ -357,16 +362,26 @@ Component({
       const query=this.createSelectorQuery();
       query.select('#sync-capsule-target').boundingClientRect();
       query.select('#sync-progress-target').boundingClientRect();
+      query.select('#sync-status-target').boundingClientRect();
       query.exec(rects=>{
         if(generation!==rt.capsuleGeneration||!this.data.visible)return;
-        const [target,label]=rects;
+        const [target,label,dotTarget]=rects;
         if(!target?.width||!target.height){this.resetCapsuleFlight();if(closing)this.triggerEvent('close');return;}
         // Drag coordinates are measured from the painted current position.
         const baseTop=target.top-(this.data.dragging?this.data.dragOffsetPx:0);
-        const transform='translate('+(origin.surface.left-target.left)+'px,'+(origin.surface.top-baseTop)+'px) scale('+(origin.surface.width/target.width)+','+(origin.surface.height/target.height)+')';
+        const transform=invertSurface(origin.surface,{...target,top:baseTop});
+        if(!transform){this.resetCapsuleFlight();if(closing)this.triggerEvent('close');return;}
         const finalLabel=label?.width?label:origin.label;
         const labelTransform='translate('+(origin.label.left-finalLabel.left)+'px,'+(origin.label.top-finalLabel.top)+'px)';
-        const patch={capsuleLabelLeft:finalLabel.left,capsuleLabelTop:finalLabel.top,
+        const sourceDot=origin.dot;
+        const dotVisible=Boolean(sourceDot&&sourceDot.width&&sourceDot.height);
+        const hasDotTarget=Boolean(dotTarget?.width&&dotTarget?.height);
+        const finalDot=hasDotTarget?dotTarget:(sourceDot??origin.label);
+        const dotTransform=dotVisible&&sourceDot?invertSurface(sourceDot,finalDot)??'none':'none';
+        rt.capsuleReturn={surface:transform,label:labelTransform,dot:dotTransform};
+        const patch={capsuleDotVisible:dotVisible,capsuleDotHasTarget:hasDotTarget,capsuleDotLeft:finalDot.left,
+          capsuleDotTop:finalDot.top,capsuleDotWidth:finalDot.width,capsuleDotHeight:finalDot.height,
+          capsuleDotStatus:origin.dotStatus??'unlinked',capsuleDotTransform:closing?'none':dotTransform,capsuleLabelLeft:finalLabel.left,capsuleLabelTop:finalLabel.top,
           capsuleLabelWidth:Math.max(origin.label.width,finalLabel.width),capsuleLabelHeight:finalLabel.height,
           capsuleLabelText:origin.text,capsuleLabelTransform:closing?'none':labelTransform,
           capsuleTransform:closing?(this.data.dragging?'translateY('+this.data.dragOffsetPx+'px)':'none'):transform,
@@ -376,8 +391,9 @@ Component({
           this.triggerEvent('capsuleflight',{hidden:true});
           rt.capsuleTimer=setTimeout(()=>{
             if(generation!==rt.capsuleGeneration)return;
+            rt.capsuleStartedAt=Date.now();
             this.setData({capsuleStage:closing?'closing':'opening',
-              capsuleTransform:closing?transform:'none',capsuleLabelTransform:closing?labelTransform:'none'});
+              capsuleTransform:closing?transform:'none',capsuleLabelTransform:closing?labelTransform:'none',capsuleDotTransform:closing?dotTransform:'none'});
             rt.capsuleTimer=setTimeout(()=>this.finishCapsuleFlight(generation,closing),580);
           },20);
         });
@@ -389,14 +405,19 @@ Component({
       if(generation!==rt.capsuleGeneration)return;
       if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
       rt.capsuleTimer=undefined;
-      this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none'});
+      this.setData({capsuleStage:'idle',capsuleTransform:'none',capsuleLabelTransform:'none',capsuleDotVisible:false,capsuleDotTransform:'none'});
       if(closing){this.triggerEvent('capsuleflight',{hidden:false});this.triggerEvent('close');}
     },
 
     onCapsuleTransitionEnd(event:WechatMiniprogram.CustomEvent):void{
       if(event.target.id!=='sync-capsule-target')return;
-      const stage=this.data.capsuleStage;
-      if(stage==='opening'||stage==='closing')this.finishCapsuleFlight(getModalRuntime(this).capsuleGeneration,stage==='closing');
+      const rt=getModalRuntime(this),stage=this.data.capsuleStage;
+      // A stale opening transitionend must not settle an interrupted close.
+      // The generation-bound timer remains authoritative for short/reversed flights.
+      if(rt.capsuleStartedAt===undefined||Date.now()-rt.capsuleStartedAt<145)return;
+      const property=(event.detail as {propertyName?:string}|undefined)?.propertyName;
+      if(property&&property!=='transform'&&property!=='opacity')return;
+      if(stage==='opening'||stage==='closing')this.finishCapsuleFlight(rt.capsuleGeneration,stage==='closing');
     },
 
     onClose(): void {
@@ -406,7 +427,18 @@ Component({
       const rt=getModalRuntime(this);
       if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
       const generation=++rt.capsuleGeneration;
-      if(!this.data.capsuleOrigin||this.data.capsuleStage==='measure'||this.data.capsuleStage==='start'||this.data.capsuleStage==='opening'){
+      const stage=this.data.capsuleStage;
+      if(stage==='opening'&&rt.capsuleReturn){
+        // CSS retargets the same surface and glyphs from the current computed
+        // transform, rather than starting a new animation from an endpoint.
+        const target=rt.capsuleReturn;
+        rt.capsuleStartedAt=Date.now();
+        this.setData({capsuleStage:'closing',capsuleTransform:target.surface,
+          capsuleLabelTransform:target.label,capsuleDotTransform:target.dot});
+        rt.capsuleTimer=setTimeout(()=>this.finishCapsuleFlight(generation,true),580);
+        return;
+      }
+      if(!this.data.capsuleOrigin||stage==='measure'||stage==='start'){
         this.resetCapsuleFlight();this.triggerEvent('close');return;
       }
       this.measureCapsuleFlight(generation,true);

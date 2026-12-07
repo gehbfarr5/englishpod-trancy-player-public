@@ -813,3 +813,21 @@
 @media not all and (prefers-reduced-motion:no-preference){
   .sync-return-measure,.sync-return-position,.sync-return-moving{transform:none!important;transition:none;}
 }
+
+/* M-QA3: one flight dot inherits the measured source and destination rects. */
+.sync-capsule-dot-flight{display:none;position:fixed;z-index:3;pointer-events:none;transform-origin:0 0;border-radius:50%;background:var(--ep-accent);}
+.sync-capsule-dot-flight.dot-offline{background:#D99B26;}
+.sync-capsule-dot-flight.dot-error{background:#D9534F;}
+@media(prefers-color-scheme:dark){
+ .sync-capsule-dot-flight.dot-offline{background:#F5B73B;}
+ .sync-capsule-dot-flight.dot-error{background:#FF6B6B;}
+}
+@media(prefers-reduced-motion:no-preference){
+ .sync-status-dot.is-flight{opacity:0;}
+ .sync-capsule-dot-flight{display:block;transition:transform 550ms cubic-bezier(.32,.72,0,1),background-color 550ms ease-out,opacity 550ms ease-out;}
+ .sync-capsule-dot-flight.capsule-start{transition:none;}
+ .sync-capsule-dot-flight.capsule-opening{background:var(--ep-accent);}
+ .sync-capsule-dot-flight.capsule-opening.target-warn{background:#D99B26;}
+ .sync-capsule-dot-flight.capsule-opening:not(.has-target){opacity:0;}
+ .sync-capsule-dot-flight.capsule-closing{opacity:1;}
+}

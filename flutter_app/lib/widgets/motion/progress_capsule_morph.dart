@@ -29,11 +29,13 @@ class ProgressCapsuleMorph extends StatelessWidget {
   const ProgressCapsuleMorph({super.key,required this.animation,required this.origin,
     required this.labelKey,required this.dotKey,required this.fill,required this.sourceFill,
     required this.border,required this.targetRadius,required this.targetTextStyle,
+    this.targetDotColor,
     required this.child});
   final Animation<double> animation;
   final ProgressCapsuleOrigin origin;
   final GlobalKey labelKey,dotKey;
   final Color fill,sourceFill,border;
+  final Color? targetDotColor;
   final double targetRadius;
   final TextStyle targetTextStyle;
   final Widget child;
@@ -42,18 +44,19 @@ class ProgressCapsuleMorph extends StatelessWidget {
     return AnimatedBuilder(animation:animation,child:child,builder:(ctx,child)=>
       _CapsulePaintWidget(origin:origin,labelKey:labelKey,dotKey:dotKey,
         progress:MotionTokens.continuous.transform(animation.value.clamp(0.0,1.0).toDouble()),
-        fill:fill,sourceFill:sourceFill,border:border,targetRadius:targetRadius,targetTextStyle:targetTextStyle,child:child!));
+        fill:fill,sourceFill:sourceFill,border:border,targetRadius:targetRadius,targetTextStyle:targetTextStyle,targetDotColor:targetDotColor,child:child!));
   }
 }
 
 class _CapsulePaintWidget extends SingleChildRenderObjectWidget {
   const _CapsulePaintWidget({required this.origin,required this.labelKey,required this.dotKey,
     required this.progress,required this.fill,required this.sourceFill,required this.border,
-    required this.targetRadius,required this.targetTextStyle,required super.child});
+    required this.targetRadius,required this.targetTextStyle,required this.targetDotColor,required super.child});
   final ProgressCapsuleOrigin origin;
   final GlobalKey labelKey,dotKey;
   final double progress,targetRadius;
   final Color fill,sourceFill,border;
+  final Color? targetDotColor;
   final TextStyle targetTextStyle;
   @override
   _CapsulePaint createRenderObject(BuildContext context)=>_CapsulePaint(this);
@@ -105,7 +108,8 @@ class _CapsulePaint extends RenderProxyBox {
       final endDot=measuredCapsuleRect(spec.dotKey);
       final point=Offset.lerp(dot.center,endDot?.center??end,p)!-target.topLeft+offset;
       final dotSize=dot.width+( (endDot?.width??dot.width)-dot.width)*p;
-      context.canvas.drawCircle(point,dotSize/2,Paint()..color=spec.origin.dotColor!.withValues(alpha:endDot==null?1-p:1));
+      final color=endDot==null?spec.origin.dotColor!.withValues(alpha:1-p):Color.lerp(spec.origin.dotColor,spec.targetDotColor??spec.origin.dotColor,p)!;
+      context.canvas.drawCircle(point,dotSize/2,Paint()..color=color);
     }
   }
 }

@@ -197,7 +197,7 @@
           <text class="sync-head__title">Progress Sync</text>
           <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
           <view class="sync-status-row">
-            <view class="sync-status-dot {{status === 'offline' || status === 'error' ? 'is-warn' : ''}}"></view>
+            <view id="sync-status-target" class="sync-status-dot {{status === 'offline' || status === 'error' ? 'is-warn' : ''}} {{capsuleDotVisible && capsuleStage!=='idle'?'is-flight':''}}"></view>
             <text class="sync-head__sub">{{statusLabel}}</text>
           </view>
         </view>
@@ -286,4 +286,7 @@
   <view wx:if="{{capsuleStage==='start'||capsuleStage==='opening'||capsuleStage==='closing'}}"
     class="sync-capsule-label-flight capsule-{{capsuleStage}}"
     style="left:{{capsuleLabelLeft}}px;top:{{capsuleLabelTop}}px;width:{{capsuleLabelWidth}}px;height:{{capsuleLabelHeight}}px;transform:{{capsuleLabelTransform}};">{{capsuleLabelText}}</view>
+  <view wx:if="{{capsuleDotVisible && (capsuleStage==='start'||capsuleStage==='opening'||capsuleStage==='closing')}}"
+    class="sync-capsule-dot-flight capsule-{{capsuleStage}} dot-{{capsuleDotStatus}} {{capsuleDotHasTarget?'has-target':''}} {{status==='offline'||status==='error'?'target-warn':''}}"
+    style="left:{{capsuleDotLeft}}px;top:{{capsuleDotTop}}px;width:{{capsuleDotWidth}}px;height:{{capsuleDotHeight}}px;transform:{{capsuleDotTransform}};"></view>
 </view>

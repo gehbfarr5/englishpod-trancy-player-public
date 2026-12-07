@@ -40,7 +40,7 @@ Component({
       query.exec(rects=>{
         const [surface,label,dot]=rects;
         const info=wx.getWindowInfo();
-        this.triggerEvent('completiontap',{origin:surface&&label?{surface,label,dot,text:this.data.completionText,width:info.windowWidth,height:info.windowHeight}:null});
+        this.triggerEvent('completiontap',{origin:surface&&label?{surface,label,dot,dotStatus:this.data.syncStatus,text:this.data.completionText,width:info.windowWidth,height:info.windowHeight}:null});
       });
     },
   },

@@ -677,7 +677,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
 
     final Widget sheetSurface=_canMorph?ProgressCapsuleMorph(animation:widget.routeAnimation,origin:widget.origin!,
       labelKey:_progressLabelKey,dotKey:_progressDotKey,fill:t.dialogBg,sourceFill:t.surfaceInset,border:t.dialogBorder,
-      targetRadius:isMobile?24:22,targetTextStyle:_progressStyle,child:rawSurface):rawSurface;
+      targetRadius:isMobile?24:22,targetTextStyle:_progressStyle,
+      targetDotColor:engine.status==SyncStatus.pendingOffline||engine.status==SyncStatus.error?t.warning:t.accent,
+      child:rawSurface):rawSurface;
 
     if (isMobile) {
       return AnimatedPadding(
