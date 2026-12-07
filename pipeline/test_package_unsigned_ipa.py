@@ -1,13 +1,28 @@
 import plistlib
 import stat
+import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
-from package_unsigned_ipa import APP_PREFIX, package, validate_app, verify_archive
+from package_unsigned_ipa import APP_PREFIX, main, package, validate_app, verify_archive
 from validate_ios_profile import BUNDLE_ID
 
 class UnsignedIpaTests(unittest.TestCase):
+    def test_cli_rejects_an_unchanged_release_before_creating_archive(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = self.make_app(root)
+            output = root / 'test.ipa'
+            versions = {'mobile': {'version': '1.0.3', 'build': 4}}
+            with patch.object(sys, 'argv', ['package_unsigned_ipa.py', '--app', str(app),
+                                           '--output', str(output), '--base-ref', 'previous']), \
+                 patch('package_unsigned_ipa.check_source_versions', return_value=versions), \
+                 patch('package_unsigned_ipa.read_git_baseline', return_value=versions):
+                self.assertEqual(main(), 1)
+            self.assertFalse(output.exists())
+
     def make_app(self, root):
         app = root / "Runner.app"
         app.mkdir()

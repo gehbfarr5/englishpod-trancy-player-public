@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 from validate_ios_profile import BUNDLE_ID
-from versioning import check as check_source_versions
+from versioning import ROOT, check as check_source_versions, check_release_newer, read_git_baseline
 
 APP_PREFIX = "Payload/Runner.app"
 
@@ -92,11 +92,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--base-ref", required=True, help="Git ref of the previous mobile release")
     args = parser.parse_args()
     try:
-        expected = check_source_versions()["mobile"]
+        versions = check_source_versions()
+        check_release_newer(versions, read_git_baseline(ROOT, args.base_ref), "mobile")
+        expected = versions["mobile"]
         bundle = package(args.app, args.output, expected)
-    except (OSError, ValueError, KeyError, plistlib.InvalidFile) as exc:
+    except (OSError, ValueError, KeyError, plistlib.InvalidFileException) as exc:
         print("Unsigned IPA packaging failed: " + type(exc).__name__, file=sys.stderr)
         return 1
     print("Unsigned IPA created, Bundle ID " + bundle + "; NOT INSTALLABLE UNTIL LOCALLY SIGNED")
