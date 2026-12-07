@@ -95,15 +95,18 @@ async function wait(p,pattern,timeout=10000){
   const labels=(await ax(p)).map(name).filter(Boolean).map(x=>x.replace(/[A-Z0-9]{4}-[A-Z0-9]{4}/g,'[test-code]')).slice(0,75);
   throw Error(p.label+' missing '+pattern+' labels='+JSON.stringify(labels));
 }
-async function click(p,pattern,index=0){
-  const matches=await wait(p,pattern);
-  const n=matches[index];
-  assert(n,'No matching node '+index);
+async function clickNode(p,n){
   try{await send('DOM.scrollIntoViewIfNeeded',{backendNodeId:n.backendDOMNodeId},p.s)}catch{}
   const {model}=await send('DOM.getBoxModel',{backendNodeId:n.backendDOMNodeId},p.s);
   const q=model.border,x=(q[0]+q[4])/2,y=(q[1]+q[5])/2;
   await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x,y},p.s);
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x,y},p.s);
+}
+async function click(p,pattern,index=0){
+  const matches=await wait(p,pattern);
+  const n=matches[index];
+  assert(n,'No matching node '+index);
+  await clickNode(p,n);
 }
 async function snap(p,label){
   const r=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false},p.s);
@@ -157,8 +160,10 @@ try{
     await snap(B,'08-code-entry-opening');
     await sleep(700);
     await snap(B,'09-code-entry-settled');
-    // Focus the real, segmented code field as a user would before typing.
-    await click(B,/^-$/);
+    // Focus the accessible text field, rather than the decorative separator.
+    const fields=(await ax(B)).filter(n=>n.role?.value==='textbox'&&n.backendDOMNodeId);
+    assert.equal(fields.length,1,'Expected one accessible pairing-code field');
+    await clickNode(B,fields[0]);
     await send('Input.insertText',{text:code.replace('-','')},B.s);
     await sleep(150);
     await click(B,/^Connect$/);

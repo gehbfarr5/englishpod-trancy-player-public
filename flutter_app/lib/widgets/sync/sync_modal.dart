@@ -1081,6 +1081,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
               Positioned.fill(
                 child: Opacity(
                   opacity: 0.0,
+                  // Keep the real input available to browser accessibility and
+                  // text input, while the segmented cells provide the visuals.
+                  alwaysIncludeSemantics: true,
                   child: TextField(
                     key: const ValueKey('sync_code_text_field'),
                     controller: _codeInputController,

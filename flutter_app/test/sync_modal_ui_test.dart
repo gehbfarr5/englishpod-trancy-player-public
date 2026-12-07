@@ -5,6 +5,7 @@ import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
 import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'sync_engine_test.dart' show FakeSyncApiClient;
@@ -19,6 +20,42 @@ Future<void> pumpShowcaseTransition(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('pairing code field receives focus after the animated transition', (tester) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1180, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final player = make();
+    final engine = SyncEngine(
+      apiClient: FakeSyncApiClient(), kvStore: InMemorySyncKeyValueStore(),
+      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1', platform: 'web',
+      defaultDeviceName: 'Test Browser',
+    );
+    await engine.initialize();
+    await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
+      webPlayer: player, initialPreference: AppThemePreference.dark, syncEngine: engine,
+    )));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
+    await pumpShowcaseTransition(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field')));
+    expect(field.focusNode?.hasFocus, isTrue);
+    expect(tester.getSemantics(find.descendant(
+        of: find.byKey(const ValueKey('sync_code_text_field')),
+        matching: find.byType(EditableText)))
+        .hasFlag(SemanticsFlag.isTextField), isTrue);
+    semantics.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets('M-QA5 initial sync pending retries progress, never claims again', (tester) async {
     tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(430,880);
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
@@ -179,6 +216,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('sync_paste_code_btn')),findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field')))
+          .focusNode?.hasFocus,
+      isTrue,
+      reason: 'The pairing field must receive keyboard focus when it opens.',
+    );
     await tester.enterText(
       find.byKey(const ValueKey('sync_code_text_field')),
       'k7m9p2xr',
