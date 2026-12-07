@@ -71,7 +71,7 @@ def check_release_newer(current, baseline, platform="all"):
         actual, previous = current["mobile"], baseline["mobile"]
         if (type(actual["build"]) is not int or type(previous["build"]) is not int
                 or actual["build"] <= previous["build"]
-                or parse_semver(actual["version"]) < parse_semver(previous["version"])):
+                or parse_semver(actual["version"]) <= parse_semver(previous["version"])):
             raise ValueError("mobile release version/build is not newer than the baseline")
     if platform in ("miniprogram", "all"):
         if parse_semver(current["miniprogram"]["version"]) <= parse_semver(baseline["miniprogram"]["version"]):

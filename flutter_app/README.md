@@ -7,7 +7,7 @@ Flutter 双端共享播放器，支持 Podcast / Dialogue 双音轨、同步字�
 - iOS Bundle ID：`com.jin.englishpod.trancyplayer`（Xcode Runner 工程；本地签名工具须核对最终值）。
 - Android applicationId：`com.englishpod.trancy.englishpod_trancy`，当前是测试 APK 的 debug key 签名配置。
 - Flutter 两端共用 `pubspec.yaml` 的 `version: 语义版本+构建号`。以根目录 `release/versions.json` 的一致性检查为准。
-- 生成新发布候选前，运行 `python3 pipeline/versioning.py check-release --base-ref origin/main --platform mobile`（基线应为上一发行版本的 Git 引用）；该检查会拒绝重复或倒退的构建号。未签名 IPA 打包时还会核对实际 Info.plist 与版本清单。
+- 生成新发布候选前，运行 `python3 pipeline/versioning.py check-release --base-ref origin/main --platform mobile`（基线应为上一发行版本的 Git 引用）；该检查要求面向用户的版本号和构建号均高于上一发行版。未签名 IPA 打包时还会核对实际 Info.plist 与版本清单。
 - 2026-10-17 已成功构建并安装的 iOS IPA 属于旧源码版本 `1.0.0+1`；仓库里的 `1.0.1+2` 是 **下一版待构建候选**。
 - Android 已成功构建完整资源 APK，**没有 Android 真机测试设备，不能声称通过真机验收**。
 

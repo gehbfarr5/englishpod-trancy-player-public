@@ -55,6 +55,8 @@ class SourceVersionTests(unittest.TestCase):
         check_release_newer(current, baseline, "mobile")
         with self.assertRaisesRegex(ValueError, "mobile release"):
             check_release_newer({**current, "mobile": {"version": "0.9.9", "build": 5}}, baseline, "mobile")
+        with self.assertRaisesRegex(ValueError, "mobile release"):
+            check_release_newer({**current, "mobile": {"version": "1.0.0", "build": 5}}, baseline, "mobile")
 
     def test_lock_bump_ignores_dependencies_sharing_the_version(self):
         # Regression: dependencies can share the root's exact version string
