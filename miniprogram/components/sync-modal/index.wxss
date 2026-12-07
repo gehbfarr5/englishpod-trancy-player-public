@@ -801,3 +801,15 @@
 }
 
 .sync-platform-mark--muted {background:var(--ep-text-passed);}
+
+/* M-QA2: return from the painted subview to its real entry, using FLIP.
+ * The original QR is never part of the returning surface. */
+.sync-qr-guide {display:flex;flex-direction:column;gap:4px;text-align:center;color:var(--ep-text-passed);font-size:11px;margin-top:8px;}
+@media(prefers-reduced-motion:no-preference){
+  .sync-return-measure {visibility:hidden;}
+  .sync-return-position {transform-origin:0 0;transition:none;position:relative;z-index:2;}
+  .sync-return-moving {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);position:relative;z-index:2;}
+}
+@media not all and (prefers-reduced-motion:no-preference){
+  .sync-return-measure,.sync-return-position,.sync-return-moving{transform:none!important;transition:none;}
+}

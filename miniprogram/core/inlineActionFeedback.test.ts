@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {MOTION,feedbackPhase} from './motionTokens';
-import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel,projectPairFeedback} from './syncPresentation';
+import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel,projectPairFeedback,invertSurface} from './syncPresentation';
 import {SyncEngineSnapshot} from './syncModels';
 const snapshot: SyncEngineSnapshot={linked:true,hasLinkedPeers:true,status:'synced',groupId:'g',deviceId:'a',deviceName:'A',lastSyncedSeq:1,lastSyncedAtMs:1,pendingCount:0,activeTicket:null,ticketStatus:null,lastClaimedDevice:null,errorMessage:'',errorCode:'',revokedNotice:false,remoteChecked:true,devices:[
  {deviceId:'a',deviceName:'A',platform:'wechat',createdAtMs:1,lastSeenAtMs:1,isCurrent:true},
@@ -42,4 +42,12 @@ test('M08 completion is a verified result, not a consumed ticket or clean cache'
  assert.equal(projectPairFeedback({...snapshot,pairOutcome:'unknownOutcome'}),'unknown');
  assert.equal(projectPairFeedback({...snapshot,pairOutcome:'alreadyConnected'}),'alreadyConnected');
  assert.equal(projectPairFeedback({...snapshot,pairOutcome:'syncPending'},true),'syncing');
+});
+test('M-QA2 reverse surface uses measured current geometry and rejects invalid targets',()=>{
+ const source={left:20,top:120,width:200,height:150};
+ const target={left:40,top:400,width:100,height:30};
+ assert.equal(invertSurface(source,target),'translate(-20px,-280px) scale(2,5)');
+ assert.equal(invertSurface(source,{...target,width:0}),null);
+ assert.equal(invertSurface({...source,top:NaN},target),null);
+ assert.equal(invertSurface(target,target),'translate(0px,0px) scale(1,1)');
 });

@@ -63,6 +63,10 @@
           {{ticketExpired ? 'Code expired' : 'Expires in ' + countdownText}}
         </text>
 
+        <view wx:if="{{qrReady}}" class="sync-qr-guide">
+          <text>On your other device, tap Progress and enter or scan this code.</text>
+          <text>Waiting for a device…</text>
+        </view>
         <view wx:if="{{qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
           <text class="sync-btn__text">{{ticketExpired ? 'Get a new code' : 'Try again'}}</text>
         </view>
@@ -173,10 +177,10 @@
         <text class="sync-showcase-title">Pick up where you left off.</text>
         <text class="sync-showcase-caption">Sync across devices. No account needed.</text>
       </view>
-      <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+      <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-      <view id="sync-input-entry-unlinked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+      <view id="sync-input-entry-unlinked" class="sync-subtle-link {{returnKind==='code'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='code'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
         <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
     </view>
@@ -259,10 +263,10 @@
         </view>
       </view>
 
-      <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+      <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-      <view id="sync-input-entry-linked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+      <view id="sync-input-entry-linked" class="sync-subtle-link {{returnKind==='code'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='code'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
         <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
     </view>

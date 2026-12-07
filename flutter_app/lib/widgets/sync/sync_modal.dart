@@ -969,6 +969,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                   if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
                 })
             else const SizedBox(height:14),
+            if(valid)...[
+              const SizedBox(height:8),
+              Text('On your other device, tap Progress and enter or scan this code.',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11.5)),
+              const SizedBox(height:4),
+              Text('Waiting for a device…',style:TextStyle(color:t.textSecondary,fontSize:11)),
+            ],
             if(!_qrRequestActive&&_qrSettled&&(!valid||expired))...[
               const SizedBox(height:12),
               _PrimaryButton(key:const ValueKey('sync_regenerate_code_btn'),label:expired?'Get a new code':'Try again',
@@ -1100,7 +1106,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   // ---------------------------------------------------------------------------
   Widget _buildLinkedHomeBody(SyncPaletteTokens t) {
     final engine = widget.engine;
-    final devices = engine.devices;
+    final devices = SyncPresentation.fromEngine(engine,canScanQr:_canScan).devices;
     _renderedDeviceIds=devices.map((d)=>d.deviceId).toList();
     final presentation = SyncPresentation.fromEngine(engine, canScanQr: _canScan);
     final freshness = presentation.freshness;

@@ -10,7 +10,7 @@
 
 import { generateQrMatrix } from '../../core/qrMatrix';
 import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
-import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon } from '../../core/syncPresentation';
+import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon, invertSurface } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
@@ -46,6 +46,8 @@ interface ModalRuntime {
   rowGeneration:number;
   capsuleGeneration:number;
   pairFlowGeneration:number;
+  returnGeneration:number;
+  returnTimer?:ReturnType<typeof setTimeout>;
   capsuleTimer?:ReturnType<typeof setTimeout>;
   rowTimer?:ReturnType<typeof setTimeout>;
   qrMorphTimer?: ReturnType<typeof setTimeout>;
@@ -60,7 +62,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,returnGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -170,6 +172,7 @@ Component({
     codeCells: buildCodeCells(''),
     codeReady: false,
     codeFocus: false,
+    returnKind:'',returnPhase:'idle',returnTransform:'none',
     inputMorph:false,inputTransform:'none',
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
@@ -246,6 +249,7 @@ Component({
 
     handleCloseCleanup(): void {
       this.resetCapsuleFlight();
+      this.resetReturnMorph();
       this.resetCopyFeedback();
       this.resetDeviceMenu();
       this.resetInputMorph();
@@ -273,7 +277,7 @@ Component({
     },
 
     applySnapshot(snap: SyncEngineSnapshot): void {
-      const devices = toDeviceViewModels(snap.devices);
+      const devices = toDeviceViewModels(projectSyncPresentation(snap,false).devices);
       const hasLinkedPeers = snap.hasLinkedPeers;
       let nextSubView: ModalSubView = this.data.subView;
 
@@ -396,6 +400,7 @@ Component({
     },
 
     onClose(): void {
+      this.resetReturnMorph();
       if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
       if(this.data.capsuleStage==='closing')return;
       const rt=getModalRuntime(this);
@@ -501,6 +506,7 @@ Component({
       const rt=getModalRuntime(this),generation=rt.qrGeneration;
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.qrGeneration||!this.data.visible)return;
+        this.resetReturnMorph();
         this.setData({subView:'qr',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
           qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',errorMessage:'',ticketExpired:false},()=>{
           if(!source)return;
@@ -537,11 +543,57 @@ Component({
       }).exec();
     },
 
+    resetReturnMorph():void {
+      const rt=getModalRuntime(this);
+      rt.returnGeneration++;
+      if(rt.returnTimer!==undefined)clearTimeout(rt.returnTimer);
+      rt.returnTimer=undefined;
+      if(this.data.returnPhase!=='idle')this.setData({returnKind:'',returnPhase:'idle',returnTransform:'none'});
+    },
+
     onCancelSubView(): void {
       if(this.data.busy&&!this.data.qrRequestActive)return;
-      syncService.clearError();
-      getModalRuntime(this).lastDrawnQrPayload='';
-      this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
+      const kind=this.data.subView;
+      if(kind!=='qr'&&kind!=='code')return;
+      const rt=getModalRuntime(this);
+      this.resetReturnMorph();
+      const generation=rt.returnGeneration;
+      const selector=kind==='qr'?'#sync-qr-target':'#sync-input-target';
+      const goHome=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
+        if(generation!==rt.returnGeneration||!this.data.visible||this.data.subView!==kind)return;
+        // Invalidate outgoing timers, clipboard and QR paint before returning.
+        this.resetQrMorph();
+        this.resetInputMorph();
+        this.resetCopyFeedback();
+        this.clearCountdownTimer();
+        syncService.clearError();
+        this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:'',
+          returnKind:source?kind:'',returnPhase:source?'measure':'idle',returnTransform:'none'},()=>{
+          if(!source||generation!==rt.returnGeneration)return;
+          const entry=kind==='qr'?'#sync-qr-entry-':'#sync-input-entry-';
+          const dest=entry+(this.data.hasLinkedPeers?'linked':'unlinked');
+          this.createSelectorQuery().select(dest).boundingClientRect(raw=>{
+            if(generation!==rt.returnGeneration||!this.data.visible||this.data.subView!=='home')return;
+            const target=Array.isArray(raw)?raw[0]:raw;
+            const transform=target?invertSurface(source,target):null;
+            if(!transform){this.resetReturnMorph();return;}
+            this.setData({returnPhase:'position',returnTransform:transform},()=>{
+              if(generation!==rt.returnGeneration)return;
+              rt.returnTimer=setTimeout(()=>{
+                if(generation!==rt.returnGeneration)return;
+                this.setData({returnPhase:'moving',returnTransform:'none'});
+                rt.returnTimer=setTimeout(()=>{
+                  if(generation===rt.returnGeneration)this.resetReturnMorph();
+                },480);
+              },20);
+            });
+          }).exec();
+        });
+      };
+      this.createSelectorQuery().select(selector).boundingClientRect(raw=>{
+        const rect=Array.isArray(raw)?raw[0]:raw;
+        goHome(rect&&rect.width&&rect.height?rect:undefined);
+      }).exec();
     },
 
     resetCopyFeedback(): void {
@@ -588,6 +640,7 @@ Component({
       const rt=getModalRuntime(this),generation=rt.inputGeneration;
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.inputGeneration||!this.data.visible)return;
+        this.resetReturnMorph();
         syncService.clearError();
         this.setData({subView:'code',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
           codeFocus:!source,errorMessage:'',inputMorph:Boolean(source),inputTransform:'none'},()=>{

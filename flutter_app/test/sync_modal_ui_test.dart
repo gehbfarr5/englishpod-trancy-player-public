@@ -218,7 +218,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sync_leave_group_btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('确认退出'));
+    await tester.tap(find.text('Disconnect').last);
     await tester.pumpAndSettle();
     expect(engine.isLinked, isFalse);
 

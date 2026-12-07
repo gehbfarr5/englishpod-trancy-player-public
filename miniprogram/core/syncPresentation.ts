@@ -83,3 +83,11 @@ export function projectPairFeedback(snapshot:SyncEngineSnapshot,active=false):Pa
     default:return active?'connecting':'none';
   }
 }
+
+/** M-QA2: invert a measured final rectangle to the current painted rectangle. */
+export interface MotionRect {left:number;top:number;width:number;height:number}
+export function invertSurface(source:MotionRect,target:MotionRect):string|null {
+  const values=[source.left,source.top,source.width,source.height,target.left,target.top,target.width,target.height];
+  if(!values.every(Number.isFinite)||source.width<=0||source.height<=0||target.width<=0||target.height<=0)return null;
+  return 'translate('+(source.left-target.left)+'px,'+(source.top-target.top)+'px) scale('+(source.width/target.width)+','+(source.height/target.height)+')';
+}
