@@ -10,6 +10,7 @@
 
 import { generateQrMatrix } from '../../core/qrMatrix';
 import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
+import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay } from '../../core/syncShowcase';
 import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon, invertSurface } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
@@ -51,6 +52,10 @@ interface ModalRuntime {
   pairCelebrated:boolean;
   scanGeneration:number;
   scanActive:boolean;
+  showcaseEpoch?:number;
+  showcaseTimer?:ReturnType<typeof setTimeout>;
+  showcaseElapsed?:number;
+  showcaseStartedAt?:number;
   returnGeneration:number;
   returnTimer?:ReturnType<typeof setTimeout>;
   capsuleTimer?:ReturnType<typeof setTimeout>;
@@ -169,7 +174,7 @@ Component({
     subView: 'home' as ModalSubView,
     showcaseForeground:true,pairCelebrate:false,
     pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
-    resultDevices:[] as DeviceViewModel[],showcasePlatforms:[{key:'web',label:'Web'},{key:'apple',label:'iPhone'},{key:'android',label:'Android'},{key:'harmonyos',label:'HarmonyOS'},{key:'miniprogram',label:'Mini Program'}],
+    resultDevices:[] as DeviceViewModel[],showcaseFrame:showcaseFrameAt(0),
     displayCode: '',
     qrPayload: '',
     qrSizePx: 148,
@@ -197,6 +202,7 @@ Component({
   },
 
   observers: {
+    'visible, showcaseForeground, subView, hasLinkedPeers'(){this.reconcileShowcase();},
     subView(next: ModalSubView) {
       const scan=getModalRuntime(this);scan.scanGeneration++;scan.scanActive=false;
       if (next !== 'qr') {this.resetCopyFeedback();this.resetQrMorph();}
@@ -226,6 +232,32 @@ Component({
   },
 
   methods: {
+    stopShowcase(reset=false):void{
+      const rt=getModalRuntime(this);
+      rt.showcaseEpoch=(rt.showcaseEpoch??0)+1;
+      if(rt.showcaseTimer!==undefined)clearTimeout(rt.showcaseTimer);
+      rt.showcaseTimer=undefined;
+      if(rt.showcaseStartedAt!==undefined)rt.showcaseElapsed=Math.max(0,Date.now()-rt.showcaseStartedAt)%C2_CYCLE_MS;
+      rt.showcaseStartedAt=undefined;
+      if(reset)rt.showcaseElapsed=0;
+    },
+
+    reconcileShowcase():void{
+      const rt=getModalRuntime(this);
+      const inIntro=this.data.visible&&this.data.subView==='home'&&!this.data.hasLinkedPeers;
+      if(!inIntro||!this.data.showcaseForeground){this.stopShowcase(!inIntro);return;}
+      if(rt.showcaseStartedAt!==undefined)return;
+      const epoch=(rt.showcaseEpoch??0)+1;rt.showcaseEpoch=epoch;
+      rt.showcaseStartedAt=Date.now()-(rt.showcaseElapsed??0);
+      const tick=()=>{
+        if(epoch!==rt.showcaseEpoch||rt.showcaseStartedAt===undefined||!this.data.visible||this.data.subView!=='home'||this.data.hasLinkedPeers||!this.data.showcaseForeground)return;
+        const elapsed=Math.max(0,Date.now()-rt.showcaseStartedAt)%C2_CYCLE_MS;
+        this.setData({showcaseFrame:showcaseFrameAt(elapsed)});
+        rt.showcaseTimer=setTimeout(tick,nextShowcaseDelay(elapsed));
+      };
+      tick();
+    },
+
     handleOpen(): void {
       const rt = getModalRuntime(this);
       rt.touchStartY = null;
@@ -263,6 +295,7 @@ Component({
     },
 
     handleCloseCleanup(): void {
+      this.stopShowcase(true);
       this.resetCapsuleFlight();
       this.resetReturnMorph();
       this.resetCopyFeedback();

@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay } from './syncShowcase';
 import assert from 'node:assert/strict';
 import {MOTION,feedbackPhase} from './motionTokens';
 import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel,projectPairFeedback,invertSurface} from './syncPresentation';
@@ -50,4 +51,20 @@ test('M-QA2 reverse surface uses measured current geometry and rejects invalid t
  assert.equal(invertSurface(source,{...target,width:0}),null);
  assert.equal(invertSurface({...source,top:NaN},target),null);
  assert.equal(invertSurface(target,target),'translate(0px,0px) scale(1,1)');
+});
+test('C2 three-card example updates in order and resets after 6.8s',()=>{
+ assert.equal(C2_CYCLE_MS,6800);
+ assert.deepEqual(showcaseFrameAt(0).cards.map(c=>c.label),['iPhone','Android','Web']);
+ assert.equal(showcaseFrameAt(649).expanded,false);
+ assert.equal(showcaseFrameAt(650).expanded,true);
+ assert.deepEqual(showcaseFrameAt(1450).cards.map(c=>c.percent),['35%','35%','72%']);
+ assert.deepEqual(showcaseFrameAt(2150).cards.map(c=>c.percent),['35%','72%','72%']);
+ assert.deepEqual(showcaseFrameAt(2700).cards.map(c=>c.percent),['72%','72%','72%']);
+ assert.equal(showcaseFrameAt(4000).status,'All devices in sync');
+ assert.equal(showcaseFrameAt(5700).expanded,false);
+ assert.deepEqual(showcaseFrameAt(6200).cards.map(c=>c.percent),['35%','35%','35%']);
+ assert.deepEqual(showcaseFrameAt(6800),showcaseFrameAt(0));
+ assert.equal(nextShowcaseDelay(0),650);
+ assert.equal(nextShowcaseDelay(650),800);
+ assert.equal(nextShowcaseDelay(6799),1);
 });

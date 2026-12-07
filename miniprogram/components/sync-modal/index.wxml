@@ -166,16 +166,26 @@
       </view>
 
       <view class="sync-showcase">
-        <text class="sync-showcase-caption">How sync works</text>
-        <view class="sync-showcase-stack {{visible && showcaseForeground?'is-visible':''}}">
-          <view wx:for="{{showcasePlatforms}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}}" style="top:{{index*23}}px;">
-            <view class="sync-platform-mark sync-platform-mark--{{item.key}}"></view>
-            <view class="sync-showcase-card-info"><text>{{item.label}}</text></view>
-            <text class="sync-showcase-count">{{completedCount}} / {{totalCount}}</text>
+        <text class="sync-showcase-caption">How sync works · Example</text>
+        <view class="sync-showcase-stage" aria-label="Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.">
+          <view class="sync-showcase-stack {{showcaseFrame.expanded?'is-expanded':''}}" aria-hidden="true">
+            <view wx:for="{{showcaseFrame.cards}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}} {{item.updated?'is-updated':''}}">
+              <view class="sync-showcase-card-top">
+                <view class="sync-platform-mark sync-platform-mark--{{item.key}} sync-showcase-mark"></view>
+                <text class="sync-showcase-card-info">{{item.label}}</text><text class="sync-showcase-check">✓</text>
+              </view>
+              <text class="sync-showcase-lesson">008 · A New Job</text>
+              <view class="sync-showcase-track"><view class="sync-showcase-fill"></view></view>
+              <view class="sync-showcase-meta sync-showcase-dynamic"><text>{{item.time}}</text><text>{{item.percent}}</text></view>
+              <view class="sync-showcase-meta sync-showcase-static"><text>05:46 / 08:00</text><text>72%</text></view>
+            </view>
           </view>
         </view>
+        <view class="sync-showcase-status" aria-hidden="true"><view class="sync-showcase-dot"></view>
+          <text class="sync-showcase-dynamic">{{showcaseFrame.status}}</text><text class="sync-showcase-static">All devices in sync</text>
+        </view>
         <text class="sync-showcase-title">Pick up where you left off.</text>
-        <text class="sync-showcase-caption">Sync across devices. No account needed.</text>
+        <text class="sync-showcase-caption sync-showcase-description">Sync your progress across devices.\nNo account needed.</text>
       </view>
       <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>

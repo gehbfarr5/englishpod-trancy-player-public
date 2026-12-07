@@ -81,7 +81,10 @@ void main() {
       expect(find.text('Progress Sync'), findsOneWidget);
       expect(find.text('Show pairing code'), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_showcase')),findsOneWidget);
-      for(final platform in ['Web','iPhone','Android','HarmonyOS','Mini Program']){expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text(platform)),findsOneWidget);}
+      for(final platform in ['iPhone','Android','Web']){expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text(platform)),findsOneWidget);}
+      expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('008 · A New Job')),findsNWidgets(3));
+      expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('HarmonyOS')),findsNothing);
+      expect(find.descendant(of:find.byKey(const ValueKey('sync_showcase')),matching:find.text('Mini Program')),findsNothing);
       expect(find.textContaining(' / '), findsWidgets);
       expect(find.text('Enter pairing code'), findsOneWidget);
 

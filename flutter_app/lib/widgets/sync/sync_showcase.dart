@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'sync_theme.dart';
 import '../../services/sync/sync_presentation.dart';
 
-const _platforms=['web','ios','android','harmonyos','wechat'];
-const _labels=['Web','iPhone','Android','HarmonyOS','Mini Program'];
+const _platforms=['ios','android','web'];
+const _labels=['iPhone','Android','Web'];
 
 /// Generic illustrative platform symbols, not device identities.
 /// The same marks are used for real devices in the separate result view.
@@ -48,66 +49,153 @@ class _PlatformPainter extends CustomPainter{
   bool shouldRepaint(covariant _PlatformPainter oldDelegate)=>oldDelegate.platform!=platform||oldDelegate.color!=color;
 }
 
-/// An explicitly illustrative, local-only demo. It does not start or report
-/// a sync request. The sample count is the real local course count.
+/// C2 local illustration timeline. No connection to SyncEngine or persisted progress.
+abstract final class SyncShowcaseC2 {
+  static const cycleMs=6800;
+  static const expandMs=650, collapseMs=5700, resetMs=6200;
+  static const updateMs=[2700,2150,1450];
+  static const curve=Cubic(.22,1,.36,1);
+  static const stageWidth=290.0,stageHeight=254.0,cardWidth=228.0,cardHeight=104.0;
+  static double ease(double value)=>curve.transform(value.clamp(0.0,1.0).toDouble());
+  static double expanded(double ms)=>ms<collapseMs?ease((ms-expandMs)/620):1-ease((ms-collapseMs)/620);
+  static bool updated(int index,double ms)=>ms>=updateMs[index]&&ms<resetMs;
+  static double progress(int index,double ms){
+    final v=ms<resetMs?ease((ms-updateMs[index])/620):1-ease((ms-resetMs)/600);
+    return .35+.37*v;
+  }
+  static double confirmed(int index,double ms)=>ms<resetMs?ease((ms-updateMs[index])/320):1-ease((ms-resetMs)/320);
+  static String status(double ms)=>ms>=2700&&ms<resetMs?'All devices in sync':ms>=1450&&ms<2700?'Progress syncing':'Progress across devices';
+  static Offset offset(int index,double ms)=>Offset.lerp(
+    const [Offset(-20,-35),Offset(0,-15),Offset(20,5)][index],
+    const [Offset(-25,-66),Offset(0,0),Offset(25,66)][index],expanded(ms))!;
+  static double scale(int index,double ms)=>[.91,.96,1.0][index]+(index==0?.01:0)*expanded(ms);
+}
+
+/// Exactly three illustrative cards. Actual progress is displayed by the
+/// parent header only, not copied into this demo or into real device status.
 class SyncShowcase extends StatefulWidget{
   const SyncShowcase({super.key,required this.tokens,required this.completedCount,required this.totalCount});
   final SyncPaletteTokens tokens;
+  // Kept for source compatibility. Neither value is used in this illustration.
   final int completedCount,totalCount;
   @override
   State<SyncShowcase> createState()=>_SyncShowcaseState();
 }
 class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderStateMixin,WidgetsBindingObserver{
-  late final AnimationController _motion=AnimationController(vsync:this,duration:const Duration(milliseconds:1600));
-  bool _enabled=false,_foreground=true;
+  late final AnimationController _motion=AnimationController(vsync:this,duration:const Duration(milliseconds:SyncShowcaseC2.cycleMs));
+  bool _enabled=false,_foreground=true,_reduced=false;
   Timer? _pause;
+  int _epoch=0;
+  double get _ms=>_motion.value*SyncShowcaseC2.cycleMs;
   @override
-  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);}
+  void initState(){super.initState();WidgetsBinding.instance.addObserver(this);
+    final state=WidgetsBinding.instance.lifecycleState;_foreground=state==null||state==AppLifecycleState.resumed;}
   @override
-  void didChangeDependencies(){super.didChangeDependencies();final next=!MediaQuery.disableAnimationsOf(context)&&TickerMode.of(context);
-    if(next!=_enabled){_enabled=next;_schedule();}}
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state){_foreground=state==AppLifecycleState.resumed;_schedule();}
-  void _schedule(){
-    _pause?.cancel();_motion.stop();
-    if(!_enabled||!_foreground){_motion.value=0;return;}
-    _motion.forward(from:0).whenCompleteOrCancel((){
-      if(mounted&&_enabled&&_foreground&&_motion.value==1)_pause=Timer(const Duration(milliseconds:2200),_schedule);
-    });
+  void didChangeDependencies(){
+    super.didChangeDependencies();
+    final reduced=MediaQuery.disableAnimationsOf(context);
+    final enabled=!reduced&&TickerMode.of(context);
+    if(enabled==_enabled&&reduced==_reduced)return;
+    _enabled=enabled;_reduced=reduced;_schedule();
   }
   @override
-  void dispose(){WidgetsBinding.instance.removeObserver(this);_pause?.cancel();_motion.dispose();super.dispose();}
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    final next=state==AppLifecycleState.resumed;
+    if(next==_foreground)return;
+    _foreground=next;_schedule();
+  }
+  void _schedule(){
+    final epoch=++_epoch;
+    _pause?.cancel();_pause=null;_motion.stop();
+    if(_reduced){_motion.value=4000/SyncShowcaseC2.cycleMs;return;}
+    if(!_enabled||!_foreground)return;
+    _advance(epoch);
+  }
+  void _advance(int epoch){
+    if(!mounted||epoch!=_epoch||!_enabled||!_foreground)return;
+    var ms=_ms.round();
+    if(ms>=SyncShowcaseC2.cycleMs){_motion.value=0;ms=0;}
+    // Stop the ticker in the two still holds; the cycle remains 6.8 seconds.
+    final holdEnd=ms<650?650:ms>=3320&&ms<5700?5700:null;
+    if(holdEnd!=null){
+      _pause=Timer(Duration(milliseconds:holdEnd-ms),(){
+        if(!mounted||epoch!=_epoch)return;
+        _motion.value=holdEnd/SyncShowcaseC2.cycleMs;_advance(epoch);
+      });return;
+    }
+    final end=ms<3320?3320:SyncShowcaseC2.cycleMs;
+    _motion.animateTo(end/SyncShowcaseC2.cycleMs,duration:Duration(milliseconds:end-ms),curve:Curves.linear)
+      .whenCompleteOrCancel((){if(mounted&&epoch==_epoch&&_ms.round()==end)_advance(epoch);});
+  }
+  @override
+  void dispose(){_epoch++;WidgetsBinding.instance.removeObserver(this);_pause?.cancel();_motion.dispose();super.dispose();}
   @override
   Widget build(BuildContext context){
     final t=widget.tokens;
-    return Container(key:const ValueKey('sync_showcase'),padding:const EdgeInsets.fromLTRB(12,10,12,10),
+    final media=MediaQuery.of(context);
+    return Container(key:const ValueKey('sync_showcase'),padding:const EdgeInsets.fromLTRB(12,10,12,15),
       decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(16),border:Border.all(color:t.border)),
       child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Text('How sync works',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w700)),
-        SizedBox(height:132,child:LayoutBuilder(builder:(ctx,c){
-          final width=(c.maxWidth-38).clamp(100.0,250.0).toDouble();
-          return AnimatedBuilder(animation:_motion,builder:(ctx,_){
-            final pulse=math.sin(math.pi*_motion.value);
-            // Expose each card's leading icon and name at rest, not just its border.
-            return Stack(alignment:Alignment.topCenter,children:[
-              for(var i=0;i<5;i++)
-                Transform.translate(offset:Offset((i-2)*4*pulse,i*23.0),
-                  child:Container(key:ValueKey('showcase-platform-$i'),width:width,height:38,
-                    padding:const EdgeInsets.symmetric(horizontal:10),
-                    decoration:BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(11),border:Border.all(color:t.border)),
-                    child:Row(children:[
-                      Align(alignment:Alignment.topCenter,child:Padding(padding:const EdgeInsets.only(top:3),child:SyncPlatformMark(_platforms[i],color:t.accent,size:16))),
-                      const SizedBox(width:8),
-                      Expanded(child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.only(top:5),child:Text(_labels[i],maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:11,fontWeight:FontWeight.w700))))),
-                      Align(alignment:Alignment.topCenter,child:Padding(padding:const EdgeInsets.only(top:5),child:Text('${widget.completedCount} / ${widget.totalCount}',style:TextStyle(color:t.textSecondary,fontSize:10)))),
-                    ]),
-                  )),
-            ]);
-          });
-        })),
-        Text('Pick up where you left off.',style:TextStyle(color:t.textPrimary,fontSize:12,fontWeight:FontWeight.w700)),
-        Text('Sync across devices. No account needed.',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11)),
+        Text('How sync works · Example',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w600)),
+        Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.',
+          child:ExcludeSemantics(child:LayoutBuilder(builder:(ctx,c){
+            final available=math.max(90.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-250);
+            final scale=math.min(1.0,math.min(c.maxWidth/SyncShowcaseC2.stageWidth,available/SyncShowcaseC2.stageHeight));
+            return SizedBox(key:const ValueKey('showcase-c2-stage'),
+              width:SyncShowcaseC2.stageWidth*scale,height:SyncShowcaseC2.stageHeight*scale,
+              child:FittedBox(fit:BoxFit.contain,child:SizedBox(width:SyncShowcaseC2.stageWidth,height:SyncShowcaseC2.stageHeight,
+                child:AnimatedBuilder(animation:_motion,builder:(ctx,_){
+                  final ms=_ms;
+                  return Stack(alignment:Alignment.center,clipBehavior:Clip.hardEdge,children:[
+                    for(var i=0;i<3;i++) Transform.translate(
+                      offset:SyncShowcaseC2.offset(i,ms)+const Offset(0,-5),
+                      child:Transform.scale(scale:SyncShowcaseC2.scale(i,ms),child:_courseCard(i,ms,t)),
+                    ),
+                  ]);
+                }),
+              )));
+          }))),
+        ExcludeSemantics(child:AnimatedBuilder(animation:_motion,builder:(ctx,_)=>SizedBox(height:25,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          Container(width:5,height:5,decoration:BoxDecoration(shape:BoxShape.circle,color:t.accent)),
+          const SizedBox(width:5),
+          Text(SyncShowcaseC2.status(_ms),style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.accent)),
+        ])))),
+        const SizedBox(height:3),
+        Text('Pick up where you left off.',style:TextStyle(color:t.textPrimary,fontSize:14,fontWeight:FontWeight.w800)),
+        const SizedBox(height:5),
+        Text('Sync your progress across devices.\nNo account needed.',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11,height:1.6)),
       ]));
+  }
+  Widget _courseCard(int i,double ms,SyncPaletteTokens t){
+    final check=SyncShowcaseC2.confirmed(i,ms),updated=SyncShowcaseC2.updated(i,ms);
+    return Container(key:ValueKey('showcase-platform-$i'),width:SyncShowcaseC2.cardWidth,height:SyncShowcaseC2.cardHeight,
+      padding:const EdgeInsets.symmetric(horizontal:12,vertical:10),
+      decoration:BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(15),
+        border:Border.all(color:Color.lerp(t.border,t.accent,check)!),
+        boxShadow:[BoxShadow(color:Colors.black.withValues(alpha:t.isDark?.35:.09),blurRadius:15,offset:const Offset(0,5))]),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          SyncPlatformMark(_platforms[i],color:t.textSecondary,size:15),const SizedBox(width:6),
+          Expanded(child:Text(_labels[i],style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.textSecondary))),
+          Opacity(opacity:check,child:Transform.scale(scale:_reduced?1:.6+.4*check,child:Container(width:17,height:17,
+            decoration:BoxDecoration(shape:BoxShape.circle,color:t.accentSoft),
+            child:Icon(Icons.check_rounded,color:t.accent,size:11)))),
+        ]),
+        const SizedBox(height:5),
+        Text('008 · A New Job',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:13,fontWeight:FontWeight.w700,color:t.textPrimary,height:1.15)),
+        const SizedBox(height:9),
+        SizedBox(height:4,child:ClipRRect(borderRadius:BorderRadius.circular(3),child:Stack(fit:StackFit.expand,children:[
+          ColoredBox(color:t.folderBackFill),
+          Transform.scale(scaleX:SyncShowcaseC2.progress(i,ms),alignment:Alignment.centerLeft,child:DecoratedBox(
+            decoration:BoxDecoration(color:t.accent,borderRadius:BorderRadius.circular(3)))),
+        ]))),
+        const SizedBox(height:6),
+        Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
+          Text(updated?'05:46 / 08:00':'02:48 / 08:00',style:TextStyle(fontSize:9.5,color:t.textSecondary,fontFeatures:const [FontFeature.tabularFigures()])),
+          Text(updated?'72%':'35%',style:TextStyle(fontSize:9.5,color:t.textSecondary,fontFeatures:const [FontFeature.tabularFigures()])),
+        ]),
+      ]),
+    );
   }
 }
 
