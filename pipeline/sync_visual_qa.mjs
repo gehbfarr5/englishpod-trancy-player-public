@@ -157,6 +157,8 @@ try{
     await snap(B,'08-code-entry-opening');
     await sleep(700);
     await snap(B,'09-code-entry-settled');
+    // Focus the real, segmented code field as a user would before typing.
+    await click(B,/^-$/);
     await send('Input.insertText',{text:code.replace('-','')},B.s);
     await sleep(150);
     await click(B,/^Connect$/);
