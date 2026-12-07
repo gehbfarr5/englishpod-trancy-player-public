@@ -20,7 +20,7 @@ EP_SYNC_API_BASE = os.environ.get(
     'EP_SYNC_API_BASE',
     'https://43.155.232.185:8888/api/sync/v1',
 ).strip()
-STAGE_DIR = Path('/tmp/englishpod-harmony-web')
+STAGE_DIR = Path(os.environ.get('HARMONY_STAGE_DIR', '/tmp/englishpod-harmony-web')).resolve()
 OUTPUT_DIR = HARMONY_DIR / 'entry' / 'src' / 'main' / 'resources' / 'rawfile' / 'flutter_web'
 FLUTTER_BIN = Path(os.environ.get('FLUTTER_BIN', '/Users/jin/development/flutter/bin/flutter'))
 
