@@ -320,6 +320,7 @@ void main() {
     tester.view.physicalSize = const Size(773, 380);
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.takeException(),isNull);
+    expect(tester.getSize(find.byKey(const ValueKey('showcase-c2-stage'))).height,greaterThanOrEqualTo(199));
     await tester.ensureVisible(find.byKey(const ValueKey('sync_generate_code_btn')));
     await tester.pump(const Duration(milliseconds: 250));
     expect(tester.takeException(),isNull);

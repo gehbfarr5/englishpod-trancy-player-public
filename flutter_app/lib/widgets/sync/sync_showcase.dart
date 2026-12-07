@@ -158,7 +158,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
         Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.',
           child:ExcludeSemantics(child:LayoutBuilder(builder:(ctx,c){
             // Reserve room for the surrounding modal, caption and actions.
-            final available=math.max(90.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-410);
+            final available=math.max(200.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-410);
             final scale=math.min(1.0,math.min(c.maxWidth/SyncShowcaseC2.stageWidth,available/SyncShowcaseC2.stageHeight));
             return SizedBox(key:const ValueKey('showcase-c2-stage'),
               width:SyncShowcaseC2.stageWidth*scale,height:SyncShowcaseC2.stageHeight*scale,
