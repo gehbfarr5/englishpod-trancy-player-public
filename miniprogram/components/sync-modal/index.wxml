@@ -123,6 +123,27 @@
       </view>
     </view>
 
+    <view wx:elif="{{subView==='result'}}" class="sync-panel sync-pair-result">
+      <view class="sync-head"><text class="sync-head__title">Progress Sync</text></view>
+      <view class="sync-result-mark sync-result-mark--{{pairFeedback}}">
+        <view wx:if="{{pairFeedback==='completed'||pairFeedback==='alreadyConnected'}}" class="sync-result-check"></view>
+        <text wx:else class="sync-result-symbol">{{pairFeedback==='pending'||pairFeedback==='unknown'||pairFeedback==='disconnected'?'!':'↻'}}</text>
+      </view>
+      <text class="sync-result-title" aria-live="polite">{{pairResultTitle}}</text>
+      <text class="sync-result-description">{{pairResultDescription}}</text>
+      <view wx:if="{{resultDevices.length}}" class="sync-result-devices">
+        <view wx:for="{{resultDevices}}" wx:key="deviceId" class="sync-result-device">
+          <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}}"></view>
+          <text class="sync-result-device-name">{{item.deviceName}}</text>
+          <text wx:if="{{item.isCurrent}}" class="sync-result-device-meta">This device</text>
+        </view>
+        <text wx:if="{{deviceCount>2}}" class="sync-result-device-meta">{{deviceCount}} connected devices</text>
+      </view>
+      <view wx:if="{{pairCanRetry}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairRetry" aria-role="button"><text class="sync-btn__text">Try again</text></view>
+      <view wx:if="{{pairCanDone}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairDone" aria-role="button"><text class="sync-btn__text">Done</text></view>
+      <view wx:if="{{!pairCanDone}}" class="sync-subtle-link" bindtap="onClose"><text class="sync-subtle-link__text">Close</text></view>
+    </view>
+
     <!-- 视图 3：未配对首页（含单机展码未扫） -->
     <view wx:elif="{{!hasLinkedPeers}}" class="sync-panel">
       <view
@@ -140,6 +161,18 @@
         </view>
       </view>
 
+      <view class="sync-showcase">
+        <text class="sync-showcase-caption">How sync works</text>
+        <view class="sync-showcase-stack {{visible?'is-visible':''}}">
+          <view wx:for="{{showcasePlatforms}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}}" style="top:{{index*8}}px;">
+            <view class="sync-platform-mark sync-platform-mark--{{item.key}}"></view>
+            <view class="sync-showcase-card-info"><text>{{item.label}}</text><text class="sync-showcase-count">{{completedCount}} / {{totalCount}} Done</text></view>
+            <text class="sync-showcase-check">✓</text>
+          </view>
+        </view>
+        <text class="sync-showcase-title">Pick up where you left off.</text>
+        <text class="sync-showcase-caption">Sync across devices. No account needed.</text>
+      </view>
       <view class="sync-dual-grid">
         <view class="sync-dir-tile is-primary" hover-class="sync-btn--hover" bindtap="onScanQr">
           <view class="sync-dir-tile__ico is-primary">

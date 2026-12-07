@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {MOTION,feedbackPhase} from './motionTokens';
-import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel} from './syncPresentation';
+import {copyablePairingCode,manualSyncSucceeded,manualSyncStatusLabel,projectPairFeedback} from './syncPresentation';
 import {SyncEngineSnapshot} from './syncModels';
 const snapshot: SyncEngineSnapshot={linked:true,hasLinkedPeers:true,status:'synced',groupId:'g',deviceId:'a',deviceName:'A',lastSyncedSeq:1,lastSyncedAtMs:1,pendingCount:0,activeTicket:null,ticketStatus:null,lastClaimedDevice:null,errorMessage:'',errorCode:'',revokedNotice:false,remoteChecked:true,devices:[
  {deviceId:'a',deviceName:'A',platform:'wechat',createdAtMs:1,lastSeenAtMs:1,isCurrent:true},
@@ -30,4 +30,16 @@ test('M02 copy rejects stale, expired, unverified and consumed tickets',()=>{
  assert.equal(copyablePairingCode({...ready,ticketVerified:false},ticket.displayCode),null);
  assert.equal(copyablePairingCode({...ready,pairingRemainingMs:0},ticket.displayCode),null);
  assert.equal(copyablePairingCode({...ready,ticketStatus:'consumed'},ticket.displayCode),null);
+});
+
+test('M08 completion is a verified result, not a consumed ticket or clean cache',()=>{
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'connected'}),'syncing');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'completed',remoteChecked:false}),'pending');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'completed',pendingCount:1}),'pending');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'completed'}),'completed');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'completed',linked:false}),'disconnected');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'completed',revokedNotice:true}),'disconnected');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'unknownOutcome'}),'unknown');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'alreadyConnected'}),'alreadyConnected');
+ assert.equal(projectPairFeedback({...snapshot,pairOutcome:'syncPending'},true),'syncing');
 });

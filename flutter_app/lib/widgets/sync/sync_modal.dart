@@ -17,11 +17,12 @@ import '../motion/progress_capsule_morph.dart';
 import '../motion/motion_tokens.dart';
 import 'package:flutter/physics.dart';
 import 'sync_qr_code.dart';
+import 'sync_showcase.dart';
 import 'sync_theme.dart';
 
 typedef QrScannerCallback = Future<String?> Function(BuildContext context);
 
-enum _ModalViewMode { home, showCode, enterCode }
+enum _ModalViewMode { home, showCode, enterCode, result }
 
 Future<void> showProgressSyncModal({
   required BuildContext context,
@@ -86,6 +87,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   final _qrMorphKey = GlobalKey<PairingSurfaceMorphState>();
   bool _qrSettled = false;
   bool _qrRequestActive = false;
+  bool _pairFlowActive=false;
+  int _pairFlowEpoch=0;
   String? _qrVerifiedCode;
   String? _confirmRemovalId;
   int _deviceRowRevision=0;
@@ -112,6 +115,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   @override
   void initState() {
     super.initState();
+    if(widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome)_mode=_ModalViewMode.result;
     widget.engine.addListener(_onEngineChanged);
     if (widget.engine.isLinked && widget.engine.isConfigured) {
       unawaited(widget.engine.refreshDevices().catchError((_) {}));
@@ -120,6 +124,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
 
   @override
   void dispose() {
+    _pairFlowEpoch++;
     widget.engine.removeListener(_onEngineChanged);
     _codeInputController.dispose();
     _codeFocusNode.dispose();
@@ -139,13 +144,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     final st = widget.engine.lastPairingStatus;
     if (_mode == _ModalViewMode.showCode && st?.status == 'consumed') {
       setState(() {
-        _mode = _ModalViewMode.home;
-        _ticketExpired = false;
-        _bannerNotice = st?.claimedDeviceName != null
-            ? 'Device connected: ${st!.claimedDeviceName}'
-            : 'Device connected.';
+        _mode = _ModalViewMode.result;
+        _ticketExpired=false;
+        _qrVerifiedCode=null;
+        _bannerNotice=null;
       });
       return;
+    }
+    if(_mode==_ModalViewMode.showCode&&widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome){
+      setState(()=>_mode=_ModalViewMode.result);return;
     }
     if (_mode == _ModalViewMode.showCode && st?.status == 'expired') {
       if (!_ticketExpired) {
@@ -245,44 +252,135 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     setState(()=>_localError=null);
   }
 
+  PairFeedback get _feedback=>projectPairFeedback(widget.engine.pairOutcome,
+    linked:widget.engine.isLinked,
+    verified:widget.engine.remoteChecked&&widget.engine.pendingCount==0&&widget.engine.status==SyncStatus.synced,
+    active:_pairFlowActive||widget.engine.pairCommandActive||widget.engine.manualSyncActive,
+    revoked:widget.engine.status==SyncStatus.revoked);
+
+  Future<bool> _confirmMerge() async{
+    if(!mounted)return false;
+    return await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('Merge devices?'),
+      content:const Text("All connected devices will share their learning progress. This can't be undone automatically."),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),
+        TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Merge')),
+      ],
+    ))??false;
+  }
+
   Future<void> _submitPairingInput(String raw) async {
     if(_busy)return;
+    final previous=_mode;
+    final epoch=++_pairFlowEpoch;
     _pasteEpoch++;
-    setState(() {
-      _busy = true;
-      _localError = null;
-      _bannerNotice = null;
+    _codeFocusNode.unfocus();
+    setState((){
+      _busy=true;_pairFlowActive=true;_mode=_ModalViewMode.result;
+      _localError=null;_bannerNotice=null;
     });
-    try {
-      await widget.engine.claimPairingCode(raw, confirmMerge: () async {
-        if (!mounted) return false;
-        return await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Merge devices?'),
-            content: const Text("All connected devices will share their learning progress. This can't be undone automatically."),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Merge')),
-            ],
-          ),
-        ) ?? false;
-      });
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _mode = _ModalViewMode.home;
-        _codeInputController.clear();
-        _bannerNotice =
-            widget.engine.statusMessage ?? '已加入同步组，多端进度已合并';
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _localError = widget.engine.errorMessage;
+    try{
+      await widget.engine.claimPairingCode(raw,confirmMerge:_confirmMerge);
+      if(!mounted||epoch!=_pairFlowEpoch)return;
+      setState((){_busy=false;_pairFlowActive=false;_codeInputController.clear();});
+      if(_feedback==PairFeedback.none)setState(()=>_mode=previous);
+    }catch(_){
+      if(!mounted||epoch!=_pairFlowEpoch)return;
+      setState((){
+        _busy=false;_pairFlowActive=false;
+        if(_feedback==PairFeedback.none)_mode=previous;
+        _localError=widget.engine.errorMessage;
       });
     }
+  }
+
+  void _finishPairResult(){
+    final phase=_feedback;
+    if(_busy||phase==PairFeedback.connecting||phase==PairFeedback.syncing||phase==PairFeedback.unknown)return;
+    setState((){_mode=_ModalViewMode.home;_localError=null;_bannerNotice=null;_codeInputController.clear();});
+    widget.engine.acknowledgePairOutcome();
+  }
+
+  Future<void> _retryPairResult()async{
+    if(_busy)return;
+    final recover=_feedback==PairFeedback.unknown;
+    final epoch=++_pairFlowEpoch;
+    setState((){_busy=true;_pairFlowActive=true;_localError=null;});
+    try{
+      if(recover){
+        await widget.engine.recoverPendingPairing();
+        if(!mounted||epoch!=_pairFlowEpoch)return;
+        if(widget.engine.pairOutcome==SyncPairOutcome.none){
+          final ticket=widget.engine.activeTicket;
+          final verified=widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
+          setState((){
+            if(ticket!=null&&verified){_mode=_ModalViewMode.showCode;_qrSettled=true;_ticketExpired=false;_qrVerifiedCode=ticket.code;}
+            else{_mode=_ModalViewMode.home;}
+          });
+        }
+      }else{
+        await widget.engine.manualSyncNow();
+      }
+    }catch(_){
+      if(mounted&&epoch==_pairFlowEpoch)setState(()=>_localError=widget.engine.errorMessage??'Try again.');
+    }finally{
+      if(mounted&&epoch==_pairFlowEpoch)setState((){_busy=false;_pairFlowActive=false;});
+    }
+  }
+
+  Widget _buildPairResult(SyncPaletteTokens t){
+    final phase=_feedback;
+    final title=switch(phase){
+      PairFeedback.completed=>"You're all set.",
+      PairFeedback.alreadyConnected=>'Already connected.',
+      PairFeedback.pending=>'Device connected.',
+      PairFeedback.unknown=>'Connection not confirmed.',
+      PairFeedback.disconnected=>'Device disconnected.',
+      PairFeedback.syncing=>'Syncing your progress…',
+      _=>'Connecting…',
+    };
+    final description=switch(phase){
+      PairFeedback.completed=>'Your progress now syncs automatically.',
+      PairFeedback.alreadyConnected=>'This device is already in your sync group.',
+      PairFeedback.pending=>'Progress sync is pending. You can try again.',
+      PairFeedback.unknown=>'Recover the original request before pairing again.',
+      PairFeedback.disconnected=>'Your local progress is preserved.',
+      PairFeedback.syncing=>'Your device is connected. Checking learning progress.',
+      _=>'Checking the pairing request.',
+    };
+    final canDone=phase==PairFeedback.completed||phase==PairFeedback.alreadyConnected||phase==PairFeedback.pending||phase==PairFeedback.disconnected;
+    final retry=phase==PairFeedback.pending||phase==PairFeedback.unknown;
+    final devices=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).devices;
+    return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Row(children:[
+        Expanded(child:Text('Progress Sync',style:TextStyle(color:t.textPrimary,fontSize:16.5,fontWeight:FontWeight.w800))),
+        _buildWebCloseButton(t),
+      ]),
+      const SizedBox(height:12),
+      Center(child:PairCompletionMark(phase:phase,tokens:t)),
+      const SizedBox(height:10),
+      Semantics(liveRegion:true,child:Text(title,key:const ValueKey('sync_pair_result_title'),textAlign:TextAlign.center,
+        style:TextStyle(fontSize:17,fontWeight:FontWeight.w800,color:t.textPrimary))),
+      const SizedBox(height:4),
+      Text(description,textAlign:TextAlign.center,style:TextStyle(fontSize:12,color:t.textSecondary)),
+      if(widget.engine.isLinked&&phase!=PairFeedback.unknown&&phase!=PairFeedback.connecting&&devices.isNotEmpty)...[
+        const SizedBox(height:12),
+        for(final dev in devices.take(2))Padding(padding:const EdgeInsets.only(bottom:5),child:Row(children:[
+          SyncPlatformMark(dev.platform,color:t.accent),const SizedBox(width:8),
+          Expanded(child:Text(dev.deviceName,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:12))),
+          if(dev.isCurrent)Text('This device',style:TextStyle(color:t.textMuted,fontSize:10)),
+        ])),
+        if(devices.length>2)Text('${devices.length} connected devices',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11)),
+      ],
+      if(_localError!=null)...[const SizedBox(height:8),_buildBanners(t)],
+      const SizedBox(height:12),
+      if(retry)_PrimaryButton(key:const ValueKey('sync_pair_retry_btn'),label:'Try again',icon:Icons.refresh_rounded,
+        tokens:t,loading:_busy,onPressed:_busy?null:_retryPairResult),
+      if(canDone)_PrimaryButton(key:const ValueKey('sync_pair_done_btn'),label:'Done',icon:Icons.check_rounded,
+        tokens:t,onPressed:_busy?null:_finishPairResult),
+      if(!canDone)TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Close')),
+    ]);
   }
 
   Future<bool> _handleSyncNow() async {
@@ -497,14 +595,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
-    if (!widget.isMobileSheet || _busy) return;
+    if (!widget.isMobileSheet || (_busy&&!_pairFlowActive&&!_qrRequestActive)) return;
     _dragSpring.stop();
     final next = (_dragOffset.value + details.delta.dy).clamp(0.0, 420.0);
     _dragOffset.value = next;
   }
 
   void _handleDragEnd(DragEndDetails details) {
-    if (!widget.isMobileSheet || _busy) return;
+    if (!widget.isMobileSheet || (_busy&&!_pairFlowActive&&!_qrRequestActive)) return;
     final velocity = details.primaryVelocity ?? 0.0;
     if (_dragOffset.value > 68.0 || velocity > 550.0) {
       Navigator.of(context).pop();
@@ -526,6 +624,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     final Widget body = switch (_mode) {
       _ModalViewMode.showCode => _buildShowCodeBody(t),
       _ModalViewMode.enterCode => _buildEnterCodeBody(t),
+      _ModalViewMode.result => _buildPairResult(t),
       _ModalViewMode.home => engine.hasLinkedPeers
           ? _buildLinkedHomeBody(t)
           : _buildUnlinkedHomeBody(t),
@@ -792,6 +891,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         ),
         const SizedBox(height: 14),
         _buildBanners(t),
+        SyncShowcase(tokens:t,completedCount:widget.completedCount,totalCount:widget.totalCount),
+        const SizedBox(height:12),
         Row(
           children: [
             Expanded(

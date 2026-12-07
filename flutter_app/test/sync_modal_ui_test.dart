@@ -49,6 +49,7 @@ void main() {
 
       expect(find.text('多端进度同步'), findsOneWidget);
       expect(find.text('展示二维码'), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync_showcase')),findsOneWidget);
       expect(find.textContaining(' / '), findsWidgets);
       expect(find.text('输入配对码'), findsOneWidget);
 
@@ -151,6 +152,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(engine.hasLinkedPeers, isTrue);
+    expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
+    expect(find.text("You're all set."),findsOneWidget);
+    expect(find.text('我的设备 (2)'),findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
     expect(find.text('我的设备 (2)'), findsOneWidget);
     expect(find.text('iPhone 17'), findsOneWidget);
     expect(find.text('查看二维码'), findsOneWidget);
@@ -322,6 +327,8 @@ void main() {
 
     expect(engine.hasLinkedPeers, isTrue);
     expect(api.claimCalls, 1);
+    expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sync_linked_scan_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_add_device_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
@@ -357,6 +364,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.claimCalls, 2);
     expect(api.lastClaimBearerToken, 'tok-b');
+    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
     expect(find.text('我的设备 (3)'), findsOneWidget);
 
     // Dismiss mobile sheet by tapping blank backdrop above it.

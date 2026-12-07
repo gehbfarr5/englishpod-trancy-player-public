@@ -77,3 +77,21 @@ class SyncPresentation {
     );
   }
 }
+
+/// M08: UI result is a projection of the current pairing operation, never
+/// inferred from ticket consumption, a timer or a clean cached queue.
+enum PairFeedback { none, connecting, syncing, completed, pending, alreadyConnected, unknown, disconnected }
+
+PairFeedback projectPairFeedback(SyncPairOutcome outcome,{
+  required bool linked,required bool verified,required bool active,required bool revoked,
+}){
+  if(revoked)return PairFeedback.disconnected;
+  return switch(outcome){
+    SyncPairOutcome.unknownOutcome=>PairFeedback.unknown,
+    SyncPairOutcome.connected=>linked?PairFeedback.syncing:PairFeedback.disconnected,
+    SyncPairOutcome.completed=>!linked?PairFeedback.disconnected:verified?PairFeedback.completed:PairFeedback.pending,
+    SyncPairOutcome.alreadyConnected=>!linked?PairFeedback.disconnected:verified?PairFeedback.alreadyConnected:PairFeedback.pending,
+    SyncPairOutcome.syncPending=>linked?(active?PairFeedback.syncing:PairFeedback.pending):PairFeedback.disconnected,
+    SyncPairOutcome.none=>active?PairFeedback.connecting:PairFeedback.none,
+  };
+}

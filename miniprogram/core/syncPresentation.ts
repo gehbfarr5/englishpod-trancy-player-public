@@ -67,3 +67,19 @@ export function copyablePairingCode(snapshot: SyncEngineSnapshot, visibleCode: s
   const ticket = projectSyncPresentation(snapshot, false).actionableTicket;
   return ticket && visibleCode && ticket.displayCode === visibleCode ? ticket.displayCode : null;
 }
+
+/** M08 result projection; a successful connection is not a successful sync. */
+export type PairFeedback='none'|'connecting'|'syncing'|'completed'|'pending'|'alreadyConnected'|'unknown'|'disconnected';
+export function projectPairFeedback(snapshot:SyncEngineSnapshot,active=false):PairFeedback{
+  if(snapshot.revokedNotice)return 'disconnected';
+  const outcome=snapshot.pairOutcome??'none';
+  const verified=snapshot.linked&&snapshot.remoteChecked===true&&snapshot.pendingCount===0&&snapshot.status==='synced';
+  switch(outcome){
+    case 'unknownOutcome':return 'unknown';
+    case 'connected':return snapshot.linked?'syncing':'disconnected';
+    case 'completed':return !snapshot.linked?'disconnected':verified?'completed':'pending';
+    case 'alreadyConnected':return !snapshot.linked?'disconnected':verified?'alreadyConnected':'pending';
+    case 'syncPending':return snapshot.linked?(active?'syncing':'pending'):'disconnected';
+    default:return active?'connecting':'none';
+  }
+}

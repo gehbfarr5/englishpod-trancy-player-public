@@ -10,7 +10,7 @@
 
 import { generateQrMatrix } from '../../core/qrMatrix';
 import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
-import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation } from '../../core/syncPresentation';
+import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon } from '../../core/syncPresentation';
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
@@ -24,11 +24,12 @@ interface DeviceViewModel {
   readonly deviceName: string;
   readonly platformLabel: string;
   readonly isWeb: boolean;
+  readonly platformMark:string;
   readonly lastSeenLabel: string;
   readonly isCurrent: boolean;
 }
 
-type ModalSubView = 'home' | 'qr' | 'code';
+type ModalSubView = 'home' | 'qr' | 'code' | 'result';
 
 interface ModalRuntime {
   unsubscribeSync?: () => void;
@@ -44,6 +45,7 @@ interface ModalRuntime {
   qrGeneration: number;
   rowGeneration:number;
   capsuleGeneration:number;
+  pairFlowGeneration:number;
   capsuleTimer?:ReturnType<typeof setTimeout>;
   rowTimer?:ReturnType<typeof setTimeout>;
   qrMorphTimer?: ReturnType<typeof setTimeout>;
@@ -58,7 +60,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -113,7 +115,7 @@ function toDeviceViewModels(devices: readonly SyncDeviceSummary[]): DeviceViewMo
       deviceId: d.deviceId,
       deviceName: d.deviceName,
       platformLabel: isWeb ? '网页端' : '移动设备',
-      isWeb,
+      isWeb,platformMark:syncPlatformIcon(d.platform),
       lastSeenLabel: formatRelativeTime(d.lastSeenAtMs),
       isCurrent: d.isCurrent,
     };
@@ -155,6 +157,8 @@ Component({
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
     subView: 'home' as ModalSubView,
+    pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
+    resultDevices:[] as DeviceViewModel[],showcasePlatforms:[{key:'web',label:'Web'},{key:'apple',label:'iPhone'},{key:'android',label:'Android'},{key:'harmonyos',label:'HarmonyOS'},{key:'miniprogram',label:'Mini Program'}],
     displayCode: '',
     qrPayload: '',
     qrSizePx: 148,
@@ -215,7 +219,8 @@ Component({
       });
 
       this.setData({
-        subView: 'home',
+        subView:syncService.getSnapshot().pairOutcome==='unknownOutcome'?'result':'home',
+        pairFlowActive:false,pairFeedback:'none',
         codeInput: '',
         codeCells: buildCodeCells(''),
         codeReady: false,
@@ -247,6 +252,7 @@ Component({
       if(this.data.confirmRemovalId)this.setData({confirmRemovalId:''});
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
+      rt.pairFlowGeneration++;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
@@ -269,15 +275,7 @@ Component({
       const hasLinkedPeers = snap.hasLinkedPeers;
       let nextSubView: ModalSubView = this.data.subView;
 
-      if (snap.ticketStatus === 'consumed' && nextSubView === 'qr') {
-        nextSubView = 'home';
-        wx.showToast({
-          title: snap.lastClaimedDevice?.deviceName
-            ? `已连接 ${snap.lastClaimedDevice.deviceName}`
-            : 'Device connected.',
-          icon: 'success',
-        });
-      }
+      if(nextSubView==='qr'&&(snap.ticketStatus==='consumed'||snap.pairOutcome==='unknownOutcome'))nextSubView='result';
 
       const remaining=snap.pairingRemainingMs??0;
       const ticketExpired = snap.ticketStatus==='expired'||(Boolean(snap.activeTicket)&&remaining<=0);
@@ -297,6 +295,7 @@ Component({
         ticketExpired,
       };
 
+      if(nextSubView==='result')Object.assign(patch,this.pairResultPatch(snap));
       const ready=nextSubView==='qr'&&this.data.qrSettled&&!this.data.qrRequestActive&&Boolean(ticket)&&snap.activeTicket?.code===this.data.qrVerifiedCode;
       patch.qrReady=ready;
       patch.displayCode=ready&&ticket?ticket.displayCode:'';
@@ -395,7 +394,7 @@ Component({
     },
 
     onClose(): void {
-      if(this.data.busy&&!this.data.qrRequestActive)return;
+      if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
       if(this.data.capsuleStage==='closing')return;
       const rt=getModalRuntime(this);
       if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
@@ -413,7 +412,7 @@ Component({
     // -------------------------------------------------------------- 下滑关闭手势
 
     onSheetTouchStart(event: WechatMiniprogram.TouchEvent): void {
-      if (this.data.busy) return;
+      if (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive) return;
       const touch = event.touches && event.touches[0];
       if (!touch) return;
       const rt = getModalRuntime(this);
@@ -423,7 +422,7 @@ Component({
 
     onSheetTouchMove(event: WechatMiniprogram.TouchEvent): void {
       const rt = getModalRuntime(this);
-      if (rt.touchStartY === null || this.data.busy) return;
+      if (rt.touchStartY === null || (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive)) return;
       const touch = event.touches && event.touches[0];
       if (!touch) return;
       const dy = Math.max(0, Math.round(touch.clientY - rt.touchStartY));
@@ -655,38 +654,63 @@ Component({
       void this.performPlanAClaim(code);
     },
 
-    async performPlanAClaim(normalizedCode: string): Promise<void> {
-      const wasMultiLinked = this.data.hasLinkedPeers;
-      this.setData({ busy: true, errorMessage: '' });
-      try {
-        const ok = await syncService.claimPairingCode(normalizedCode, () => new Promise<boolean>((resolve) => {
-          wx.showModal({
-            title: 'Merge devices?',
-            content: "All connected devices will share their learning progress. This can't be undone automatically.",
-            confirmText: 'Merge',
-            cancelText: 'Cancel',
-            success: (res) => resolve(Boolean(res.confirm)),
-            fail: () => resolve(false),
-          });
+    pairResultPatch(snap:SyncEngineSnapshot):Record<string,unknown>{
+      const phase=projectPairFeedback(snap,this.data.pairFlowActive||Boolean(snap.pairingBusy));
+      const titles:Record<PairFeedback,string>={none:'Connecting…',connecting:'Connecting…',syncing:'Syncing your progress…',completed:"You're all set.",pending:'Device connected.',alreadyConnected:'Already connected.',unknown:'Connection not confirmed.',disconnected:'Device disconnected.'};
+      const descriptions:Record<PairFeedback,string>={none:'Checking the pairing request.',connecting:'Checking the pairing request.',syncing:'Your device is connected. Checking learning progress.',completed:'Your progress now syncs automatically.',pending:'Progress sync is pending. You can try again.',alreadyConnected:'This device is already in your sync group.',unknown:'Recover the original request before pairing again.',disconnected:'Your local progress is preserved.'};
+      const visibleDevices=snap.linked&&phase!=='unknown'&&phase!=='connecting'&&phase!=='none'?projectSyncPresentation(snap,false).devices.slice(0,2):[];
+      return {pairFeedback:phase,pairResultTitle:titles[phase],pairResultDescription:descriptions[phase],
+        pairCanDone:['completed','alreadyConnected','pending','disconnected'].includes(phase),
+        pairCanRetry:phase==='pending'||phase==='unknown',resultDevices:toDeviceViewModels(visibleDevices)};
+    },
+
+    async performPlanAClaim(normalizedCode:string):Promise<void>{
+      if(this.data.busy||!this.data.visible)return;
+      const previous=this.data.subView,rt=getModalRuntime(this),generation=++rt.pairFlowGeneration;
+      this.setData({busy:true,pairFlowActive:true,subView:'result',pairFeedback:'connecting',pairResultTitle:'Connecting…',
+        pairResultDescription:'Checking the pairing request.',pairCanDone:false,pairCanRetry:false,resultDevices:[],errorMessage:'',codeFocus:false});
+      try{
+        await syncService.claimPairingCode(normalizedCode,()=>new Promise<boolean>(resolve=>{
+          if(generation!==rt.pairFlowGeneration||!this.data.visible){resolve(false);return;}
+          wx.showModal({title:'Merge devices?',content:"All connected devices will share their learning progress. This can't be undone automatically.",
+            confirmText:'Merge',cancelText:'Cancel',success:res=>resolve(Boolean(res.confirm)),fail:()=>resolve(false)});
         }));
-        if (!ok && syncService.getSnapshot().pairOutcome === 'syncPending') {
-          this.setData({ subView: 'home', errorMessage: 'Device connected. Sync pending.' });
+      }catch(_){
+        // The engine retains its typed result and recovery journal.
+      }finally{
+        if(generation===rt.pairFlowGeneration&&this.data.visible){
+          const snap=syncService.getSnapshot();
+          const phase=projectPairFeedback(snap);
+          this.setData({busy:false,pairFlowActive:false,subView:phase==='none'?previous:'result',
+            errorMessage:snap.errorMessage,...this.pairResultPatch(snap)},()=>{
+              if(this.data.subView==='result')this.applySnapshot(syncService.getSnapshot());
+            });
         }
-        if (ok) {
-          this.setData({
-            subView: 'home',
-            codeInput: '',
-            codeCells: buildCodeCells(''),
-            codeReady: false,
-            codeFocus: false,
-          });
-          wx.showToast({
-            title: wasMultiLinked ? '已智能合组并同步' : '已加入同步组',
-            icon: 'success',
-          });
+      }
+    },
+
+    onPairDone():void{
+      if(this.data.busy||!this.data.pairCanDone)return;
+      this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
+      syncService.acknowledgePairOutcome();
+    },
+
+    async onPairRetry():Promise<void>{
+      if(this.data.busy||!this.data.pairCanRetry)return;
+      const rt=getModalRuntime(this),generation=++rt.pairFlowGeneration,recover=this.data.pairFeedback==='unknown';
+      this.setData({busy:true,pairFlowActive:true,errorMessage:''});
+      try{
+        if(recover)await syncService.recoverPendingPairing();
+        else await syncService.syncNow();
+        if(generation!==rt.pairFlowGeneration||!this.data.visible)return;
+        const snap=syncService.getSnapshot(),ticket=projectSyncPresentation(snap,false).actionableTicket;
+        if(recover&&snap.pairOutcome==='none'){
+          if(ticket&&snap.activeTicket)this.setData({subView:'qr',qrSettled:true,qrVerifiedCode:snap.activeTicket.code,qrRequestActive:false});
+          else this.setData({subView:'home'});
         }
-      } finally {
-        this.setData({ busy: false });
+      }catch(_){if(generation===rt.pairFlowGeneration&&this.data.visible)this.setData({errorMessage:'Try again.'});}
+      finally{
+        if(generation===rt.pairFlowGeneration&&this.data.visible)this.setData({busy:false,pairFlowActive:false},()=>this.applySnapshot(syncService.getSnapshot()));
       }
     },
 
