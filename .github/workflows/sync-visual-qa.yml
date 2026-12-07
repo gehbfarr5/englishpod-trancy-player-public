@@ -6,6 +6,7 @@ on:
       - ".github/workflows/sync-visual-qa.yml"
       - "flutter_app/lib/widgets/sync/**"
       - "flutter_app/lib/widgets/motion/**"
+      - "pipeline/sync_visual_qa.mjs"
 
 permissions:
   contents: read
@@ -35,6 +36,9 @@ jobs:
         with:
           go-version-file: sync_server/go.mod
           cache-dependency-path: sync_server/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Stage synthetic-only lessons
         env:
           EP_NATIVE_TEST_WORKSPACE: "1"
@@ -43,7 +47,7 @@ jobs:
         working-directory: flutter_app
         run: |
           flutter pub get
-          flutter build web --release --dart-define=EP_SYNC_API_BASE=http://127.0.0.1:8787/api/sync/v1
+          flutter build web --release --no-web-resources-cdn --dart-define=EP_SYNC_API_BASE=http://127.0.0.1:8787/api/sync/v1
       - name: Compile candidate server
         working-directory: sync_server
         env:
@@ -66,3 +70,17 @@ jobs:
           path: /tmp/ep-sync-vqa.tar.gz
           retention-days: 3
           if-no-files-found: error
+
+      - name: Exercise compiled client in hosted Chrome (loopback only)
+        env:
+          EP_VQA_BUNDLE: /tmp/ep-sync-vqa
+          EP_VQA_EVIDENCE: /tmp/ep-sync-vqa-evidence
+        run: node pipeline/sync_visual_qa.mjs
+      - name: Preserve real-browser screenshots and assertions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-vqa-browser-evidence
+          path: /tmp/ep-sync-vqa-evidence/
+          retention-days: 3
+          if-no-files-found: warn
