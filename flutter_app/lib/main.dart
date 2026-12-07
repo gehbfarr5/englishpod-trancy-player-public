@@ -5405,6 +5405,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }finally{
       _syncProgressPillKey.currentState?.setMorphActive(false);
       _syncModalOpening=false;
+      if(mounted)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&!_syncModalOpening)_syncProgressPillKey.currentState?.restoreFocus();});
     }
   }
 

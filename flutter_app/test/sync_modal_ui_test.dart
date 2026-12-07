@@ -11,6 +11,37 @@ import 'sync_engine_test.dart' show FakeSyncApiClient;
 import 'tesla_contract_test.dart' show FakeAudio, make;
 
 void main() {
+  testWidgets('M-QA5 initial sync pending retries progress, never claims again', (tester) async {
+    tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(430,880);
+    addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+    final player=make(),api=FakeSyncApiClient();
+    final engine=SyncEngine(apiClient:api,kvStore:InMemorySyncKeyValueStore(),
+      bridge:WebContractSyncBridge(player,preloadRemoteLastOpened:false),
+      baseUrl:'https://sync.example.test/api/sync/v1',platform:'web',defaultDeviceName:'Browser');
+    await engine.initialize();
+    await tester.pumpWidget(MaterialApp(builder:(ctx,child)=>MediaQuery(
+      data:MediaQuery.of(ctx).copyWith(disableAnimations:true),child:child!),
+      home:ImmersivePlayerScreen(webPlayer:player,initialPreference:AppThemePreference.light,syncEngine:engine)));
+    await tester.pump(const Duration(seconds:3));await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')),'K7M9P2XR');
+    await tester.pump();
+    api.nextPullResult=SyncPullResponse(serverTimeMs:api.serverTimeMs,serverSeq:api.serverSeq,hasMore:true,lessons:const []);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
+    expect(api.claimCalls,1);
+    expect(find.text('Device connected.'),findsOneWidget);
+    expect(find.text("You're all set."),findsNothing);
+    api.nextPullResult=null;
+    await tester.tap(find.byKey(const ValueKey('sync_pair_retry_btn')));await tester.pumpAndSettle();
+    expect(api.claimCalls,1);
+    expect(find.text("You're all set."),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
+    expect(find.text('Devices (2)'),findsOneWidget);
+    expect(tester.widget<TextButton>(find.byKey(const ValueKey('sync_linked_enter_code_btn'))).focusNode?.hasFocus,isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());engine.dispose();
+  });
+
   for (final pref in [AppThemePreference.dark, AppThemePreference.light]) {
     testWidgets('top-right Done pill opens compact sync modal & solo QR does not lock out pairing (${pref.name})', (tester) async {
       tester.view.devicePixelRatio = 1.0;

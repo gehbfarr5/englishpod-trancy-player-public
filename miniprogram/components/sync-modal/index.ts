@@ -49,6 +49,8 @@ interface ModalRuntime {
   capsuleStartedAt?:number;
   pairFlowGeneration:number;
   pairCelebrated:boolean;
+  scanGeneration:number;
+  scanActive:boolean;
   returnGeneration:number;
   returnTimer?:ReturnType<typeof setTimeout>;
   capsuleTimer?:ReturnType<typeof setTimeout>;
@@ -65,7 +67,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,returnGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false,returnGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -196,6 +198,7 @@ Component({
 
   observers: {
     subView(next: ModalSubView) {
+      const scan=getModalRuntime(this);scan.scanGeneration++;scan.scanActive=false;
       if (next !== 'qr') {this.resetCopyFeedback();this.resetQrMorph();}
       if (next !== 'code') this.resetInputMorph();
       if (next !== 'home') {
@@ -271,6 +274,7 @@ Component({
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       rt.pairFlowGeneration++;
+      rt.scanGeneration++;rt.scanActive=false;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
@@ -433,6 +437,7 @@ Component({
       if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
       if(this.data.capsuleStage==='closing')return;
       const rt=getModalRuntime(this);
+      rt.scanGeneration++;rt.scanActive=false;
       if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
       const generation=++rt.capsuleGeneration;
       const stage=this.data.capsuleStage;
@@ -501,11 +506,17 @@ Component({
     // -------------------------------------------------------------- 扫码/展码/输码
 
     onScanQr(): void {
-      if (this.data.busy) return;
+      const rt=getModalRuntime(this);
+      if(this.data.busy||rt.scanActive||!this.data.visible||!this.data.canScan)return;
+      const generation=++rt.scanGeneration,source=this.data.subView;
+      rt.scanActive=true;
+      const current=()=>generation===rt.scanGeneration&&this.data.visible&&this.data.subView===source&&this.data.capsuleStage!=='closing';
       wx.scanCode({
         onlyFromCamera: false,
         scanType: ['qrCode'],
         success: (res) => {
+          if(!current())return;
+          rt.scanActive=false;
           const code = normalizePairingCode(res.result || '');
           if (!code) {
             this.setData({ errorMessage: 'Invalid pairing QR code.' });
@@ -514,17 +525,17 @@ Component({
           void this.performPlanAClaim(code);
         },
         fail: (err) => {
+          if(!current())return;
+          rt.scanActive=false;
           const msg = typeof err?.errMsg === 'string' ? err.errMsg : '';
           if (msg.includes('cancel')) return;
           if (msg.includes('auth deny') || msg.includes('authorize')) {
-            this.onShowCodeInput();
-            this.setData({
-              errorMessage: 'Camera access denied. Enter the pairing code instead.',
-            });
+            if(source==='code')this.setData({errorMessage:'Camera access denied. Enter the pairing code instead.',codeFocus:true});
+            else this.onShowCodeInput(undefined,'Camera access denied. Enter the pairing code instead.');
             return;
           }
-          this.onShowCodeInput();
-          this.setData({ errorMessage: 'Camera unavailable. Enter the pairing code instead.' });
+          if(source==='code')this.setData({errorMessage:'Camera unavailable. Enter the pairing code instead.',codeFocus:true});
+          else this.onShowCodeInput(undefined,'Camera unavailable. Enter the pairing code instead.');
         },
       });
     },
@@ -674,7 +685,7 @@ Component({
       if(this.data.inputMorph)this.setData({inputMorph:false,inputTransform:'none'});
     },
 
-    onShowCodeInput(event?:WechatMiniprogram.TouchEvent): void {
+    onShowCodeInput(event?:WechatMiniprogram.TouchEvent,notice=''): void {
       if(this.data.busy||!this.data.visible||this.data.subView==='code')return;
       this.resetInputMorph();
       const rt=getModalRuntime(this),generation=rt.inputGeneration;
@@ -683,7 +694,7 @@ Component({
         this.resetReturnMorph();
         syncService.clearError();
         this.setData({subView:'code',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
-          codeFocus:!source,errorMessage:'',inputMorph:Boolean(source),inputTransform:'none'},()=>{
+          codeFocus:!source,errorMessage:notice,inputMorph:Boolean(source),inputTransform:'none'},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-input-target').boundingClientRect(raw=>{
             if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code')return;

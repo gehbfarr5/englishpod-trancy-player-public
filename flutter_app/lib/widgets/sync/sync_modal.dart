@@ -85,6 +85,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   final FocusNode _codeFocusNode = FocusNode();
   final _resultFocus=FocusNode(debugLabel:'Pairing result');
   final _entryFocus=FocusNode(debugLabel:'Pairing entry');
+  final _qrEntryFocus=FocusNode(debugLabel:'Show pairing code');
+  final _qrTitleFocus=FocusNode(debugLabel:'Pairing code');
+  int _scanEpoch=0;
+  bool _scanActive=false;
   void _focusAfterFrame(FocusNode node,_ModalViewMode mode){
     WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&_mode==mode&&node.context!=null)node.requestFocus();});
   }
@@ -135,6 +139,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     _codeFocusNode.dispose();
     _resultFocus.dispose();
     _entryFocus.dispose();
+    _qrEntryFocus.dispose();
+    _qrTitleFocus.dispose();
+    _scanEpoch++;
     _dragSpring.dispose();
     _dragOffset.dispose();
     super.dispose();
@@ -209,23 +216,29 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   }
 
   Future<void> _handleScanQr() async {
-    final scanner = widget.onScanQr;
-    if (scanner == null) {
-      _enterManualCodeMode();
-      return;
+    if(_busy||_scanActive)return;
+    final scanner=widget.onScanQr;
+    if(scanner==null){_enterManualCodeMode();return;}
+    final epoch=++_scanEpoch,source=_mode;
+    _scanActive=true;
+    setState((){_localError=null;_bannerNotice=null;});
+    try{
+      final scanned=await scanner(context);
+      if(!mounted||epoch!=_scanEpoch||_mode!=source||ModalRoute.of(context)?.isCurrent!=true)return;
+      if(scanned==null||scanned.trim().isEmpty)return;
+      if(normalizePairingCode(scanned)==null){setState(()=>_localError='Invalid pairing QR code.');return;}
+      await _submitPairingInput(scanned);
+    }catch(_){
+      if(mounted&&epoch==_scanEpoch&&_mode==source)setState(()=>_localError='Camera unavailable. Enter the pairing code instead.');
+    }finally{
+      if(mounted&&epoch==_scanEpoch)_scanActive=false;
     }
-    setState(() {
-      _localError = null;
-      _bannerNotice = null;
-    });
-    final scanned = await scanner(context);
-    if (!mounted || scanned == null || scanned.trim().isEmpty) return;
-    await _submitPairingInput(scanned);
   }
 
   void _enterManualCodeMode() {
     if(_busy||_mode==_ModalViewMode.enterCode)return;
     _inputMorphKey.currentState?.capture();
+    _scanEpoch++;_scanActive=false;
     _pasteEpoch++;
     _codeInputController.clear();
     setState(() {
@@ -813,12 +826,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             onTap: _busy && !_qrRequestActive
                 ? null
                 : () {
-                    if (_mode == _ModalViewMode.showCode) { _qrMorphKey.currentState?.capture(); _qrSettled = false; }
+                    final wasQr=_mode==_ModalViewMode.showCode;
+                    _scanEpoch++;_scanActive=false;
+                    if (wasQr) { _qrMorphKey.currentState?.capture(); _qrSettled = false; }
                     if(_mode==_ModalViewMode.enterCode){_inputMorphKey.currentState?.capture();_pasteEpoch++;_codeFocusNode.unfocus();}
                     setState(() {
                       _mode = _ModalViewMode.home;
                       _localError = null;
                     });
+                    _focusAfterFrame(wasQr?_qrEntryFocus:_entryFocus,_ModalViewMode.home);
                   },
             borderRadius: BorderRadius.circular(999),
             child: Container(
@@ -842,7 +858,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
+            child: Focus(focusNode:_mode==_ModalViewMode.showCode?_qrTitleFocus:null,child:Semantics(header:true,child:Text(
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -852,7 +868,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                 letterSpacing: -0.2,
                 color: t.textPrimary,
               ),
-            ),
+            ))),
           ),
           if (!widget.isMobileSheet) ...[
             const SizedBox(width: 8),
@@ -911,8 +927,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
 
   Widget _pairingActions(SyncPaletteTokens t,{required bool linked,required bool enabled}){
     return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      _qrSurface(_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
-        label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null),target:false),
+      _qrSurface(Focus(focusNode:_qrEntryFocus,onKeyEvent:(node,event){
+        if(enabled&&event is KeyDownEvent&&(event.logicalKey==LogicalKeyboardKey.enter||event.logicalKey==LogicalKeyboardKey.space)){
+          unawaited(_handleGenerateCode());return KeyEventResult.handled;
+        }return KeyEventResult.ignored;
+      },child:_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
+        label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null)),target:false),
       const SizedBox(height:4),
       _inputSurface(TextButton(focusNode:_entryFocus,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
         onPressed:enabled?_enterManualCodeMode:null,
@@ -930,7 +950,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     return PairingSurfaceMorph(key:_qrMorphKey,stage:target?'qr':'entry',
       surface:t.cardFill,border:t.border,desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
       onSettled:target?(){
-        if(mounted&&_mode==_ModalViewMode.showCode)setState(()=>_qrSettled=true);
+        if(mounted&&_mode==_ModalViewMode.showCode){setState(()=>_qrSettled=true);_focusAfterFrame(_qrTitleFocus,_ModalViewMode.showCode);}
       }:null,child:child);
   }
 

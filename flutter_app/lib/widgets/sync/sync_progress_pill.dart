@@ -31,6 +31,9 @@ class SyncProgressPillState extends State<SyncProgressPill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
   bool _pressed = false;
+  final _focus=FocusNode(debugLabel:'Progress sync');
+  bool _showFocus=false;
+  void restoreFocus(){if(mounted&&_focus.context!=null)_focus.requestFocus();}
   bool _morphActive=false;
   final _surfaceKey=GlobalKey(),_labelKey=GlobalKey(),_dotKey=GlobalKey();
   String get _label => '${widget.completedCount} / ${widget.totalCount} Done';
@@ -76,6 +79,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
 
   @override
   void dispose() {
+    _focus.dispose();
     _pulseCtrl.dispose();
     super.dispose();
   }
@@ -104,13 +108,19 @@ class SyncProgressPillState extends State<SyncProgressPill>
       button: true,
       label:
           'Progress sync, ${widget.completedCount} of ${widget.totalCount} done',
-      child: GestureDetector(
+      onTap:_morphActive?null:widget.onTap,
+      child: FocusableActionDetector(
+        focusNode:_focus,enabled:!_morphActive,
+        onShowFocusHighlight:(value){if(mounted)setState(()=>_showFocus=value);},
+        actions:<Type,Action<Intent>>{ActivateIntent:CallbackAction<ActivateIntent>(onInvoke:(_){widget.onTap();return null;})},
+        child: GestureDetector(
         key: const ValueKey('top_right_progress_sync_pill'),
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => setState(() => _pressed = true),
         onTapCancel: () => setState(() => _pressed = false),
         onTapUp: (_) => setState(() => _pressed = false),
-        onTap: widget.onTap,
+        onTap: _morphActive?null:widget.onTap,
+        excludeFromSemantics:true,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
           child: Center(
@@ -127,7 +137,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
                 decoration: BoxDecoration(
                   color: t.surfaceInset,
                   borderRadius: BorderRadius.circular(9999),
-                  border: Border.all(color: t.border),
+                  border: Border.all(color: _showFocus?t.accent:t.border),
                 ),
                 child: OpticalCapsuleContent(
                   height: 28,
@@ -157,7 +167,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
