@@ -52,7 +52,7 @@ class _PlatformPainter extends CustomPainter{
 /// C2 local illustration timeline. No connection to SyncEngine or persisted progress.
 abstract final class SyncShowcaseC2 {
   static const cycleMs=6800;
-  static const expandMs=650, collapseMs=5700, resetMs=6200;
+  static const expandMs=650, collapseMs=5700, resetMs=collapseMs;
   static const updateMs=[2700,2150,1450];
   static const curve=Cubic(.22,1,.36,1);
   static const stageWidth=290.0,stageHeight=254.0,cardWidth=228.0,cardHeight=104.0;
@@ -67,7 +67,7 @@ abstract final class SyncShowcaseC2 {
   static double expanded(double ms)=>ms<collapseMs?ease((ms-expandMs)/620):1-ease((ms-collapseMs)/620);
   static bool updated(int index,double ms)=>ms>=updateMs[index]&&ms<resetMs;
   static double progress(int index,double ms){
-    final v=ms<resetMs?ease((ms-updateMs[index])/620):1-ease((ms-resetMs)/600);
+    final v=ms<resetMs?ease((ms-updateMs[index])/620):1-ease((ms-resetMs)/620);
     return .35+.37*v;
   }
   static double confirmed(int index,double ms)=>ms<resetMs?ease((ms-updateMs[index])/320):1-ease((ms-resetMs)/320);

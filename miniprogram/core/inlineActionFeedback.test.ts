@@ -62,10 +62,14 @@ test('C2 three-card example updates in order and resets after 6.8s',()=>{
  assert.deepEqual(showcaseFrameAt(2700).cards.map(c=>c.percent),['72%','72%','72%']);
  assert.equal(showcaseFrameAt(4000).status,'All devices in sync');
  assert.equal(showcaseFrameAt(5700).expanded,false);
+ assert.deepEqual(showcaseFrameAt(5699).cards.map(c=>c.percent),['72%','72%','72%']);
+ assert.deepEqual(showcaseFrameAt(5700).cards.map(c=>c.percent),['35%','35%','35%']);
+ assert.equal(showcaseFrameAt(5700).status,'Progress across devices');
  assert.deepEqual(showcaseFrameAt(6200).cards.map(c=>c.percent),['35%','35%','35%']);
  assert.deepEqual(showcaseFrameAt(6800),showcaseFrameAt(0));
  assert.equal(nextShowcaseDelay(0),650);
  assert.equal(nextShowcaseDelay(650),800);
+ assert.equal(nextShowcaseDelay(5700),1100);
  assert.equal(nextShowcaseDelay(6799),1);
 });
 

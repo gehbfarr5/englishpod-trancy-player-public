@@ -34,6 +34,15 @@ void main(){
     expect(SyncShowcaseC2.status(4000),'All devices in sync');
     for(var i=0;i<3;i++){
       expect(SyncShowcaseC2.progress(i,4000),closeTo(.72,1e-9));
+      // At the instant collapse starts, every visual begins reversing.
+      expect(SyncShowcaseC2.updated(i,5700),isFalse);
+      expect(SyncShowcaseC2.progress(i,5700),closeTo(.72,1e-9));
+      expect(SyncShowcaseC2.confirmed(i,5700),1);
+      expect(SyncShowcaseC2.progress(i,5860),inExclusiveRange(.35,.72));
+      expect(SyncShowcaseC2.confirmed(i,5860),inExclusiveRange(0,1));
+      expect(SyncShowcaseC2.expanded(5860),inExclusiveRange(0,1));
+      expect(SyncShowcaseC2.progress(i,6320),closeTo(.35,1e-9));
+      expect(SyncShowcaseC2.confirmed(i,6020),0);
       expect(SyncShowcaseC2.progress(i,6800),closeTo(.35,1e-9));
       expect(SyncShowcaseC2.confirmed(i,6800),0);
       expect(SyncShowcaseC2.updated(i,6200),isFalse);
@@ -79,6 +88,9 @@ void main(){
     await tester.pump(const Duration(milliseconds:16));
     await tester.pump(const Duration(milliseconds:2380));
     await tester.pump();
+    expect(_contains(tester,web,'35%'),isTrue);
+    expect(_contains(tester,android,'35%'),isTrue);
+    expect(_contains(tester,iphone,'35%'),isTrue);
     await tester.pump(const Duration(milliseconds:501));
     expect(_contains(tester,web,'35%'),isTrue);
     await tester.pump(const Duration(milliseconds:600));
