@@ -4,6 +4,91 @@ import 'package:flutter/material.dart';
 
 import '../services/sync/sync_platform.dart';
 
+/// Corresponding vertices follow the play/pause morph illustrated at
+/// https://guilhermesimoes.github.io/blog/youtube-new-morphing-play-pause-svg-icon
+class EpMorphingPlayPauseIcon extends StatefulWidget {
+  const EpMorphingPlayPauseIcon({super.key, required this.isPlaying, required this.color, this.size = 30});
+  final bool isPlaying;
+  final Color color;
+  final double size;
+
+  @override
+  State<EpMorphingPlayPauseIcon> createState() => _EpMorphingPlayPauseIconState();
+}
+
+class _EpMorphingPlayPauseIconState extends State<EpMorphingPlayPauseIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this, duration: const Duration(milliseconds: 400),
+    value: widget.isPlaying ? 1 : 0,
+  );
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = MediaQuery.disableAnimationsOf(context);
+    if (_reduced) _controller.value = widget.isPlaying ? 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant EpMorphingPlayPauseIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying == oldWidget.isPlaying) return;
+    final target = widget.isPlaying ? 1.0 : 0.0;
+    if (_reduced) {
+      _controller.value = target;
+    } else {
+      _controller.animateTo(target, curve: Curves.easeInOutCubic);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: widget.size, height: widget.size,
+    child: AnimatedBuilder(animation: _controller, builder: (_, __) => CustomPaint(
+      painter: _EpPlayPausePainter(color: widget.color, progress: _controller.value),
+    )),
+  );
+}
+
+class _EpPlayPausePainter extends CustomPainter {
+  const _EpPlayPausePainter({required this.color, required this.progress});
+  final Color color;
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const play = [
+      [Offset(11,10), Offset(18,13.74), Offset(18,22.28), Offset(11,26)],
+      [Offset(18,13.74), Offset(26,18), Offset(26,18), Offset(18,22.28)],
+    ];
+    const pause = [
+      [Offset(11,10), Offset(17,10), Offset(17,26), Offset(11,26)],
+      [Offset(20,10), Offset(26,10), Offset(26,26), Offset(20,26)],
+    ];
+    canvas.save();
+    canvas.scale(size.width / 36, size.height / 36);
+    final paint = Paint()..color = color..style = PaintingStyle.fill..isAntiAlias = true;
+    for (var shape = 0; shape < play.length; shape++) {
+      final points = [for (var i=0;i<4;i++) Offset.lerp(play[shape][i], pause[shape][i], progress)!];
+      final path = Path()..moveTo(points[0].dx, points[0].dy);
+      for (final point in points.skip(1)) { path.lineTo(point.dx, point.dy); }
+      canvas.drawPath(path..close(), paint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _EpPlayPausePainter old) => old.color != color || old.progress != progress;
+}
+
 /// Harmonized Replay icon matching the optical weight and bounds of Play/Pause.
 class EpReplayIcon extends StatelessWidget {
   final Color color;

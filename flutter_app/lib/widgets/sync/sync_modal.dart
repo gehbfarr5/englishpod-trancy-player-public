@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -14,9 +15,10 @@ import '../motion/device_disclosure.dart';
 import '../motion/pairing_surface_morph.dart';
 import '../motion/device_row_motion.dart';
 import '../motion/progress_capsule_morph.dart';
-import '../motion/motion_tokens.dart';
-import 'package:flutter/physics.dart';
+import '../optical_capsule.dart';
 import 'sync_qr_code.dart';
+import 'sync_code_keypad.dart';
+import 'sync_skeleton.dart';
 import 'sync_showcase.dart';
 import 'sync_theme.dart';
 
@@ -36,6 +38,29 @@ Future<void> showProgressSyncModal({
   final isMobileSheet=!syncIsWeb&&engine.platform!='web';
   final reduced=MediaQuery.disableAnimationsOf(context);
   final desktop=!isMobileSheet&&MediaQuery.sizeOf(context).width>=600;
+  if (isMobileSheet) {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      isDismissible: true,
+      enableDrag: true,
+      barrierColor: tokens.scrimColor,
+      backgroundColor: tokens.mobileSheetBg,
+      constraints: const BoxConstraints(maxWidth: 460),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      sheetAnimationStyle: reduced ? AnimationStyle.noAnimation : null,
+      builder: (_) => _ProgressSyncDialog(
+        engine: engine, tokens: tokens, completedCount: completedCount,
+        totalCount: totalCount, isMobileSheet: true, onScanQr: onScanQr,
+        routeAnimation: const AlwaysStoppedAnimation(1),
+      ),
+    );
+    return;
+  }
   final navigator=Navigator.of(context,rootNavigator:true);
   // RawDialogRoute is the route used by showGeneralDialog. Waiting for completed
   // restores the original capsule only after the reverse paint has finished.
@@ -75,7 +100,7 @@ class _ProgressSyncDialog extends StatefulWidget {
   State<_ProgressSyncDialog> createState() => _ProgressSyncDialogState();
 }
 
-class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTickerProviderStateMixin {
+class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   _ModalViewMode _mode = _ModalViewMode.home;
   bool _busy = false;
   bool _ticketExpired = false;
@@ -99,14 +124,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
   bool _pairFlowActive=false;
   int _pairFlowEpoch=0;
   String? _qrVerifiedCode;
+  SyncPairingTicket? _lastVisibleTicket;
   String? _confirmRemovalId;
   int _deviceRowRevision=0;
   final _deviceRowKeys=<String,GlobalKey<DeviceRowMotionState>>{};
   List<String> _renderedDeviceIds=const [];
   int _pasteEpoch=0;
-  final ValueNotifier<double> _dragOffset = ValueNotifier<double>(0.0);
   final _progressLabelKey=GlobalKey(),_progressDotKey=GlobalKey();
-  late final AnimationController _dragSpring=AnimationController.unbounded(vsync:this)..addListener(()=>_dragOffset.value=_dragSpring.value.clamp(0.0,420.0).toDouble());
   bool get _canMorph=>widget.origin!=null&&widget.origin!.viewport==MediaQuery.sizeOf(context)&&!MediaQuery.disableAnimationsOf(context);
   TextStyle get _progressStyle=>TextStyle(color:widget.tokens.textSecondary,fontSize:12,fontWeight:FontWeight.w700,fontFeatures:const [FontFeature.tabularFigures()]);
   Widget _sharedProgressLabel()=>AnimatedBuilder(animation:widget.routeAnimation,builder:(ctx,_)=>Opacity(
@@ -142,8 +166,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     _qrEntryFocus.dispose();
     _qrTitleFocus.dispose();
     _scanEpoch++;
-    _dragSpring.dispose();
-    _dragOffset.dispose();
     super.dispose();
   }
 
@@ -185,6 +207,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     if (opening) _qrMorphKey.currentState?.capture();
     setState(() {
       _qrRequestActive = true;
+      if (opening) _lastVisibleTicket = null;
       _qrVerifiedCode = null;
       _qrSettled = !opening || MediaQuery.disableAnimationsOf(context);
       _mode = _ModalViewMode.showCode;
@@ -200,6 +223,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
         _busy = false;
         _qrRequestActive = false;
         _qrVerifiedCode = _mode == _ModalViewMode.showCode ? generated.code : null;
+        if (_mode == _ModalViewMode.showCode) _lastVisibleTicket = generated;
         _ticketExpired = widget.engine.pairingRemainingMs <= 0;
       });
     } catch (e) {
@@ -617,22 +641,21 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     setState(() {});
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
-    if (!widget.isMobileSheet || (_busy&&!_pairFlowActive&&!_qrRequestActive)) return;
-    _dragSpring.stop();
-    final next = (_dragOffset.value + details.delta.dy).clamp(0.0, 420.0);
-    _dragOffset.value = next;
-  }
-
-  void _handleDragEnd(DragEndDetails details) {
-    if (!widget.isMobileSheet || (_busy&&!_pairFlowActive&&!_qrRequestActive)) return;
-    final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragOffset.value > 68.0 || velocity > 550.0) {
-      Navigator.of(context).pop();
+  void _editPairingCode({String? character, bool delete = false}) {
+    if (_busy) return;
+    var raw = _codeInputController.text.replaceAll('-', '');
+    if (delete) {
+      if (raw.isEmpty) return;
+      raw = raw.substring(0, raw.length - 1);
+    } else if (character != null && raw.length < 8) {
+      raw += character;
     } else {
-      if(MediaQuery.disableAnimationsOf(context)){_dragOffset.value=0;return;}
-      _dragSpring.animateWith(SpringSimulation(const SpringDescription(mass:1,stiffness:360,damping:34),_dragOffset.value,0,velocity));
+      return;
     }
+    _codeInputController.value = TextEditingValue(
+      text: raw, selection: TextSelection.collapsed(offset: raw.length),
+    );
+    _onCodeInputChanged(raw);
   }
 
   @override
@@ -643,6 +666,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     final isMobile = widget.isMobileSheet;
     final bottomInset = media.viewInsets.bottom;
     final safeBottom = media.padding.bottom;
+    final availableHeight = media.size.height - media.padding.top -
+        bottomInset - (isMobile ? 12 : 24);
+    final sheetHeight = math.min(620.0, math.max(0.0, availableHeight));
 
     final Widget body = switch (_mode) {
       _ModalViewMode.showCode => _buildShowCodeBody(t),
@@ -662,31 +688,35 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             padding: const EdgeInsets.only(top: 2, bottom: 10),
             child: Center(
               child: Container(
+                key: const ValueKey('sync_sheet_drag_handle'),
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: t.textMuted,
+                  color: t.border,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
           ),
-        body,
+        Expanded(child: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
+          child: body,
+        )),
       ],
     );
     final Widget rawSurface = RepaintBoundary(
       child: Material(
         color: Colors.transparent,
         child: Container(
+          key: const ValueKey('sync_modal_surface'),
           width: double.infinity,
+          height: sheetHeight,
           decoration: BoxDecoration(
-            color: t.dialogBg,
+            color: isMobile ? t.mobileSheetBg : t.dialogBg,
             borderRadius: isMobile
                 ? const BorderRadius.vertical(top: Radius.circular(24))
                 : BorderRadius.circular(22),
-            border: isMobile
-                ? Border(top: BorderSide(color: t.dialogBorder))
-                : Border.all(color: t.dialogBorder),
+            border: isMobile ? null : Border.all(color: t.dialogBorder),
           ),
           padding: EdgeInsets.fromLTRB(
             18,
@@ -694,9 +724,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: _mode==_ModalViewMode.home&&!engine.hasLinkedPeers
-              ? SingleChildScrollView(child:surfaceContents)
-              : surfaceContents,
+          child: surfaceContents,
         ),
       ),
     );
@@ -708,30 +736,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
       child:rawSurface):rawSurface;
 
     if (isMobile) {
-      return AnimatedPadding(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-        padding: EdgeInsets.only(bottom: bottomInset),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onVerticalDragUpdate: _handleDragUpdate,
-              onVerticalDragEnd: _handleDragEnd,
-              onVerticalDragCancel:(){if(MediaQuery.disableAnimationsOf(context)){_dragOffset.value=0;}else{_dragSpring.animateWith(SpringSimulation(const SpringDescription(mass:1,stiffness:360,damping:34),_dragOffset.value,0,0));}},
-              child: ValueListenableBuilder<double>(
-                valueListenable: _dragOffset,
-                builder: (_, dy, child) => dy == 0.0
-                    ? child!
-                    : Transform.translate(offset: Offset(0, dy), child: child),
-                child: sheetSurface,
-              ),
-            ),
-          ),
-        ),
-      );
+      return sheetSurface;
     }
 
     // Web / Tesla centered compact dialog (keeps top-right close button, zero heavy blur shadow)
@@ -842,20 +847,21 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             borderRadius: BorderRadius.circular(999),
             child: Container(
               height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: t.surfaceInset,
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(color: t.border),
               ),
-              child: Text(
-                '‹ Back',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: t.textPrimary,
-                ),
+              child: OpticalCapsuleContent(
+                height: 28,
+                fontSize: 11.5,
+                leading: Icon(Icons.chevron_left_rounded, size: 13.5, color: t.accent),
+                leadingKind: OpticalCapsuleAdornment.icon,
+                leadingSize: 13.5,
+                label: OpticalCapsuleLabel('Back', style: TextStyle(
+                  fontSize: 11.5, fontWeight: FontWeight.w700, color: t.textPrimary,
+                )),
               ),
             ),
           ),
@@ -963,6 +969,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
     final valid = !_qrRequestActive && _qrSettled && !_ticketExpired && actionable != null &&
         ticket != null && ticket.code == _qrVerifiedCode;
     final expired = !_qrRequestActive && (_ticketExpired || (ticket!=null && widget.engine.pairingRemainingMs<=0));
+    final display = _qrSettled ? _lastVisibleTicket : null;
+    final loading = _qrRequestActive || !_qrSettled;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -973,54 +981,62 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
           decoration: BoxDecoration(color:t.cardFill,borderRadius:BorderRadius.circular(18),border:Border.all(color:t.border)),
           child: Column(mainAxisSize:MainAxisSize.min,children:[
-            if(valid)
-              SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:actionable.qrPayload,tokens:t,size:152)
-            else
-              SizedBox(width:152,height:152,child:Center(child:Text(expired?'Code expired':_qrRequestActive||!_qrSettled?'Preparing code…':'Code unavailable',
-                textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:12)))),
-            const SizedBox(height:12),
-            if(valid)
-              Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-                Text(actionable.displayCode,key:const ValueKey('sync_display_pairing_code'),
-                  style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
-                    fontFeatures:const [FontFeature.tabularFigures()])),
-                const SizedBox(width:8),
-                InlineCopyFeedback(key:const ValueKey('sync_copy_code_btn'),payload:ticket.code,enabled:true,
-                  desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
-                  surface:t.surfaceInset,border:t.border,accent:t.accent,
-                  onCopy:()async{
-                    final current=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
-                    if(current==null||current.displayCode!=ticket.displayCode)return false;
-                    await Clipboard.setData(ClipboardData(text:current.displayCode));
-                    return mounted&&_mode==_ModalViewMode.showCode&&widget.engine.activeTicket?.code==ticket.code&&
-                      widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
-                  }),
-              ])
-            else const SizedBox(height:26),
+            SizedBox(width:152,height:152,child:Stack(alignment:Alignment.center,children:[
+              if(display!=null)
+                ExcludeSemantics(excluding:!valid,child:Opacity(opacity:valid?1:.25,
+                  child:SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:display.qrPayload,tokens:t,size:152)))
+              else if(loading)
+                SyncSkeleton(key:const ValueKey('sync_qr_skeleton'),width:152,height:152,color:t.cardSkeletonLine,radius:14)
+              else
+                Container(width:152,height:152,decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(14))),
+              if(loading&&display!=null)
+                SizedBox(width:26,height:26,child:CircularProgressIndicator(strokeWidth:2.5,color:t.accent))
+              else if(!valid&&!loading)
+                FilledButton.icon(
+                  key:const ValueKey('sync_regenerate_code_btn'),
+                  onPressed:_busy?null:_handleGenerateCode,
+                  style:FilledButton.styleFrom(backgroundColor:t.accent,foregroundColor:t.accentFg,
+                    padding:const EdgeInsets.symmetric(horizontal:12),visualDensity:VisualDensity.compact),
+                  icon:const Icon(Icons.refresh_rounded,size:17),
+                  label:Text(expired?'Refresh':'Try again'),
+                ),
+            ])),
+            const SizedBox(height:8),
+            SizedBox(height:18,child:Center(child:
+              display!=null&&!loading&&ticket?.code==display.code
+                ? _PairingCountdownText(key:ValueKey('countdown_${display.code}'),remainingMs:()=>widget.engine.pairingRemainingMs,
+                    forceExpired:expired,tokens:t,onExpired:(){
+                      if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
+                    })
+                : loading ? SyncSkeleton(width:82,height:10,color:t.cardSkeletonLine)
+                : Text('Code unavailable',style:TextStyle(color:t.textSecondary,fontSize:11.5)),
+            )),
             const SizedBox(height:6),
-            if(ticket!=null&&!_qrRequestActive&&ticket.code==_qrVerifiedCode)
-              _PairingCountdownText(key:ValueKey('countdown_${ticket.code}'),remainingMs:()=>widget.engine.pairingRemainingMs,
-                forceExpired:expired,tokens:t,onExpired:(){
-                  if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
-                })
-            else const SizedBox(height:14),
-            if(valid)...[
-              const SizedBox(height:8),
-              Text('On your other device, tap Progress and enter or scan this code.',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11.5)),
-              const SizedBox(height:4),
-              Text('Waiting for a device…',style:TextStyle(color:t.textSecondary,fontSize:11)),
-            ],
-            if(!_qrRequestActive&&_qrSettled&&(!valid||expired))...[
-              const SizedBox(height:12),
-              _PrimaryButton(key:const ValueKey('sync_regenerate_code_btn'),label:expired?'Get a new code':'Try again',
-                icon:Icons.refresh_rounded,tokens:t,loading:_busy,onPressed:_busy?null:_handleGenerateCode),
-            ],
+            SizedBox(height:30,child:Center(child:display!=null
+              ? Opacity(opacity:valid?1:.45,child:Text(display.displayCode,key:const ValueKey('sync_display_pairing_code'),
+                  style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
+                    fontFeatures:const [FontFeature.tabularFigures()])))
+              : loading ? SyncSkeleton(width:126,height:20,color:t.cardSkeletonLine)
+              : Text('— — — —',style:TextStyle(color:t.textMuted,fontSize:18)))),
+            const SizedBox(height:8),
+            SizedBox(height:32,child:Center(child:InlineCopyFeedback(
+              key:const ValueKey('sync_copy_code_btn'),payload:display?.code??'',enabled:valid,
+              desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
+              surface:t.surfaceInset,border:t.border,accent:t.accent,accentForeground:t.accentFg,
+              onCopy:()async{
+                final current=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
+                if(display==null||current==null||current.displayCode!=display.displayCode)return false;
+                await Clipboard.setData(ClipboardData(text:current.displayCode));
+                return mounted&&_mode==_ModalViewMode.showCode&&widget.engine.activeTicket?.code==display.code&&
+                  widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
+              },
+            ))),
           ]),
         ),target:true),
         if(_canScan)...[
           const SizedBox(height:6),
           TextButton(key:const ValueKey('sync_qr_to_scan_btn'),onPressed:_busy?null:_handleScanQr,
-            child:Text('Scan QR code',style:TextStyle(fontSize:12.5,fontWeight:FontWeight.w600,color:t.textSecondary))),
+            child:Text('Scan QR code',style:TextStyle(fontSize:12.5,height:1.2,fontWeight:FontWeight.w600,color:t.accent))),
         ],
       ],
     );
@@ -1088,6 +1104,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
                     key: const ValueKey('sync_code_text_field'),
                     controller: _codeInputController,
                     focusNode: _codeFocusNode,
+                    keyboardType: widget.isMobileSheet ? TextInputType.none : TextInputType.text,
                     onChanged: _onCodeInputChanged,
                     onSubmitted: (_) {
                       if (!_busy && codeReady) {
@@ -1104,11 +1121,35 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
             ],
           ),
         ),target:true),
-        Align(alignment:Alignment.centerRight,child:TextButton(
-          key:const ValueKey('sync_paste_code_btn'),onPressed:_busy?null:_pastePairingCode,
-          child:Text('Paste',style:TextStyle(color:t.accent,fontSize:12,fontWeight:FontWeight.w600)),
+        Align(alignment: Alignment.centerRight, child: InkWell(
+          key: const ValueKey('sync_paste_code_btn'),
+          borderRadius: BorderRadius.circular(999),
+          onTap: _busy ? null : _pastePairingCode,
+          child: Container(
+            height: 28,
+            decoration: BoxDecoration(
+              color: t.surfaceInset, borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: t.border),
+            ),
+            child: OpticalCapsuleContent(
+              height: 28, fontSize: 11.5,
+              leading: Icon(Icons.content_paste_rounded, size: 13.5, color: t.accent),
+              leadingKind: OpticalCapsuleAdornment.icon, leadingSize: 13.5,
+              label: OpticalCapsuleLabel('Paste', style: TextStyle(
+                fontSize: 11.5, fontWeight: FontWeight.w700, color: t.textPrimary,
+              )),
+            ),
+          ),
         )),
-        const SizedBox(height: 14),
+        const SizedBox(height: 6),
+        SyncCodeKeypad(
+          tokens: t,
+          canAdd: !_busy && !codeReady,
+          canDelete: !_busy && cleanCode.isNotEmpty,
+          onCharacter: (character) => _editPairingCode(character: character),
+          onBackspace: () => _editPairingCode(delete: true),
+        ),
+        const SizedBox(height: 10),
         _PrimaryButton(
           key: const ValueKey('sync_submit_claim_btn'),
           label: 'Connect',
@@ -1130,7 +1171,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> with SingleTic
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: t.textSecondary,
+                height: 1.2,
+                color: t.accent,
               ),
             ),
           ),

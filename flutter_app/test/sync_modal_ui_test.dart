@@ -1,15 +1,28 @@
+import 'dart:async';
+
 import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
 import 'package:englishpod_trancy/services/sync/sync_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
 import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
+import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'sync_engine_test.dart' show FakeSyncApiClient;
 import 'tesla_contract_test.dart' show FakeAudio, make;
+
+class _DeferredPairingApi extends FakeSyncApiClient {
+  Completer<void>? createGate;
+  @override
+  Future<SyncPairingTicket> createPairingTicket({String? bearerToken, required String deviceName, required String platform}) async {
+    final gate = createGate;
+    if (gate != null) await gate.future;
+    return super.createPairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+  }
+}
 
 // The showcase loops indefinitely, so wait for the modal transition rather
 // than asking the entire widget tree to settle while it is visible.
@@ -20,6 +33,158 @@ Future<void> pumpShowcaseTransition(WidgetTester tester) async {
 }
 
 void main() {
+  for (final preference in [AppThemePreference.dark, AppThemePreference.light]) {
+    testWidgets('mobile sync sheet keeps its size, keypad and expired QR (${preference.name})', (tester) async {
+      final semantics = tester.ensureSemantics();
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final player = make();
+      final api = _DeferredPairingApi();
+      var now = DateTime.fromMillisecondsSinceEpoch(api.serverTimeMs);
+      final engine = SyncEngine(
+        apiClient: api, kvStore: InMemorySyncKeyValueStore(),
+        bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+        baseUrl: 'https://sync.example.test/api/sync/v1', platform: 'ios', defaultDeviceName: 'iPhone',
+        clock: () => now, pollInterval: const Duration(days: 1), heartbeatInterval: const Duration(days: 1),
+      );
+      await engine.initialize();
+      await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
+        webPlayer: player, initialPreference: preference, syncEngine: engine,
+        qrScanner: (_) async => null,
+      )));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      final pill = find.byKey(const ValueKey('top_right_progress_sync_pill'));
+      await tester.tap(pill);
+      await pumpShowcaseTransition(tester);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(tester.widget<Opacity>(find.descendant(of: pill, matching: find.byType(Opacity)).first).opacity, 1);
+      final surface = find.byKey(const ValueKey('sync_modal_surface'));
+      final originalBounds = tester.getRect(surface);
+
+      api.createGate = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('sync_qr_skeleton')), findsOneWidget);
+      expect(tester.getRect(surface), originalBounds);
+      api.createGate!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      final qr = find.byKey(const ValueKey('sync_pairing_qr_widget'));
+      expect(qr, findsOneWidget);
+      expect(tester.getRect(surface), originalBounds);
+      expect(find.textContaining('On your other device'), findsNothing);
+      expect(find.textContaining('Waiting for a device'), findsNothing);
+      final code = find.byKey(const ValueKey('sync_display_pairing_code'));
+      final copy = find.byKey(const ValueKey('sync_copy_code_btn'));
+      expect(tester.getTopLeft(copy).dy, greaterThan(tester.getBottomLeft(code).dy));
+      expect(find.textContaining('Expires in'), findsOneWidget);
+
+      now = now.add(const Duration(minutes: 6));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      final refresh = find.byKey(const ValueKey('sync_regenerate_code_btn'));
+      expect(qr, findsOneWidget);
+      expect(refresh, findsOneWidget);
+      expect(tester.getRect(qr).overlaps(tester.getRect(refresh)), isTrue);
+      expect(tester.widget<InlineCopyFeedback>(copy).enabled, isFalse);
+      expect(tester.getRect(surface), originalBounds);
+
+      api.serverTimeMs += 360000;
+      api.createGate = Completer<void>();
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(qr, findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(tester.getRect(surface), originalBounds);
+      api.createGate!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(tester.widget<InlineCopyFeedback>(copy).enabled, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
+      await pumpShowcaseTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(tester.getRect(surface), originalBounds);
+      final input = find.byKey(const ValueKey('sync_code_text_field'));
+      expect(tester.widget<TextField>(input).keyboardType, TextInputType.none);
+      expect(find.bySemanticsLabel('2'), findsOneWidget);
+      expect(find.bySemanticsLabel('2 2'), findsNothing);
+      for (final character in 'K7M9P2XR'.split('')) {
+        final key = find.byKey(ValueKey('sync_key_$character'));
+        await tester.ensureVisible(key);
+        await tester.tap(key);
+        await tester.pump();
+      }
+      expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+      await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
+      await tester.pump();
+      expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2X');
+      expect(find.byKey(const ValueKey('sync_paste_code_btn')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tapAt(const Offset(20, 100));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+
+      await tester.tap(pill);
+      await pumpShowcaseTransition(tester);
+      await tester.drag(find.byKey(const ValueKey('sync_sheet_drag_handle')), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+      engine.dispose();
+    });
+  }
+  testWidgets('small mobile sheet remains usable with reduced motion', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final player = make();
+    final engine = SyncEngine(
+      apiClient: FakeSyncApiClient(), kvStore: InMemorySyncKeyValueStore(),
+      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1', platform: 'ios',
+      defaultDeviceName: 'iPhone',
+    );
+    await engine.initialize();
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+      home: ImmersivePlayerScreen(webPlayer: player,
+        initialPreference: AppThemePreference.dark, syncEngine: engine,
+        qrScanner: (_) async => null),
+    ));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
+    await tester.pumpAndSettle();
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final bounds = tester.getRect(surface);
+    final enter = find.byKey(const ValueKey('sync_enter_code_btn'));
+    await tester.ensureVisible(enter);
+    await tester.tap(enter);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(surface), bounds);
+    final key = find.byKey(const ValueKey('sync_key_2'));
+    await tester.ensureVisible(key);
+    await tester.tap(key);
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field')))
+        .controller!.text, '2');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
   testWidgets('pairing code field receives focus after the animated transition', (tester) async {
     final semantics = tester.ensureSemantics();
     tester.view.devicePixelRatio = 1;

@@ -8,12 +8,12 @@ class InlineCopyFeedback extends StatefulWidget {
   const InlineCopyFeedback({
     super.key, required this.payload, required this.enabled,
     required this.onCopy, required this.surface, required this.border,
-    required this.accent, this.desktop = false,
+    required this.accent, this.accentForeground = Colors.white, this.desktop = false,
   });
   final String payload;
   final bool enabled, desktop;
   final Future<bool> Function() onCopy;
-  final Color surface, border, accent;
+  final Color surface, border, accent, accentForeground;
   @override
   State<InlineCopyFeedback> createState() => _InlineCopyFeedbackState();
 }
@@ -25,6 +25,7 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
   int _generation = 0;
   bool _working = false;
   bool _failed = false;
+  bool _pressed = false;
   double _from = 0, _to = 0;
   double get _position => _from + (_to - _from) * MotionTokens.continuous.transform(_motion.value);
 
@@ -34,6 +35,10 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
     _from = position;
     _to = next;
     final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
+      _motion.value = 1;
+      return;
+    }
     _motion.duration = Duration(milliseconds: reduced ? MotionTokens.reducedMs :
         next == 1 ? MotionTokens.feedbackSuccess(widget.desktop) : MotionTokens.feedbackReset(widget.desktop));
     _motion.forward(from: 0);
@@ -87,28 +92,57 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
       builder: (context, _) {
         final p = _position.clamp(0.0, 1.0).toDouble();
         final copied = p >= .5 && !_failed;
-        final label = _failed ? 'Retry' : copied ? '✓ Copied' : 'Copy';
-        final opacity = 1 - .30 * (1 - (2*p-1).abs());
+        final label = _failed ? 'Retry' : copied ? 'Copied' : 'Copy';
+        final foreground = Color.lerp(widget.accent, widget.accentForeground, p)!;
         return Semantics(
           button: true, enabled: widget.enabled,
           label: _failed ? 'Copy failed. Try again' : copied ? 'Pairing code copied' : 'Copy pairing code',
           liveRegion: copied || _failed,
-          child: InkWell(
+          child: ExcludeSemantics(child: InkWell(
             onTap: widget.enabled ? _activate : null,
+            onHighlightChanged: (pressed) {
+              if (mounted && _pressed != pressed) setState(() => _pressed = pressed);
+            },
             borderRadius: BorderRadius.circular(999),
-            child: Container(
-              height: 26, padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(color: widget.surface,
+            child: AnimatedScale(
+              scale: !reduced && _pressed ? .97 : 1,
+              duration: Duration(milliseconds: reduced ? 0 : 140),
+              child: Container(
+              height: 32, width: 120, padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(color: Color.lerp(widget.surface, widget.accent, p),
                 borderRadius: BorderRadius.circular(999), border: Border.all(color: widget.border)),
-              // Reserve the longest approved label so the pairing code never shifts.
-              child: SizedBox(width: 58, child: Center(child: Opacity(
-                opacity: widget.enabled ? opacity : .45,
-                child: Transform.scale(scale: reduced ? 1 : .96 + .04 * (2*p-1).abs(),
-                  child: Text(label, key: const ValueKey('inline_copy_label'),
-                    maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: widget.accent))),
-              ))),
-            ),
-          ),
+              child: Opacity(opacity: widget.enabled ? 1 : .45, child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedSwitcher(
+                    duration: Duration(milliseconds: reduced ? 0 : 300),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: ScaleTransition(scale: Tween(begin: .25, end: 1.0).animate(animation), child: child),
+                    ),
+                    child: Icon(copied ? Icons.check_rounded : Icons.copy_rounded,
+                      key: ValueKey(copied ? 'copy_check' : 'copy_icon'), size: 15, color: foreground),
+                  ),
+                  const SizedBox(width: 6),
+                  Row(key: const ValueKey('inline_copy_label'), mainAxisSize: MainAxisSize.min,
+                    children: [for (var i=0;i<label.length;i++)
+                      AnimatedSwitcher(
+                        duration: Duration(milliseconds: reduced ? 0 : 300),
+                        transitionBuilder: (child, animation) {
+                          final staggered = CurvedAnimation(parent: animation,
+                            curve: Interval((i * .05).clamp(0.0, .35), 1, curve: Curves.easeOutCubic));
+                          return FadeTransition(opacity: staggered, child: SlideTransition(
+                            position: Tween(begin: const Offset(0, .35), end: Offset.zero).animate(staggered), child: child));
+                        },
+                        child: Text(label[i], key: ValueKey('$i-${label[i]}'),
+                          style: TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:foreground)),
+                      ),
+                    ]),
+                ],
+              )),
+            )),
+          )),
         );
       },
     );

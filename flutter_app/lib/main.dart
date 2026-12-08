@@ -1399,6 +1399,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
 
   Widget _buildIdleContent(AppPalette p) {
     return Row(
+      key: const ValueKey('hero_idle_content'),
       mainAxisSize: MainAxisSize.min,
       children: [
         AnimatedSwitcher(
@@ -1421,16 +1422,15 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
                       color: p.accentFg,
                       size: 30,
                     )
-                  : Icon(
-                      widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      key: ValueKey('hero_icon_${widget.isPlaying}_${widget.isEnded}'),
-                      size: 30,
-                      color: p.accentFg,
+                  : EpMorphingPlayPauseIcon(
+                      key: const ValueKey('hero_play_pause_morph'),
+                      isPlaying: widget.isPlaying, size: 30, color: p.accentFg,
                     ),
         ),
         const SizedBox(width: 8),
-        SizedBox(
-          width: 62,
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: _M3Motion.easeSmoothOut,
           child: Text(
             widget.isLoading
                 ? 'Loading'
@@ -1441,8 +1441,11 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
                         : 'Play',
             maxLines: 1,
             softWrap: false,
+            textAlign: TextAlign.center,
+            textHeightBehavior: kOpticalCapsuleTextHeightBehavior,
             style: TextStyle(
               fontSize: 16,
+              height: 1,
               fontWeight: FontWeight.w800,
               letterSpacing: -0.2,
               color: p.accentFg,
@@ -1468,8 +1471,8 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
     const double iconGap = 8.0;
     // Fixed outer reserve width on the left of " to replay" so " to replay" NEVER moves!
     final double reserveW = iconSize + iconGap + releaseW;
-    final double balanceOffsetPx = (releaseW - holdW) * 0.35;
     final bool isComplete = _stage == _HeroHoldStage.complete;
+    final double balanceOffsetPx = isComplete ? 0 : (releaseW - holdW) / 2;
     final String activePrefix = isComplete ? 'Release' : 'Hold';
 
     return Transform.translate(
@@ -1524,6 +1527,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
                       );
                     },
                     child: SizedBox(
+                      key: const ValueKey('hero_hold_icon'),
                       width: iconSize,
                       height: iconSize,
                       child: CustomPaint(
@@ -1716,7 +1720,9 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: _buildKobraStageTransition(
-                    idleChild: _buildIdleContent(p),
+                    idleChild: widget.fitHoldContent
+                        ? FittedBox(fit: BoxFit.scaleDown, child: _buildIdleContent(p))
+                        : _buildIdleContent(p),
                     holdChild: widget.fitHoldContent
                         ? FittedBox(fit: BoxFit.scaleDown, child: _buildHoldContent(context, p))
                         : _buildHoldContent(context, p),
@@ -3334,20 +3340,9 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
         : (isHoldActive ? p.accent : p.accentFg);
     final double btnRadius = (widget.isPlaying || isHoldActive) ? 13.0 : 20.0;
 
-    final Widget idleIconChild = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: _M3Motion.easeBounce,
-      switchOutCurve: Curves.easeIn,
-      transitionBuilder: (child, anim) => ScaleTransition(
-        scale: Tween<double>(begin: 0.4, end: 1.0).animate(anim),
-        child: FadeTransition(opacity: anim, child: child),
-      ),
-      child: Icon(
-        widget.isPlaying && !widget.playActionOnly ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        key: ValueKey('home_play_${widget.isPlaying}'),
-        size: 24,
-        color: btnFg,
-      ),
+    final Widget idleIconChild = EpMorphingPlayPauseIcon(
+      isPlaying: widget.isPlaying && !widget.playActionOnly,
+      size: 24, color: btnFg,
     );
 
     final Widget holdIconChild = AnimatedBuilder(
@@ -5396,14 +5391,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       final canScan=_syncEngine!.platform!='web'&&!syncIsWeb&&
           (widget.qrScanner!=null||await detectSyncQrCapability());
       if(!mounted)return;
-      final pill=_syncProgressPillKey.currentState;
-      final origin=MediaQuery.disableAnimationsOf(context)?null:pill?.captureOrigin();
-      if(origin!=null)pill?.setMorphActive(true);
       await showProgressSyncModal(context:context,engine:_syncEngine!,tokens:_syncTokensFor(p),
-        completedCount:completedCount,totalCount:totalCount,origin:origin,
+        completedCount:completedCount,totalCount:totalCount,
         onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??(ctx)=>_scanQrWithPermissionFeedback(ctx,p)));
     }finally{
-      _syncProgressPillKey.currentState?.setMorphActive(false);
       _syncModalOpening=false;
       if(mounted)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&!_syncModalOpening)_syncProgressPillKey.currentState?.restoreFocus();});
     }
@@ -7804,13 +7795,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                             color: p.textPassed,
                                           ),
                                         ),
-                                        Text(
-                                          'SCROLL TO BROWSE ↓',
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.8,
-                                            color: p.textPassed,
+                                        Flexible(
+                                          child: Text(
+                                            'SCROLL TO BROWSE ↓',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.end,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.8,
+                                              color: p.textPassed,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -8295,9 +8291,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// when an audio source (`Podcast` or `Dialogue`) is active in the background while viewing `Vocab`.
   Widget _buildPlayerTopBar(AppPalette p) {
     final topInset = MediaQuery.of(context).padding.top;
-    final compact = MediaQuery.sizeOf(context).width < 360;
+    final compact = MediaQuery.sizeOf(context).width < 390;
     final int activeTabIdx = _tabIndexFor(_playerTab);
-    final double tabWidth = compact ? 70.0 : 76.0;
+    final double tabWidth = MediaQuery.sizeOf(context).width < 420 ? 70.0 : 76.0;
     const double tabHeight = 30.0;
 
     return Container(
@@ -8392,7 +8388,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
 
   Widget _buildTopTabChip(String tabKey, String label, AppPalette p) {
-    final double chipWidth = MediaQuery.sizeOf(context).width < 360 ? 70.0 : 76.0;
+    final double chipWidth = MediaQuery.sizeOf(context).width < 420 ? 70.0 : 76.0;
     final bool isSelectedView = _playerTab == tabKey;
     final bool isPlayingAudioSource =
         (tabKey == 'pb' || tabKey == 'dg') && _currentTrack == tabKey;
@@ -9753,42 +9749,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                     borderRadius: BorderRadius.circular(9999),
                   ),
                 ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Playback Speed',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: p.textPrimary,
-                      ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Playback Speed',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: p.textPrimary,
                     ),
-                    _M3TactileScale(
-                      pressedScale: 0.92,
-                      onTap: () => Navigator.pop(sheetContext),
-                      child: Container(
-                        height: 28,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: p.surface2,
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: OpticalCapsuleContent(
-                          height: 28,
-                          fontSize: 12,
-                          label: OpticalCapsuleLabel(
-                            'Close',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 ..._speedOptions.map((opt) {
@@ -9813,12 +9783,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              opt.$2,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: isSelected ? p.accent : p.textPrimary,
+                            Expanded(
+                              child: Text(
+                                opt.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: isSelected ? p.accent : p.textPrimary,
+                                ),
                               ),
                             ),
                             if (isSelected)
