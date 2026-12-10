@@ -17,9 +17,9 @@ bool get syncIsWeb => !isHarmonyHost;
 
 void notifyHarmonySyncModalVisible(bool visible) {
   if (isHarmonyHost) {
-    // The host consumes this public UI-state message through its existing console bridge.
+    // Keep modal visibility separate from playback metadata on the host bridge.
     // ignore: avoid_print
-    print('[EP_BRIDGE]{"action":"syncModalVisibility","visible":$visible}');
+    print('[EP_SYNC_MODAL]${visible ? 'open' : 'closed'}');
   }
 }
 
