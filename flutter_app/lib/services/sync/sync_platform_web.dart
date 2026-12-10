@@ -15,6 +15,14 @@ bool get isHarmonyHost {
 
 bool get syncIsWeb => !isHarmonyHost;
 
+void notifyHarmonySyncModalVisible(bool visible) {
+  if (isHarmonyHost) {
+    // The host consumes this public UI-state message through its existing console bridge.
+    // ignore: avoid_print
+    print('[EP_BRIDGE]{"action":"syncModalVisibility","visible":$visible}');
+  }
+}
+
 String detectSyncPlatform({double shortestSide = 0}) =>
     isHarmonyHost ? 'harmonyos' : 'web';
 

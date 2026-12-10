@@ -8,6 +8,7 @@ import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -33,11 +34,14 @@ Future<void> pumpShowcaseTransition(WidgetTester tester) async {
 }
 
 void main() {
-  for (final preference in [AppThemePreference.dark, AppThemePreference.light]) {
-    testWidgets('mobile sync sheet keeps its size, keypad and expired QR (${preference.name})', (tester) async {
+  for (final (platform, preference) in [
+    ('ios', AppThemePreference.dark), ('ios', AppThemePreference.light),
+    ('harmonyos', AppThemePreference.dark), ('harmonyos', AppThemePreference.light),
+  ]) {
+    testWidgets('mobile sync sheet keeps its size, keypad and expired QR ($platform, ${preference.name})', (tester) async {
       final semantics = tester.ensureSemantics();
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = platform == 'harmonyos' ? const Size(440, 744) : const Size(390, 844);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final player = make();
@@ -46,7 +50,7 @@ void main() {
       final engine = SyncEngine(
         apiClient: api, kvStore: InMemorySyncKeyValueStore(),
         bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
-        baseUrl: 'https://sync.example.test/api/sync/v1', platform: 'ios', defaultDeviceName: 'iPhone',
+        baseUrl: 'https://sync.example.test/api/sync/v1', platform: platform, defaultDeviceName: 'Test device',
         clock: () => now, pollInterval: const Duration(days: 1), heartbeatInterval: const Duration(days: 1),
       );
       await engine.initialize();
@@ -63,6 +67,9 @@ void main() {
       expect(tester.widget<Opacity>(find.descendant(of: pill, matching: find.byType(Opacity)).first).opacity, 1);
       final surface = find.byKey(const ValueKey('sync_modal_surface'));
       final originalBounds = tester.getRect(surface);
+      expect(originalBounds.width, platform == 'harmonyos' ? 440 : 390);
+      expect(originalBounds.height, 620);
+      expect(tester.widget<Container>(find.byKey(const ValueKey('sync_showcase'))).decoration, isNull);
 
       api.createGate = Completer<void>();
       await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
@@ -76,6 +83,7 @@ void main() {
       await tester.pump();
       final qr = find.byKey(const ValueKey('sync_pairing_qr_widget'));
       expect(qr, findsOneWidget);
+      expect(tester.widget<Container>(find.byKey(const ValueKey('sync_qr_outer'))).decoration, isNull);
       expect(tester.getRect(surface), originalBounds);
       expect(find.textContaining('On your other device'), findsNothing);
       expect(find.textContaining('Waiting for a device'), findsNothing);
@@ -99,7 +107,12 @@ void main() {
       await tester.tap(refresh);
       await tester.pump();
       expect(qr, findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      if (platform == 'harmonyos') {
+        expect(find.byKey(const ValueKey('sync_harmony_refresh_loading')), findsOneWidget);
+        expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
+      } else {
+        expect(find.byType(CircularProgressIndicator), findsWidgets);
+      }
       expect(tester.getRect(surface), originalBounds);
       api.createGate!.complete();
       await tester.pump();
@@ -128,7 +141,20 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
       await tester.pump();
       expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2X');
-      expect(find.byKey(const ValueKey('sync_paste_code_btn')), findsOneWidget);
+      final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+      expect(paste, findsOneWidget);
+      expect(tester.getRect(paste).overlaps(tester.getRect(input)), isFalse);
+      expect(tester.getCenter(paste).dx, closeTo(tester.getCenter(input).dx, 1));
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': 'K7M9-P2XR'};
+        return null;
+      });
+      await tester.tap(paste);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Pasted'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
       expect(tester.takeException(), isNull);
       await tester.tapAt(const Offset(20, 100));
       await tester.pumpAndSettle();
@@ -137,6 +163,14 @@ void main() {
       await tester.tap(pill);
       await pumpShowcaseTransition(tester);
       await tester.drag(find.byKey(const ValueKey('sync_sheet_drag_handle')), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+      await tester.tap(pill);
+      await pumpShowcaseTransition(tester);
+      final pop = tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await pop;
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -302,7 +336,6 @@ void main() {
       // Generate pairing code -> verifies QR widget has light quiet zone (#FAF8F5) and XXXX-XXXX code.
       await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
       await tester.pump();
-      expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsNothing);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsOneWidget);
       expect(find.byKey(const ValueKey('sync_display_pairing_code')), findsOneWidget);

@@ -15,6 +15,8 @@ bool get isHarmonyHost => false;
 
 bool get syncIsWeb => false;
 
+void notifyHarmonySyncModalVisible(bool visible) {}
+
 String detectSyncPlatform({double shortestSide = 0}) {
   if (Platform.isIOS) {
     return shortestSide >= 600 ? 'ipad' : 'ios';

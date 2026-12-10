@@ -5391,10 +5391,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       final canScan=_syncEngine!.platform!='web'&&!syncIsWeb&&
           (widget.qrScanner!=null||await detectSyncQrCapability());
       if(!mounted)return;
+      notifyHarmonySyncModalVisible(true);
       await showProgressSyncModal(context:context,engine:_syncEngine!,tokens:_syncTokensFor(p),
         completedCount:completedCount,totalCount:totalCount,
         onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??(ctx)=>_scanQrWithPermissionFeedback(ctx,p)));
     }finally{
+      notifyHarmonySyncModalVisible(false);
       _syncModalOpening=false;
       if(mounted)WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&!_syncModalOpening)_syncProgressPillKey.currentState?.restoreFocus();});
     }

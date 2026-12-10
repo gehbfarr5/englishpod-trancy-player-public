@@ -152,7 +152,6 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
     final t=widget.tokens;
     final media=MediaQuery.of(context);
     return Container(key:const ValueKey('sync_showcase'),padding:const EdgeInsets.fromLTRB(12,10,12,15),
-      decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(16),border:Border.all(color:t.border)),
       child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text('How sync works · Example',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w600)),
         Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.',
