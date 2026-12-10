@@ -418,7 +418,7 @@ def patch_staged_app(stage_dir: Path) -> None:
         "    if (cmd == 'back') {\n"
         "      final nav = Navigator.maybeOf(context);\n"
         "      if (nav != null && nav.canPop()) {\n"
-        "        nav.pop();\n"
+        "        unawaited(nav.maybePop());\n"
         "        return;\n"
         "      }\n"
         "      if (_activeScreen == 'player') {\n"

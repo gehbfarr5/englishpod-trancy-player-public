@@ -47,4 +47,8 @@ test('system back reaches Flutter while the sync sheet is open', () => {
   assert.match(store, /this\.syncModalVisible = msg === '\[EP_SYNC_MODAL\]open'/);
   assert.match(page, /this\.store\.syncModalVisible \|\| this\.store\.activeScreen === 'player'/);
   assert.match(page, /this\.store\.navigateBackInWeb\(\)/);
+  const webBuild = readFileSync(resolve(here, 'build_flutter_web.py'), 'utf8');
+  const backCommand = webBuild.slice(webBuild.indexOf('if (cmd == \'back\')'), webBuild.indexOf('if (cmd == \'play\')'));
+  assert.match(backCommand, /nav\.maybePop\(\)/, 'system back must respect pairing subview navigation');
+  assert.doesNotMatch(backCommand, /nav\.pop\(\)/);
 });

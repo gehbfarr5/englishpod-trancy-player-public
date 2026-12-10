@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "EnglishPod HarmonyOS 7.0 Entry HAP for HUAWEI Pura X View (16:9.5 Wide-Bar).",
   "dependencies": {
     "@englishpod/ep_design": "file:../packages/ep_design",
