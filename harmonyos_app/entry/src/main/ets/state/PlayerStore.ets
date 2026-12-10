@@ -12,6 +12,7 @@ const LOCAL_ORIGIN = 'https://app.englishpod.local/';
 
 interface BridgePayload {
   action?: string;
+  visible?: boolean;
   screen?: string;
   ready?: boolean;
   isDark?: boolean;
@@ -55,6 +56,7 @@ export class PlayerStore {
 
   @Trace isDark: boolean = true;
   @Trace activeScreen: string = 'library';
+  @Trace syncModalVisible: boolean = false;
   @Trace isPlaying: boolean = false;
   @Trace topSafeInsetVp: number = 38;
   @Trace bottomSafeInsetVp: number = 18;
@@ -194,6 +196,10 @@ export class PlayerStore {
         const parsed = JSON.parse(rawJson) as BridgePayload;
         if (parsed.action === 'scanQr') {
           void this.handleScanQrFromWeb();
+          return;
+        }
+        if (parsed.action === 'syncModalVisibility' && typeof parsed.visible === 'boolean') {
+          this.syncModalVisible = parsed.visible;
           return;
         }
         if (parsed.ready === true && !this.flutterReady) {

@@ -8,7 +8,7 @@ struct MainShellPage {
   @Local store: PlayerStore = PlayerStore.getInstance();
 
   onBackPress(): boolean {
-    if (this.store.activeScreen === 'player') {
+    if (this.store.syncModalVisible || this.store.activeScreen === 'player') {
       this.store.navigateBackInWeb();
       return true;
     }
