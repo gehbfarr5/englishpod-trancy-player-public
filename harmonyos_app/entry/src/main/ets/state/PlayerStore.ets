@@ -12,7 +12,6 @@ const LOCAL_ORIGIN = 'https://app.englishpod.local/';
 
 interface BridgePayload {
   action?: string;
-  visible?: boolean;
   screen?: string;
   ready?: boolean;
   isDark?: boolean;
@@ -189,6 +188,10 @@ export class PlayerStore {
   }
 
   handleWebConsole(msg: string): void {
+    if (msg === '[EP_SYNC_MODAL]open' || msg === '[EP_SYNC_MODAL]closed') {
+      this.syncModalVisible = msg === '[EP_SYNC_MODAL]open';
+      return;
+    }
     if (msg.startsWith('[EP_BRIDGE]')) {
       const rawJson = msg.substring('[EP_BRIDGE]'.length);
       hilog.info(LOG_DOMAIN, LOG_TAG, '[EP_BRIDGE]%{public}s', rawJson);
@@ -196,10 +199,6 @@ export class PlayerStore {
         const parsed = JSON.parse(rawJson) as BridgePayload;
         if (parsed.action === 'scanQr') {
           void this.handleScanQrFromWeb();
-          return;
-        }
-        if (parsed.action === 'syncModalVisibility' && typeof parsed.visible === 'boolean') {
-          this.syncModalVisible = parsed.visible;
           return;
         }
         if (parsed.ready === true && !this.flutterReady) {
