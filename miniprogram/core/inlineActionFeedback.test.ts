@@ -129,6 +129,35 @@ test('C2 component stops timers on page hide, subview change, and detach',async(
    assert.equal(timers.size,0);
    modal.setData({subView:'home'});
    assert.equal(timers.size,1);
+   // The entire sheet accepts a downward drag without mistaking horizontal
+   // movement or a cancelled gesture for a request to close.
+   let closes=0;
+   modal.onClose=()=>{closes++;};
+   modal.data.busy=false;modal.data.dragging=false;modal.data.dragOffsetPx=0;
+   const touch=(x:number,y:number)=>({touches:[{clientX:x,clientY:y}]});
+   modal.onSheetTouchStart(touch(100,200));
+   modal.onSheetTouchMove(touch(103,290));
+   assert.equal(modal.data.dragging,true);
+   modal.onSheetTouchEnd();
+   assert.equal(closes,1);
+   modal.data.dragging=false;modal.data.dragOffsetPx=0;
+   modal.onSheetTouchStart(touch(100,200));
+   modal.onSheetTouchMove(touch(150,205));
+   modal.onSheetTouchEnd();
+   assert.equal(closes,1);
+   modal.onSheetTouchStart(touch(100,200));
+   modal.onSheetTouchMove(touch(101,230));
+   modal.onSheetTouchCancel();
+   assert.equal(modal.data.dragging,false);
+   assert.equal(modal.data.dragOffsetPx,0);
+   let toast:any;
+   (globals.wx as any).getClipboardData=({success}:any)=>success({data:''});
+   (globals.wx as any).showToast=(options:any)=>{toast=options;};
+   modal.data.subView='code';modal.data.errorMessage='';
+   modal.onPasteCode();
+   assert.equal(toast.title,'No valid pairing code on clipboard.');
+   assert.equal(toast.icon,'none');
+   assert.equal(modal.data.errorMessage,'');
    for(const name of ['resetCapsuleFlight','resetReturnMorph','resetCopyFeedback','resetDeviceMenu','resetInputMorph','resetQrMorph','resetRowMotion','clearCountdownTimer','clearQrRetryTimer'])modal[name]=()=>{};
    definition.lifetimes.detached.call(modal);
    assert.equal(timers.size,0);

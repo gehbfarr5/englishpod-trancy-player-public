@@ -333,6 +333,8 @@
 }
 
 .sync-qr-placeholder {
+  position: relative;
+  overflow: hidden;
   width: 148px;
   height: 148px;
   border-radius: 14px;
@@ -340,6 +342,28 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.sync-qr-placeholder.is-loading::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 15%, rgba(255, 255, 255, 0.22) 50%, transparent 85%);
+  transform: translateX(-100%);
+  animation: sync-qr-shimmer 1.4s linear infinite;
+}
+
+@keyframes sync-qr-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-qr-placeholder.is-loading::after { animation: none; }
 }
 
 .sync-qr-placeholder__text {
@@ -462,7 +486,7 @@
   font-size: 12px;
   font-weight: 700;
   color: var(--ep-text-passed);
-  margin: 0 0 7px 2px;
+  margin: 0 0 7px;
 }
 
 .sync-devices-card {
@@ -712,7 +736,7 @@
 /* M04 — measured pairing entry to real input surface, no layout animation. */
 .sync-input-morph {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);}
 .sync-input-morph.is-positioning {transition:none;}
-.sync-paste-row {display:flex;justify-content:flex-end;}
+.sync-paste-row {display:flex;justify-content:center;margin:8px 0 12px;}
 .sync-paste-btn {padding:6px 10px;font-size:12px;font-weight:600;color:var(--ep-accent);}
 @media (prefers-reduced-motion:reduce){.sync-input-morph {transform:none!important;transition:none;}}
 

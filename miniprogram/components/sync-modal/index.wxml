@@ -5,14 +5,11 @@
     class="sync-sheet {{subView === 'home' && !hasLinkedPeers ? 'sync-sheet--showcase' : ''}} {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
     style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
     bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
+    bindtouchstart="onSheetTouchStart" bindtouchmove="onSheetTouchMove"
+    bindtouchend="onSheetTouchEnd" bindtouchcancel="onSheetTouchCancel"
   >
     <!-- 顶部拖拽把手（支持下拉关闭） -->
-    <view
-      class="sync-sheet__grabber-wrap"
-      bindtouchstart="onSheetTouchStart"
-      bindtouchmove="onSheetTouchMove"
-      bindtouchend="onSheetTouchEnd"
-    >
+    <view class="sync-sheet__grabber-wrap">
       <view class="sync-sheet__grabber"></view>
     </view>
 
@@ -24,12 +21,7 @@
 
     <!-- 视图 1：展示This device二维码 -->
     <view wx:if="{{subView === 'qr'}}" class="sync-panel">
-      <view
-        class="sync-subhead"
-        bindtouchstart="onSheetTouchStart"
-        bindtouchmove="onSheetTouchMove"
-        bindtouchend="onSheetTouchEnd"
-      >
+      <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
         </view>
@@ -45,7 +37,7 @@
             style="width: {{qrSizePx}}px; height: {{qrSizePx}}px;"
           />
         </view>
-        <view wx:else class="sync-qr-placeholder">
+        <view wx:else class="sync-qr-placeholder {{qrRequestActive || !qrSettled ? 'is-loading' : ''}}">
           <text class="sync-qr-placeholder__text">{{ticketExpired ? 'Code expired' : (qrRequestActive || !qrSettled ? 'Preparing code…' : 'Code unavailable')}}</text>
         </view>
 
@@ -72,19 +64,14 @@
         </view>
       </view>
 
-      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
+      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
 
     <!-- 视图 2：手动输入 8 位配对码（分格输入） -->
     <view wx:elif="{{subView === 'code'}}" class="sync-panel">
-      <view
-        class="sync-subhead"
-        bindtouchstart="onSheetTouchStart"
-        bindtouchmove="onSheetTouchMove"
-        bindtouchend="onSheetTouchEnd"
-      >
+      <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
         </view>
@@ -122,7 +109,7 @@
         <text class="sync-btn__text">{{busy ? 'Connecting…' : 'Connect'}}</text>
       </view>
 
-      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onScanQr">
+      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
@@ -150,12 +137,7 @@
 
     <!-- 视图 3：未配对首页（含单机展码未扫） -->
     <view wx:elif="{{!hasLinkedPeers}}" class="sync-panel">
-      <view
-        class="sync-head"
-        bindtouchstart="onSheetTouchStart"
-        bindtouchmove="onSheetTouchMove"
-        bindtouchend="onSheetTouchEnd"
-      >
+      <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
           <view class="sync-progress-summary">
@@ -197,12 +179,7 @@
 
     <!-- 视图 4：已加入同步组（参考微信输入法 342.jpg，无右上角关闭按钮） -->
     <view wx:else class="sync-panel">
-      <view
-        class="sync-head"
-        bindtouchstart="onSheetTouchStart"
-        bindtouchmove="onSheetTouchMove"
-        bindtouchend="onSheetTouchEnd"
-      >
+      <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
           <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>

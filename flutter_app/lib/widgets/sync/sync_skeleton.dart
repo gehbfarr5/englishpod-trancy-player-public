@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// A quiet placeholder that occupies the same geometry as the loaded content.
+/// A shimmering placeholder that occupies the same geometry as loaded content.
 class SyncSkeleton extends StatefulWidget {
   const SyncSkeleton(
       {super.key,
@@ -16,25 +16,50 @@ class SyncSkeleton extends StatefulWidget {
 }
 
 class _SyncSkeletonState extends State<SyncSkeleton>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(milliseconds: 1400),
   );
+  bool _foreground = true;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
+  void initState() {
+    super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _updateMotion() {
+    // Keep the older Flutter SDKs supported by this project working as well.
+    // ignore: deprecated_member_use
+    final tickerEnabled = TickerMode.of(context);
+    if (!_foreground ||
+        !tickerEnabled ||
+        MediaQuery.disableAnimationsOf(context)) {
       _controller.stop();
       _controller.value = .5;
     } else if (!_controller.isAnimating) {
-      _controller.repeat(reverse: true);
+      _controller.repeat();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateMotion();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (mounted) _updateMotion();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }
@@ -43,15 +68,31 @@ class _SyncSkeletonState extends State<SyncSkeleton>
   Widget build(BuildContext context) => ExcludeSemantics(
         child: AnimatedBuilder(
           animation: _controller,
-          builder: (_, __) => Container(
-            width: widget.width,
-            height: widget.height,
-            decoration: BoxDecoration(
-              color:
-                  widget.color.withValues(alpha: .35 + .35 * _controller.value),
-              borderRadius: BorderRadius.circular(widget.radius),
-            ),
-          ),
+          builder: (context, __) {
+            final base = widget.color.withValues(alpha: .35);
+            final highlight = Color.alphaBlend(
+              Colors.white.withValues(alpha: .55),
+              widget.color.withValues(alpha: 1),
+            ).withValues(alpha: .65);
+            final position = _controller.value * 3 - 1.5;
+            final reduced = MediaQuery.disableAnimationsOf(context);
+            return Container(
+              width: widget.width,
+              height: widget.height,
+              decoration: BoxDecoration(
+                color: reduced ? base : null,
+                gradient: reduced
+                    ? null
+                    : LinearGradient(
+                        begin: Alignment(position - 1, 0),
+                        end: Alignment(position + 1, 0),
+                        colors: [base, highlight, base],
+                        stops: const [0, .5, 1],
+                      ),
+                borderRadius: BorderRadius.circular(widget.radius),
+              ),
+            );
+          },
         ),
       );
 }

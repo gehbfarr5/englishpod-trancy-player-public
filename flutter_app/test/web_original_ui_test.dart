@@ -37,7 +37,12 @@ void main() {
     expect(tester.takeException(), isNull, reason: 'play state');
     await player.setPlaying(true);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.descendant(of: hero, matching: find.text('Play')), findsOneWidget,
+        reason: 'the old label should fade out instead of changing abruptly');
+    expect(find.descendant(of: hero, matching: find.text('Pause')), findsOneWidget);
+    expect(tester.getRect(content).center.dx, closeTo(tester.getRect(hero).center.dx, 1));
+    await tester.pump(const Duration(milliseconds: 100));
     final morph = find.descendant(of: hero, matching: find.byType(EpMorphingPlayPauseIcon));
     final animated = tester.widget<AnimatedBuilder>(find.descendant(of: morph, matching: find.byType(AnimatedBuilder)).first);
     expect((animated.animation as Animation<double>).value, inExclusiveRange(0, 1));
@@ -57,6 +62,12 @@ void main() {
       expect((left + right) / 2, closeTo(tester.getRect(hero).center.dx, 2));
     }
     expectHoldCentered();
+    await tester.pump(const Duration(milliseconds: 430));
+    final holdIcon = find.byKey(const ValueKey('hero_hold_icon'));
+    final beforeComplete = tester.getCenter(holdIcon).dx;
+    await tester.pump(const Duration(milliseconds: 40));
+    expect((tester.getCenter(holdIcon).dx - beforeComplete).abs(), lessThan(3),
+        reason: 'the hold icon must not jump when the label changes to Release');
     await tester.pump(const Duration(milliseconds: 650));
     await tester.pump(const Duration(milliseconds: 450));
     expectHoldCentered();
@@ -68,7 +79,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expectCentered('Loading');
     expect(tester.takeException(), isNull, reason: 'loading state');
-    gate!.complete(100);
+    gate.complete(100);
     await loading;
     await tester.pumpAndSettle();
     player.tick(99);
@@ -97,6 +108,8 @@ void main() {
     await tester.tap(find.text('Speed 1.0x'));
     await tester.pumpAndSettle();
     expect(find.text('Playback Speed'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Playback Speed')).dx,
+        closeTo(tester.getTopLeft(find.text('0.9x · Slightly Slower')).dx, 1));
     expect(find.text('Close'), findsNothing);
     await tester.tapAt(const Offset(20, 80));
     await tester.pumpAndSettle();

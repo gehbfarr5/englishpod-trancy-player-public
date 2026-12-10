@@ -37,6 +37,7 @@ interface ModalRuntime {
   countdownTimer?: ReturnType<typeof setInterval>;
   qrRetryTimer?: ReturnType<typeof setTimeout>;
   lastDrawnQrPayload: string;
+  touchStartX: number | null;
   touchStartY: number | null;
   touchDeltaY: number;
   manualGeneration: number;
@@ -73,7 +74,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false,returnGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartX: null, touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false,returnGeneration:0 };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -266,6 +267,7 @@ Component({
 
     handleOpen(): void {
       const rt = getModalRuntime(this);
+      rt.touchStartX = null;
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
       rt.pairCelebrated=false;
@@ -322,6 +324,7 @@ Component({
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = undefined;
       rt.lastDrawnQrPayload = '';
+      rt.touchStartX = null;
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
     },
@@ -505,21 +508,29 @@ Component({
 
     onSheetTouchStart(event: WechatMiniprogram.TouchEvent): void {
       if (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive) return;
-      const touch = event.touches && event.touches[0];
+      const touch = event.touches && event.touches.length === 1 && event.touches[0];
       if (!touch) return;
       const rt = getModalRuntime(this);
+      rt.touchStartX = touch.clientX;
       rt.touchStartY = touch.clientY;
       rt.touchDeltaY = 0;
     },
 
     onSheetTouchMove(event: WechatMiniprogram.TouchEvent): void {
       const rt = getModalRuntime(this);
-      if (rt.touchStartY === null || (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive)) return;
+      if (rt.touchStartY === null || rt.touchStartX === null || (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive)) return;
       const touch = event.touches && event.touches[0];
       if (!touch) return;
-      const dy = Math.max(0, Math.round(touch.clientY - rt.touchStartY));
+      const deltaY = touch.clientY - rt.touchStartY;
+      const deltaX = Math.abs(touch.clientX - rt.touchStartX);
+      if (!this.data.dragging && (deltaY < -10 || deltaX > 18 && deltaX > deltaY)) {
+        rt.touchStartX = null;
+        rt.touchStartY = null;
+        return;
+      }
+      const dy = Math.max(0, Math.round(deltaY));
       rt.touchDeltaY = dy;
-      if (dy > 6) {
+      if (this.data.dragging || dy > 10 && dy > deltaX * 1.2) {
         this.setData({ dragging: true, dragOffsetPx: Math.min(dy, 360) });
       }
     },
@@ -528,11 +539,22 @@ Component({
       const rt = getModalRuntime(this);
       if (rt.touchStartY === null) return;
       const shouldClose = rt.touchDeltaY > 68;
+      rt.touchStartX = null;
       rt.touchStartY = null;
       rt.touchDeltaY = 0;
       if (shouldClose) {
         this.onClose();
       } else if (this.data.dragging || this.data.dragOffsetPx > 0) {
+        this.setData({ dragging: false, dragOffsetPx: 0 });
+      }
+    },
+
+    onSheetTouchCancel(): void {
+      const rt = getModalRuntime(this);
+      rt.touchStartX = null;
+      rt.touchStartY = null;
+      rt.touchDeltaY = 0;
+      if (this.data.dragging || this.data.dragOffsetPx > 0) {
         this.setData({ dragging: false, dragOffsetPx: 0 });
       }
     },
@@ -769,10 +791,10 @@ Component({
         success:res=>{
           if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code'||this.data.busy)return;
           const code=normalizePairingCode(res.data);
-          if(!code){this.setData({errorMessage:'No valid pairing code on clipboard.'});return;}
+          if(!code){wx.showToast({title:'No valid pairing code on clipboard.',icon:'none',duration:2500});return;}
           this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,errorMessage:''});
         },
-        fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')this.setData({errorMessage:'Clipboard unavailable.'});},
+        fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')wx.showToast({title:'Clipboard unavailable.',icon:'none',duration:2500});},
       });
     },
 

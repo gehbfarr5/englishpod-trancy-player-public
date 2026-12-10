@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -26,6 +27,40 @@ typedef QrScannerCallback = Future<String?> Function(BuildContext context);
 
 enum _ModalViewMode { home, showCode, enterCode, result }
 
+// A scrim tap closes the sheet even when system back is reserved for the
+// pairing subview. Flutter's default barrier calls maybePop for both actions.
+mixin _SyncBarrier<T> on ModalRoute<T> {
+  @override
+  Widget buildModalBarrier() {
+    final color = barrierColor ?? Colors.transparent;
+    return AnimatedModalBarrier(
+      color: animation!.drive(ColorTween(
+        begin: color.withValues(alpha: 0), end: color,
+      ).chain(CurveTween(curve: barrierCurve))),
+      dismissible: true,
+      semanticsLabel: barrierLabel,
+      barrierSemanticsDismissible: semanticsDismissible,
+      onDismiss: () { if (isCurrent) navigator?.pop(); },
+    );
+  }
+}
+
+class _SyncSheetRoute extends ModalBottomSheetRoute<void> with _SyncBarrier<void> {
+  _SyncSheetRoute({
+    required super.builder, required super.isScrollControlled,
+    super.capturedThemes, super.isDismissible, super.enableDrag,
+    super.barrierLabel, super.modalBarrierColor, super.backgroundColor,
+    super.constraints, super.shape, super.clipBehavior, super.sheetAnimationStyle,
+  });
+}
+
+class _SyncDialogRoute extends RawDialogRoute<void> with _SyncBarrier<void> {
+  _SyncDialogRoute({
+    required super.pageBuilder, super.barrierDismissible, super.barrierLabel,
+    super.barrierColor, super.transitionDuration, super.transitionBuilder,
+  });
+}
+
 Future<void> showProgressSyncModal({
   required BuildContext context,
   required SyncEngine engine,
@@ -38,15 +73,16 @@ Future<void> showProgressSyncModal({
   final isMobileSheet=!syncIsWeb&&engine.platform!='web';
   final reduced=MediaQuery.disableAnimationsOf(context);
   final desktop=!isMobileSheet&&MediaQuery.sizeOf(context).width>=600;
+  final navigator=Navigator.of(context,rootNavigator:true);
   if (isMobileSheet) {
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
+    await navigator.push(_SyncSheetRoute(
+      capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
       isScrollControlled: true,
       isDismissible: true,
-      enableDrag: true,
-      barrierColor: tokens.scrimColor,
-      backgroundColor: tokens.mobileSheetBg,
+      enableDrag: false,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      modalBarrierColor: tokens.scrimColor,
+      backgroundColor: Colors.transparent,
       constraints: const BoxConstraints(maxWidth: 460),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -58,13 +94,12 @@ Future<void> showProgressSyncModal({
         totalCount: totalCount, isMobileSheet: true, onScanQr: onScanQr,
         routeAnimation: const AlwaysStoppedAnimation(1),
       ),
-    );
+    ));
     return;
   }
-  final navigator=Navigator.of(context,rootNavigator:true);
   // RawDialogRoute is the route used by showGeneralDialog. Waiting for completed
   // restores the original capsule only after the reverse paint has finished.
-  final route=RawDialogRoute<void>(
+  final route=_SyncDialogRoute(
     barrierDismissible:true,barrierLabel:'Close progress sync modal',barrierColor:tokens.scrimColor,
     transitionDuration:Duration(milliseconds:reduced||origin==null?150:desktop?365:550),
     pageBuilder:(dialogCtx,animation,_)=>_ProgressSyncDialog(
@@ -106,6 +141,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   bool _ticketExpired = false;
   String? _localError;
   String? _bannerNotice;
+  String? _transientNotice;
+  Timer? _transientNoticeTimer;
+  int? _sheetPointer;
+  Offset? _sheetPointerStart;
+  double _sheetDragOffset = 0;
+  bool _sheetDragging = false;
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
   final _resultFocus=FocusNode(debugLabel:'Pairing result');
@@ -167,6 +208,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _qrEntryFocus.dispose();
     _qrTitleFocus.dispose();
     _pasteFeedbackTimer?.cancel();
+    _transientNoticeTimer?.cancel();
     _scanEpoch++;
     super.dispose();
   }
@@ -278,6 +320,68 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _focusPairingInput());
   }
 
+  void _returnToSyncHome() {
+    if (_busy && !_qrRequestActive) return;
+    final wasQr = _mode == _ModalViewMode.showCode;
+    _scanEpoch++;
+    _scanActive = false;
+    if (wasQr) _qrSettled = false;
+    if (_mode == _ModalViewMode.enterCode) {
+      _pasteEpoch++;
+      _pasteFeedbackTimer?.cancel();
+      _codeFocusNode.unfocus();
+    }
+    _transientNoticeTimer?.cancel();
+    setState(() {
+      _mode = _ModalViewMode.home;
+      _pageDirection = -1;
+      _localError = null;
+      _transientNotice = null;
+    });
+    _focusAfterFrame(wasQr ? _qrEntryFocus : _entryFocus, _ModalViewMode.home);
+  }
+
+  void _showTransientNotice(String message) {
+    _transientNoticeTimer?.cancel();
+    setState(() { _localError = null; _transientNotice = message; });
+    _transientNoticeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _transientNotice = null);
+    });
+  }
+
+  void _onSheetPointerDown(PointerDownEvent event) {
+    if (_sheetPointer != null || event.kind == PointerDeviceKind.mouse) return;
+    _sheetPointer = event.pointer;
+    _sheetPointerStart = event.position;
+  }
+
+  void _onSheetPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _sheetPointer || _sheetPointerStart == null) return;
+    final delta = event.position - _sheetPointerStart!;
+    if (!_sheetDragging) {
+      if (delta.dy > 10 && delta.dy > delta.dx.abs() * 1.2) {
+        _sheetDragging = true;
+      } else if (delta.dy < -10 || delta.dx.abs() > 18) {
+        _sheetPointer = null;
+        _sheetPointerStart = null;
+        return;
+      }
+    }
+    if (_sheetDragging) setState(() => _sheetDragOffset = math.max(0, delta.dy));
+  }
+
+  void _onSheetPointerEnd(PointerEvent event, {bool cancelled = false}) {
+    if (event.pointer != _sheetPointer) return;
+    final close = !cancelled && _sheetDragging && _sheetDragOffset > 68;
+    _sheetPointer = null;
+    _sheetPointerStart = null;
+    if (close) {
+      Navigator.of(context).pop();
+    } else if (_sheetDragging || _sheetDragOffset != 0) {
+      setState(() { _sheetDragging = false; _sheetDragOffset = 0; });
+    }
+  }
+
   void _focusPairingInput(){
     if(mounted&&_mode==_ModalViewMode.enterCode&&!_busy)_codeFocusNode.requestFocus();
   }
@@ -286,16 +390,24 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if(_busy||_mode!=_ModalViewMode.enterCode)return;
     final epoch=++_pasteEpoch;
     String? raw;
-    try{raw=(await Clipboard.getData(Clipboard.kTextPlain))?.text;}catch(_){}
+    try {
+      raw = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } catch (_) {
+      if (mounted && epoch == _pasteEpoch && _mode == _ModalViewMode.enterCode && !_busy) {
+        _showTransientNotice('Clipboard unavailable.');
+      }
+      return;
+    }
     if(!mounted||epoch!=_pasteEpoch||_mode!=_ModalViewMode.enterCode||_busy)return;
     final code=raw==null?null:normalizePairingCode(raw);
-    if(code==null){setState(()=>_localError='No valid pairing code on clipboard.');return;}
+    if(code==null){_showTransientNotice('No valid pairing code on clipboard.');return;}
     final formatted = formatDisplayPairingCode(code);
     _codeInputController.value = TextEditingValue(
       text: formatted, selection: TextSelection.collapsed(offset: formatted.length),
     );
     _pasteFeedbackTimer?.cancel();
-    setState(() { _localError=null; _pasteConfirmed=true; });
+    _transientNoticeTimer?.cancel();
+    setState(() { _localError=null; _transientNotice=null; _pasteConfirmed=true; });
     _pasteFeedbackTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted && _mode == _ModalViewMode.enterCode) {
         setState(() => _pasteConfirmed = false);
@@ -749,7 +861,36 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: surfaceContents,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              surfaceContents,
+              Positioned(
+                top: isMobile ? 44 : 34,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(child: AnimatedSwitcher(
+                  duration: media.disableAnimations ? Duration.zero : const Duration(milliseconds: 180),
+                  child: _transientNotice == null ? const SizedBox.shrink() : Center(
+                    key: ValueKey(_transientNotice),
+                    child: Semantics(liveRegion: true, child: Material(
+                      color: t.surfaceInset,
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: t.border)),
+                        child: Text(_transientNotice!, textAlign: TextAlign.center,
+                          style: TextStyle(color: t.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                    )),
+                  ),
+                )),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -760,21 +901,39 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       targetDotColor:engine.status==SyncStatus.pendingOffline||engine.status==SyncStatus.error?t.warning:t.accent,
       child:rawSurface):rawSurface;
 
-    if (isMobile) {
-      return sheetSurface;
-    }
-
-    // Web / Tesla centered compact dialog (keeps top-right close button, zero heavy blur shadow)
-    return AnimatedPadding(
+    final draggableSurface = Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onSheetPointerDown,
+      onPointerMove: _onSheetPointerMove,
+      onPointerUp: (event) => _onSheetPointerEnd(event),
+      onPointerCancel: (event) => _onSheetPointerEnd(event, cancelled: true),
+      child: AnimatedContainer(
+        duration: _sheetDragging || media.disableAnimations
+            ? Duration.zero : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, _sheetDragOffset, 0),
+        child: sheetSurface,
+      ),
+    );
+    // Web / Tesla retains its centered dialog and close button.
+    final Widget modal = isMobile ? draggableSurface : AnimatedPadding(
       duration: const Duration(milliseconds: 140),
       curve: Curves.easeOut,
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottomInset),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
-          child: sheetSurface,
+          child: draggableSurface,
         ),
       ),
+    );
+    final pairingSubview = _mode == _ModalViewMode.showCode || _mode == _ModalViewMode.enterCode;
+    return PopScope<void>(
+      canPop: !pairingSubview,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && pairingSubview) _returnToSyncHome();
+      },
+      child: modal,
     );
   }
 
@@ -858,18 +1017,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             key: const ValueKey('sync_modal_back_btn'),
             onTap: _busy && !_qrRequestActive
                 ? null
-                : () {
-                    final wasQr=_mode==_ModalViewMode.showCode;
-                    _scanEpoch++;_scanActive=false;
-                    if (wasQr) { _qrSettled = false; }
-                    if(_mode==_ModalViewMode.enterCode){_pasteEpoch++;_pasteFeedbackTimer?.cancel();_codeFocusNode.unfocus();}
-                    setState(() {
-                      _mode = _ModalViewMode.home;
-                      _pageDirection = -1;
-                      _localError = null;
-                    });
-                    _focusAfterFrame(wasQr?_qrEntryFocus:_entryFocus,_ModalViewMode.home);
-                  },
+                : _returnToSyncHome,
             borderRadius: BorderRadius.circular(999),
             child: Container(
               height: 28,
@@ -1061,6 +1209,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
         if(_canScan)
           TextButton(key:const ValueKey('sync_qr_to_scan_btn'),onPressed:_busy?null:_handleScanQr,
+            style: TextButton.styleFrom(overlayColor: Colors.transparent, splashFactory: NoSplash.splashFactory),
             child:Text('Scan QR code',style:TextStyle(fontSize:12.5,height:1.2,fontWeight:FontWeight.w600,color:t.accent)))
         else const SizedBox(height: 38),
       ],
@@ -1089,7 +1238,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: t.textSecondary),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         GestureDetector(
           onTap: () => _codeFocusNode.requestFocus(),
           child: Stack(
@@ -1150,7 +1299,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ],
           ),
         ),
-        SizedBox(height: 46, child: Center(child: InkWell(
+        const SizedBox(height: 8),
+        SizedBox(height: 30, child: Center(child: InkWell(
           key: const ValueKey('sync_paste_code_btn'),
           borderRadius: BorderRadius.circular(999),
           onTap: _busy ? null : _pastePairingCode,
@@ -1173,6 +1323,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
           ),
         ))),
+        const SizedBox(height: 12),
         SyncCodeKeypad(
           tokens: t,
           canAdd: !_busy && !codeReady,
@@ -1198,6 +1349,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           TextButton(
             key: const ValueKey('sync_scan_qr_btn'),
             onPressed: _busy ? null : _handleScanQr,
+            style: TextButton.styleFrom(overlayColor: Colors.transparent, splashFactory: NoSplash.splashFactory),
             child: Text(
               'Scan QR code',
               style: TextStyle(
@@ -1289,7 +1441,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         const SizedBox(height: 12),
         _buildBanners(t),
         Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 7),
+          padding: const EdgeInsets.only(bottom: 7),
           child: Text(
             'Devices (${devices.length})',
             style: TextStyle(

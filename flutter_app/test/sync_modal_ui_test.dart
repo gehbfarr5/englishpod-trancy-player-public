@@ -36,6 +36,7 @@ Future<void> pumpShowcaseTransition(WidgetTester tester) async {
 void main() {
   for (final (platform, preference) in [
     ('ios', AppThemePreference.dark), ('ios', AppThemePreference.light),
+    ('android', AppThemePreference.dark), ('android', AppThemePreference.light),
     ('harmonyos', AppThemePreference.dark), ('harmonyos', AppThemePreference.light),
   ]) {
     testWidgets('mobile sync sheet keeps its size, keypad and expired QR ($platform, ${preference.name})', (tester) async {

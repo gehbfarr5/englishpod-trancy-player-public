@@ -1416,6 +1416,15 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   }
 
   Widget _buildIdleContent(AppPalette p) {
+    final label = widget.isLoading
+        ? 'Loading'
+        : widget.isEnded
+            ? 'Replay'
+            : widget.isPlaying
+                ? 'Pause'
+                : 'Play';
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 400);
     return Row(
       key: const ValueKey('hero_idle_content'),
       mainAxisSize: MainAxisSize.min,
@@ -1447,26 +1456,36 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
         ),
         const SizedBox(width: 8),
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
+          duration: duration,
           curve: _M3Motion.easeSmoothOut,
-          child: Text(
-            widget.isLoading
-                ? 'Loading'
-                : widget.isEnded
-                    ? 'Replay'
-                    : widget.isPlaying
-                        ? 'Pause'
-                        : 'Play',
-            maxLines: 1,
-            softWrap: false,
-            textAlign: TextAlign.center,
-            textHeightBehavior: kOpticalCapsuleTextHeightBehavior,
-            style: TextStyle(
-              fontSize: 16,
-              height: 1,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-              color: p.accentFg,
+          alignment: Alignment.centerLeft,
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: _M3Motion.easeSmoothOut,
+            switchOutCurve: Curves.easeIn,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.centerLeft,
+              clipBehavior: Clip.none,
+              children: [
+                for (final child in previous)
+                  Positioned(left: 0, top: 0, bottom: 0, child: ExcludeSemantics(child: child)),
+                if (current != null) current,
+              ],
+            ),
+            child: Text(
+              label,
+              key: ValueKey('hero_label_$label'),
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.center,
+              textHeightBehavior: kOpticalCapsuleTextHeightBehavior,
+              style: TextStyle(
+                fontSize: 16,
+                height: 1,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+                color: p.accentFg,
+              ),
             ),
           ),
         ),
@@ -1493,8 +1512,13 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
     final double balanceOffsetPx = isComplete ? 0 : (releaseW - holdW) / 2;
     final String activePrefix = isComplete ? 'Release' : 'Hold';
 
-    return Transform.translate(
-      offset: Offset(-balanceOffsetPx, 0.0),
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: -balanceOffsetPx),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero : const Duration(milliseconds: 280),
+      curve: _M3Motion.easeSmoothOut,
+      builder: (context, offset, child) =>
+          Transform.translate(offset: Offset(offset, 0), child: child),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -9789,12 +9813,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Playback Speed',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: p.textPrimary,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 14),
+                    child: Text(
+                      'Playback Speed',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: p.textPrimary,
+                      ),
                     ),
                   ),
                 ),
