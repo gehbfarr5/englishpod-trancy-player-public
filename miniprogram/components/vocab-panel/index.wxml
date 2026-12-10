@@ -7,7 +7,7 @@
 -->
 <view class="vc-list">
   <view class="vc {{expandedIndex === index ? 'is-open' : ''}}" wx:for="{{entries}}" wx:key="index">
-    <view class="vc__head m3-tactile-985" hover-class="m3-press-985" hover-start-time="0" hover-stay-time="150" data-idx="{{index}}" bindtap="onToggle">
+    <view class="vc__head" hover-class="none" data-idx="{{index}}" bindtap="onToggle">
       <text class="vc__word">{{item.word}}</text>
       <text class="vc__pos">{{item.pos}}</text>
       <view class="vc__chevron {{expandedIndex === index ? '' : 'is-collapsed'}}">
@@ -23,10 +23,8 @@
           wx:for="{{item.examples}}"
           wx:for-item="ex"
           wx:key="segIdx"
-          class="vc__ex m3-tactile-94"
-          hover-class="m3-press-94"
-          hover-start-time="0"
-          hover-stay-time="150"
+          class="vc__ex"
+          hover-class="none"
           data-track="{{ex.track}}"
           data-idx="{{ex.segIdx}}"
           bindtap="onExample"

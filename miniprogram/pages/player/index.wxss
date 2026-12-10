@@ -402,11 +402,6 @@ control-dock {
   padding: 0 !important;
 }
 
-.pl__trial-lock-btn--hover {
-  transform: scale(0.985);
-  opacity: 0.92;
-}
-
 .pl__trial-lock-btn-text {
   font-size: 14px;
   font-weight: var(--ep-fw-bold);

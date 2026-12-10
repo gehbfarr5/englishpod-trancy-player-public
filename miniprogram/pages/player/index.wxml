@@ -100,7 +100,7 @@
           <text class="pl__trial-lock-desc">解锁全套 335 门课程，终身畅听完整音频与台本</text>
           <button
             class="pl__trial-lock-btn"
-            hover-class="pl__trial-lock-btn--hover"
+            hover-class="none"
             bindtap="onOpenUnlockModal"
           >
             <text class="pl__trial-lock-btn-text">立即解锁 · ¥{{priceYuan}}</text>

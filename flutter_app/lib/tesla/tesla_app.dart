@@ -97,13 +97,16 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
         onTap: () => open(id!, EntryIntent.resume),
         trailing: button('Play continue listening', Icons.play_arrow_rounded, () => open(id!, EntryIntent.resume, play: true))))),
       if (!p.saved) const Padding(padding: EdgeInsets.all(12), child: Text('Progress could not be saved. It remains available in this session.')),
-      Expanded(child: ListView.builder(padding: const EdgeInsets.symmetric(horizontal: 24), itemCount: p.lessons.length, itemBuilder: (context,i) {
+      Expanded(child: Theme(
+        data: Theme.of(context).copyWith(splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent, highlightColor: Colors.transparent),
+        child: ListView.builder(padding: const EdgeInsets.symmetric(horizontal: 24), itemCount: p.lessons.length, itemBuilder: (context,i) {
         final s = p.lessons[i], r = p.records[s.lessonId];
         return ListTile(minVerticalPadding: 16, leading: Text(s.lessonNumber.toString().padLeft(3,'0')),
           title: Text(s.title), subtitle: Text(s.level),
           trailing: Text(r?.completed == true ? 'Completed' : time(r?.tracks['pb']?.position ?? 0)),
           onTap: () => open(s.lessonId, EntryIntent.library));
-      }))]);
+      })))]);
   }
   Widget buildPlayer(bool wide) => Column(children: [
     SizedBox(height: 60, child: Row(children: [button('Library', Icons.arrow_back_rounded, back),
@@ -137,6 +140,9 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(32, 24, 32, 80), itemCount: p.segments.length,
         itemBuilder: (context, i) { final s = p.segments[i], active = i == p.activeIndex;
           return Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
             onTap: p.loading ? null : () => p.seek(s.start),
             child: Text(s.text, style: TextStyle(fontSize: s.isSection ? font * .7 : font,
               height: 1.5, fontWeight: active ? FontWeight.w600 : FontWeight.w400,

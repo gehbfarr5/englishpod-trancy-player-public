@@ -308,21 +308,23 @@ class _M3Motion {
   static const Duration durScroll = Duration(milliseconds: 380);
 }
 
-/// Tactile press wrapper:
-/// - For pure tap buttons (`onLongPress == null`), provides subtle tap feedback.
-/// - For elements supporting long-press (`onLongPress != null`), triggers `onTap` and `onLongPress`
-///   with haptic feedback only and ZERO visual animation or element scaling.
+/// Fixed controls can react on press; draggable areas can wait for a confirmed
+/// tap, while reading and list rows remain visually still.
+enum _TactileFeedback { onPress, onConfirmedTap, none }
+
 class _M3TactileScale extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final double pressedScale;
+  final _TactileFeedback feedback;
 
   const _M3TactileScale({
     required this.child,
     this.onTap,
     this.onLongPress,
     this.pressedScale = 0.94,
+    this.feedback = _TactileFeedback.onPress,
   });
 
   @override
@@ -331,31 +333,47 @@ class _M3TactileScale extends StatefulWidget {
 
 class _M3TactileScaleState extends State<_M3TactileScale> {
   bool _pressed = false;
+  bool _cancelled = false;
+  Timer? _confirmedRelease;
 
-  void _setPressed(bool val) {
+  void _setPressed(bool val, {bool cancelled = false}) {
     if (_pressed == val || !mounted) return;
-    setState(() => _pressed = val);
+    setState(() { _pressed = val; _cancelled = cancelled; });
+  }
+
+  @override
+  void dispose() {
+    _confirmedRelease?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool allowTapScale = widget.onTap != null;
+    final bool allowTapScale = widget.onTap != null &&
+        widget.feedback != _TactileFeedback.none &&
+        !MediaQuery.disableAnimationsOf(context);
+    final bool scaleOnPress = allowTapScale && widget.feedback == _TactileFeedback.onPress;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapDown: allowTapScale ? (_) => _setPressed(true) : null,
-      onTapUp: allowTapScale ? (_) => _setPressed(false) : null,
-      onTapCancel: allowTapScale ? () => _setPressed(false) : null,
+      onTapDown: scaleOnPress ? (_) => _setPressed(true) : null,
+      onTapUp: scaleOnPress ? (_) => _setPressed(false) : null,
+      onTapCancel: scaleOnPress ? () => _setPressed(false, cancelled: true) : null,
       onTap: widget.onTap == null
           ? null
           : () {
+              if (allowTapScale && widget.feedback == _TactileFeedback.onConfirmedTap) {
+                _confirmedRelease?.cancel();
+                _setPressed(true);
+                _confirmedRelease = Timer(_M3Motion.durMicro, () => _setPressed(false));
+              }
               HapticFeedback.selectionClick();
               widget.onTap!();
             },
-      onLongPressDown: allowTapScale ? (_) => _setPressed(true) : null,
-      onLongPressStart: allowTapScale ? (_) => _setPressed(true) : null,
-      onLongPressEnd: allowTapScale ? (_) => _setPressed(false) : null,
-      onLongPressCancel: allowTapScale ? () => _setPressed(false) : null,
-      onLongPressUp: allowTapScale ? () => _setPressed(false) : null,
+      onLongPressDown: scaleOnPress ? (_) => _setPressed(true) : null,
+      onLongPressStart: scaleOnPress ? (_) => _setPressed(true) : null,
+      onLongPressEnd: scaleOnPress ? (_) => _setPressed(false) : null,
+      onLongPressCancel: scaleOnPress ? () => _setPressed(false, cancelled: true) : null,
+      onLongPressUp: scaleOnPress ? () => _setPressed(false) : null,
       onLongPress: widget.onLongPress == null
           ? null
           : () {
@@ -366,7 +384,7 @@ class _M3TactileScaleState extends State<_M3TactileScale> {
               scale: _pressed ? widget.pressedScale : 1.0,
               duration: _pressed
                   ? _M3Motion.durMicro
-                  : const Duration(milliseconds: 260),
+                  : _cancelled ? Duration.zero : const Duration(milliseconds: 260),
               curve: _pressed ? Curves.easeOut : _M3Motion.easeBounce,
               child: widget.child,
             )
@@ -5547,12 +5565,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
   }
 
-  Widget _webButton(String label, IconData icon, AppPalette p, VoidCallback? action, {bool active = false}) {
+  Widget _webButton(String label, IconData icon, AppPalette p, VoidCallback? action, {bool active = false, bool insideScrollable = false}) {
     return Tooltip(message: label, excludeFromSemantics: true,
       decoration: BoxDecoration(color: p.deckBg, border: Border.all(color: p.border), borderRadius: BorderRadius.circular(8)),
       textStyle: TextStyle(color: p.textPrimary, fontSize: 12), child: Semantics(button: true, label: label, enabled: action != null,
       child: Opacity(opacity: action == null ? .35 : 1, child: IgnorePointer(ignoring: action == null,
         child: _M3TactileScale(onTap: () { _webTouch(); action?.call(); }, pressedScale: .93,
+          feedback: insideScrollable ? _TactileFeedback.onConfirmedTap : _TactileFeedback.onPress,
           child: Container(width: 48, height: 48, alignment: Alignment.center,
             decoration: BoxDecoration(color: active ? p.accentSoft : p.surface2,
               borderRadius: BorderRadius.circular(9999), border: Border.all(color: p.border)),
@@ -5704,24 +5723,33 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Widget _webOptions(AppPalette p, {VoidCallback? refresh, bool showImmersive = true}) {
     final w = _web;
     if (w == null) return const SizedBox();
-    Widget option(String label, bool value, VoidCallback toggle) => SwitchListTile(
+    final quietTextStyle = TextButton.styleFrom(foregroundColor: p.accent).copyWith(
+      overlayColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.pressed) ? Colors.transparent : null),
+    );
+    Widget option(String label, bool value, VoidCallback toggle) => Theme(
+      data: Theme.of(context).copyWith(splashFactory: NoSplash.splashFactory,
+        splashColor: Colors.transparent, highlightColor: Colors.transparent),
+      child: SwitchListTile(
       dense: true, contentPadding: EdgeInsets.zero, title: Text(label, style: TextStyle(color: p.textPrimary, fontSize: 13)),
       activeThumbColor: p.accent, activeTrackColor: p.accentSoft,
       inactiveThumbColor: p.textPassed, inactiveTrackColor: p.surface2,
-      trackOutlineColor: WidgetStateProperty.all(p.border), value: value, onChanged: (_) { _webTouch(); toggle(); refresh?.call(); });
+      overlayColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.pressed) ? Colors.transparent : null),
+      trackOutlineColor: WidgetStateProperty.all(p.border), value: value, onChanged: (_) { _webTouch(); toggle(); refresh?.call(); }));
     return Material(type: MaterialType.transparency, child: Column(mainAxisSize: MainAxisSize.min, children: [
       Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        _webButton('Previous sentence', Icons.skip_previous_rounded, p, w.loading ? null : _prevSentence),
-        _webButton('Previous lesson', Icons.fast_rewind_rounded, p, w.canNavigate(-1) ? () => unawaited(w.navigate(-1)) : null),
-        _webButton('Next lesson', Icons.fast_forward_rounded, p, w.canNavigate(1) ? () => unawaited(w.navigate(1)) : null),
-        _webButton('Next sentence', Icons.skip_next_rounded, p, w.loading ? null : _nextSentence),
+        _webButton('Previous sentence', Icons.skip_previous_rounded, p, w.loading ? null : _prevSentence, insideScrollable: true),
+        _webButton('Previous lesson', Icons.fast_rewind_rounded, p, w.canNavigate(-1) ? () => unawaited(w.navigate(-1)) : null, insideScrollable: true),
+        _webButton('Next lesson', Icons.fast_forward_rounded, p, w.canNavigate(1) ? () => unawaited(w.navigate(1)) : null, insideScrollable: true),
+        _webButton('Next sentence', Icons.skip_next_rounded, p, w.loading ? null : _nextSentence, insideScrollable: true),
       ]),
       option('Sentence loop', w.sentenceLoop, w.toggleSentenceLoop),
       option('Track loop', w.trackLoop, w.toggleTrackLoop),
       option('Auto-next Podcast', w.autoNext, w.toggleAutoNext),
       if (showImmersive) option('Immersive mode', w.immersive, () { w.toggleImmersive(); _webTouch(); }),
-      TextButton(style: TextButton.styleFrom(foregroundColor: p.accent), onPressed: () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accent))),
-      TextButton(style: TextButton.styleFrom(foregroundColor: p.accent), onPressed: _snapBackToActiveSentence, child: Text('Current sentence', style: TextStyle(color: p.accent))),
+      TextButton(style: quietTextStyle, onPressed: () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accent))),
+      TextButton(style: quietTextStyle, onPressed: _snapBackToActiveSentence, child: Text('Current sentence', style: TextStyle(color: p.accent))),
     ]));
   }
 
@@ -8316,6 +8344,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             // Left: Back to Course Library with tactile M3 scale & Dynamic Island optical padding
             _M3TactileScale(
               pressedScale: 0.93,
+              feedback: _TactileFeedback.onConfirmedTap,
               onTap: _returnToLibraryScreen,
               child: Container(
                 height: 36,
@@ -8399,6 +8428,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     final chip = _M3TactileScale(
       pressedScale: 0.94,
+      feedback: _TactileFeedback.onConfirmedTap,
       onTap: () async {
         if (_useWeb) {
           _webTouch();
@@ -8614,6 +8644,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (stageInfo == null) {
       return _M3TactileScale(
         pressedScale: 0.985,
+        feedback: _TactileFeedback.none,
         onTap: () => _jumpToSegment(index),
         child: Container(
           margin: const EdgeInsets.only(bottom: 18),
@@ -8678,6 +8709,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         padding: const EdgeInsets.only(top: 10),
                         child: _M3TactileScale(
                           pressedScale: 0.985,
+                          feedback: _TactileFeedback.none,
                           onTap: () => _jumpToSegment(index),
                           child: sentenceContent,
                         ),
@@ -8686,6 +8718,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             ] else
               _M3TactileScale(
                 pressedScale: 0.985,
+                feedback: _TactileFeedback.none,
                 onTap: () => _jumpToSegment(index),
                 child: sentenceContent,
               ),
@@ -8705,6 +8738,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }) {
     return _M3TactileScale(
       pressedScale: 0.98,
+      feedback: _TactileFeedback.none,
       onTap: () {
         setState(() {
           if (_collapsedStageBoxIds.contains(boxGroupId)) {
@@ -9163,6 +9197,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     return _M3TactileScale(
       pressedScale: 0.985,
+      feedback: _TactileFeedback.none,
       onTap: () {
         setState(() {
           if (isOpen) {
@@ -9302,6 +9337,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                             const EdgeInsets.only(bottom: 6),
                                         child: _M3TactileScale(
                                           pressedScale: 0.97,
+                                          feedback: _TactileFeedback.none,
                                           onTap: () async {
                                             _resetTranscriptScrollController();
                                             setState(() {
@@ -9769,6 +9805,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                     padding: const EdgeInsets.only(bottom: 6),
                     child: _M3TactileScale(
                       pressedScale: 0.97,
+                      feedback: _TactileFeedback.none,
                       onTap: () {
                         _setPlaybackSpeed(opt.$1);
                         Navigator.pop(sheetContext);
