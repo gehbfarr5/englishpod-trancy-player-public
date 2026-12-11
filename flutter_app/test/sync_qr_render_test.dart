@@ -1,0 +1,77 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:englishpod_trancy/widgets/sync/sync_qr_code.dart';
+import 'package:englishpod_trancy/widgets/sync/sync_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+SyncPaletteTokens tokens(bool dark) => SyncPaletteTokens.fromColors(
+      isDark: dark,
+      bgWell: Colors.black,
+      deckBg: Colors.black,
+      deckBorder: Colors.grey,
+      surface1: Colors.white,
+      surface2: Colors.white,
+      surface3: Colors.grey,
+      surfaceInset: Colors.grey,
+      border: Colors.grey,
+      metroOutline: Colors.grey,
+      textPrimary: Colors.black,
+      textPassed: Colors.grey,
+      textUpcoming: Colors.grey,
+      accent: dark ? Colors.green : Colors.deepOrange,
+      accentFg: Colors.white,
+      accentSoft: Colors.green,
+    );
+
+void main() {
+  for (final dark in [false, true]) {
+    for (final size in [144.0, 188.0]) {
+      for (final code in ['K7M9P2XR', '23456789', 'QWERTYUP', 'ZXCVBNM2']) {
+        testWidgets('branded QR ${dark ? 'dark' : 'light'} $size $code',
+            (tester) async {
+          final captureDir = Platform.environment['EP_QR_SNAPSHOTS'];
+          final boundaryKey = GlobalKey();
+          await tester.pumpWidget(MaterialApp(
+            home: MediaQuery(
+                data: const MediaQueryData(disableAnimations: true),
+                child: Center(
+                    child: RepaintBoundary(
+                        key: boundaryKey,
+                        child: SyncQrCodeWidget(
+                          payload: 'epsync://v1/pair?c=$code',
+                          tokens: tokens(dark),
+                          size: size,
+                        )))),
+          ));
+          await tester.pumpAndSettle();
+          final brand = tester
+              .widget<Image>(find.byKey(const ValueKey('sync_qr_brand_icon')));
+          expect((brand.image as AssetImage).assetName,
+              'assets/branding/brand_icon_${dark ? 'dark' : 'light'}.png');
+          expect(
+              tester
+                  .widget<ClipRRect>(
+                      find.byKey(const ValueKey('sync_qr_brand_clip')))
+                  .borderRadius,
+              BorderRadius.circular(14));
+          if (captureDir != null) {
+            final boundary = boundaryKey.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+            await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final data =
+                  await image.toByteData(format: ui.ImageByteFormat.png);
+              image.dispose();
+              File('$captureDir/${dark ? 'dark' : 'light'}-${size.toInt()}-$code.png')
+                  .writeAsBytesSync(data!.buffer
+                      .asUint8List(data.offsetInBytes, data.lengthInBytes));
+            });
+          }
+        });
+      }
+    }
+  }
+}

@@ -106,14 +106,45 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('No valid pairing code on clipboard.'), findsOneWidget);
+    expect(find.text('Clipboard is empty'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('sync_submit_claim_btn')),
+        matching: find.text('Clipboard is empty')), findsOneWidget);
     for (var i = 0; i < keys.length; i++) {
       expect(tester.getRect(find.byKey(keys[i])), before[i],
           reason: 'feedback must not move ${keys[i]}');
     }
     await tester.pump(const Duration(seconds: 4));
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('No valid pairing code on clipboard.'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Clipboard is empty'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('invalid clipboard and typed characters use the connect feedback without moving controls', (tester) async {
+    final engine = await openSync(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+    final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    final bounds = [tester.getRect(input), tester.getRect(paste), tester.getRect(connect)];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': 'INVALID-000'};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(paste);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: connect, matching: find.text('Invalid pairing code')), findsOneWidget);
+    expect(tester.getRect(input), bounds[0]);
+    expect(tester.getRect(paste), bounds[1]);
+    expect(tester.getRect(connect), bounds[2]);
+    await tester.enterText(input, 'K0');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.widget<TextField>(input).controller!.text, 'K');
+    expect(find.descendant(of: connect, matching: find.text('Invalid pairing code')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });

@@ -1,77 +1,181 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
 
 import 'sync_theme.dart';
 
-/// Pure-Dart cached QR code widget with an enforced high-contrast light quiet zone
-/// and single-Path painting inside a RepaintBoundary for 120fps HarmonyOS/Web rendering.
+/// A scannable pairing code with a short, local ripple on creation and taps.
 class SyncQrCodeWidget extends StatefulWidget {
-  final String payload;
-  final SyncPaletteTokens tokens;
-  final double size;
-
   const SyncQrCodeWidget({
     super.key,
     required this.payload,
     required this.tokens,
     this.size = 152,
+    this.active = true,
   });
+
+  final String payload;
+  final SyncPaletteTokens tokens;
+  final double size;
+  final bool active;
 
   @override
   State<SyncQrCodeWidget> createState() => _SyncQrCodeWidgetState();
 }
 
-class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget> {
-  late String _cachedPayload;
-  late QrImage _cachedQrImage;
+class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+  late QrImage _image;
+  Offset _origin = const Offset(.5, .5);
+  bool _arrival = true;
+  bool _foreground = true;
+  bool _initialized = false;
+
+  void _makeCode() {
+    // The centre badge intentionally covers some modules. H provides the
+    // highest correction level without changing the pairing payload.
+    _image = QrImage(QrCode.fromData(
+      data: widget.payload,
+      errorCorrectLevel: QrErrorCorrectLevel.H,
+    ));
+  }
 
   @override
   void initState() {
     super.initState();
-    _rebuildQr(widget.payload);
+    _makeCode();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  bool get _canAnimate =>
+      widget.active &&
+      _foreground &&
+      // Keep compatibility with the older Flutter SDKs used by this app.
+      // ignore: deprecated_member_use
+      TickerMode.of(context) &&
+      !MediaQuery.disableAnimationsOf(context);
+
+  void _startWave(
+      {required bool arrival, Offset origin = const Offset(.5, .5)}) {
+    _origin = origin;
+    _arrival = arrival;
+    if (_canAnimate) {
+      _wave.forward(from: 0);
+    } else {
+      _wave.stop();
+      _wave.value = 1;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      _startWave(arrival: true);
+    } else if (!_canAnimate && _wave.isAnimating) {
+      _wave.stop();
+      _wave.value = 1;
+    }
   }
 
   @override
   void didUpdateWidget(covariant SyncQrCodeWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.payload != widget.payload) {
-      _rebuildQr(widget.payload);
+      _makeCode();
+      _startWave(arrival: true);
+    } else if (!widget.active && oldWidget.active) {
+      // Expiry is immediate: never play or retain a transition on the code.
+      _wave.stop();
+      _wave.value = 1;
     }
   }
 
-  void _rebuildQr(String payload) {
-    _cachedPayload = payload;
-    final qrCode = QrCode.fromData(
-      data: payload,
-      errorCorrectLevel: QrErrorCorrectLevel.M,
-    );
-    _cachedQrImage = QrImage(qrCode);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground && _wave.isAnimating) {
+      _wave.stop();
+      _wave.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _wave.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
+    final iconSize = widget.size * .21;
     return RepaintBoundary(
-      child: Container(
-        width: widget.size,
-        height: widget.size,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: t.qrBg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: t.isDark
-                ? const Color(0x33FFFFFF)
-                : const Color(0x1F141413),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: widget.active
+            ? (details) => _startWave(
+                  arrival: false,
+                  origin: Offset(
+                    (details.localPosition.dx / widget.size).clamp(0, 1),
+                    (details.localPosition.dy / widget.size).clamp(0, 1),
+                  ),
+                )
+            : null,
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: t.qrBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: t.isDark
+                    ? const Color(0x33FFFFFF)
+                    : const Color(0x1F141413)),
           ),
-        ),
-        child: CustomPaint(
-          isComplex: true,
-          willChange: false,
-          painter: _QrMatrixPainter(
-            payload: _cachedPayload,
-            qrImage: _cachedQrImage,
-            foreground: t.qrFg,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Stack(alignment: Alignment.center, children: [
+              Positioned.fill(
+                child: AnimatedBuilder(
+                  animation: _wave,
+                  builder: (context, _) => CustomPaint(
+                    painter: _QrMatrixPainter(
+                      image: _image,
+                      foreground: t.qrFg,
+                      background: t.qrBg,
+                      accent: t.accent,
+                      progress: _wave.value,
+                      origin: _origin,
+                      arrival: _arrival,
+                    ),
+                  ),
+                ),
+              ),
+              ClipRRect(
+                key: const ValueKey('sync_qr_brand_clip'),
+                borderRadius: BorderRadius.circular(14),
+                child: Image.asset(
+                  t.isDark
+                      ? 'assets/branding/brand_icon_dark.png'
+                      : 'assets/branding/brand_icon_light.png',
+                  key: const ValueKey('sync_qr_brand_icon'),
+                  width: iconSize,
+                  height: iconSize,
+                  fit: BoxFit.cover,
+                  excludeFromSemantics: true,
+                ),
+              ),
+            ]),
           ),
         ),
       ),
@@ -80,48 +184,106 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget> {
 }
 
 class _QrMatrixPainter extends CustomPainter {
-  final String payload;
-  final QrImage qrImage;
-  final Color foreground;
-
   const _QrMatrixPainter({
-    required this.payload,
-    required this.qrImage,
+    required this.image,
     required this.foreground,
+    required this.background,
+    required this.accent,
+    required this.progress,
+    required this.origin,
+    required this.arrival,
   });
+
+  final QrImage image;
+  final Color foreground, background, accent;
+  final double progress;
+  final Offset origin;
+  final bool arrival;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final count = qrImage.moduleCount;
-    if (count <= 0) return;
+    final count = image.moduleCount;
+    final unit = size.shortestSide / (count + 8); // four-module quiet zone
+    final start = (size.shortestSide - unit * count) / 2;
+    final center = Offset(origin.dx * size.width, origin.dy * size.height);
+    final reach = [
+      Offset.zero,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      Offset(size.width, size.height)
+    ].map((p) => (p - center).distance).reduce(math.max);
+    final paint = Paint()..isAntiAlias = true;
+    final moving = progress < 1;
 
-    final moduleSize = size.width / count;
-    final path = Path();
-    for (var row = 0; row < count; row++) {
-      final top = row * moduleSize;
-      for (var col = 0; col < count; col++) {
-        if (!qrImage.isDark(row, col)) continue;
-        path.addRect(
-          Rect.fromLTWH(
-            col * moduleSize,
-            top,
-            moduleSize + 0.3,
-            moduleSize + 0.3,
-          ),
-        );
+    void drawModule(double x, double y, {bool finder = false}) {
+      final point = Offset(start + (x + (finder ? 3.5 : .5)) * unit,
+          start + (y + (finder ? 3.5 : .5)) * unit);
+      final delta = point - center;
+      final dist = delta.distance;
+      final distanceRatio = reach == 0 ? 0.0 : dist / reach;
+      final band = ((dist - progress * reach) / (unit * 4)).abs();
+      final strength =
+          moving ? math.exp(-band * band) * math.sin(progress * math.pi) : 0.0;
+      final direction = dist == 0 ? Offset.zero : delta / dist;
+      final shifted = point + direction * (unit * .55 * strength);
+      final growth = arrival && moving
+          ? ((progress - distanceRatio * .45) / .32).clamp(0.0, 1.0)
+          : 1.0;
+      if (growth <= 0) return;
+      canvas.save();
+      canvas.translate(shifted.dx, shifted.dy);
+      canvas.scale(growth * (1 + strength * .12));
+      paint.color = Color.lerp(foreground, accent, strength * .7)!;
+      if (finder) {
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                    center: Offset.zero, width: 7 * unit, height: 7 * unit),
+                Radius.circular(2 * unit)),
+            paint);
+        paint.color = background;
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                    center: Offset.zero, width: 5 * unit, height: 5 * unit),
+                Radius.circular(unit)),
+            paint);
+        paint.color = Color.lerp(foreground, accent, strength * .7)!;
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(
+                Rect.fromCenter(
+                    center: Offset.zero, width: 3 * unit, height: 3 * unit),
+                Radius.circular(.75 * unit)),
+            paint);
+      } else {
+        canvas.drawCircle(Offset.zero, unit * .46, paint);
       }
+      canvas.restore();
     }
 
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = foreground
-        ..style = PaintingStyle.fill
-        ..isAntiAlias = false,
-    );
+    bool inFinder(int row, int col) =>
+        (row < 7 && col < 7) ||
+        (row < 7 && col >= count - 7) ||
+        (row >= count - 7 && col < 7);
+    for (var row = 0; row < count; row++) {
+      for (var col = 0; col < count; col++) {
+        if (image.isDark(row, col) && !inFinder(row, col)) {
+          drawModule(col.toDouble(), row.toDouble());
+        }
+      }
+    }
+    drawModule(0, 0, finder: true);
+    drawModule((count - 7).toDouble(), 0, finder: true);
+    drawModule(0, (count - 7).toDouble(), finder: true);
   }
 
   @override
-  bool shouldRepaint(covariant _QrMatrixPainter oldDelegate) =>
-      oldDelegate.payload != payload || oldDelegate.foreground != foreground;
+  bool shouldRepaint(covariant _QrMatrixPainter old) =>
+      old.image != image ||
+      old.foreground != foreground ||
+      old.background != background ||
+      old.accent != accent ||
+      old.progress != progress ||
+      old.origin != origin ||
+      old.arrival != arrival;
 }

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../optical_capsule.dart';
+import 'clipboard_morph_icon.dart';
 import 'motion_tokens.dart';
 
 /// M02: a single stable control; only a real clipboard acknowledgement
@@ -111,35 +113,27 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
               height: 32, width: 120, padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(color: Color.lerp(widget.surface, widget.accent, p),
                 borderRadius: BorderRadius.circular(999), border: Border.all(color: widget.border)),
-              child: Opacity(opacity: widget.enabled ? 1 : .45, child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedSwitcher(
-                    duration: Duration(milliseconds: reduced ? 0 : 300),
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: ScaleTransition(scale: Tween(begin: .25, end: 1.0).animate(animation), child: child),
+              child: Opacity(opacity: widget.enabled ? 1 : .45, child: Center(
+                child: AnimatedSize(
+                  duration: Duration(milliseconds: reduced ? 0 : 300),
+                  curve: Curves.easeOutCubic,
+                  child: OpticalCapsuleContent(
+                    height: 32, fontSize: 11.5,
+                    leadingKind: OpticalCapsuleAdornment.icon, leadingSize: 15,
+                    leading: ClipboardMorphIcon(
+                      key: ValueKey(copied ? 'copy_check' : 'copy_icon'),
+                      progress: p, color: foreground),
+                    label: AnimatedSwitcher(
+                      key: const ValueKey('inline_copy_label'),
+                      duration: Duration(milliseconds: reduced ? 0 : 300),
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation, child: SlideTransition(
+                          position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(animation), child: child)),
+                      child: Text(label, key: ValueKey(label), maxLines: 1,
+                        style: TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:foreground)),
                     ),
-                    child: Icon(copied ? Icons.check_rounded : Icons.copy_rounded,
-                      key: ValueKey(copied ? 'copy_check' : 'copy_icon'), size: 15, color: foreground),
                   ),
-                  const SizedBox(width: 6),
-                  Row(key: const ValueKey('inline_copy_label'), mainAxisSize: MainAxisSize.min,
-                    children: [for (var i=0;i<label.length;i++)
-                      AnimatedSwitcher(
-                        duration: Duration(milliseconds: reduced ? 0 : 300),
-                        transitionBuilder: (child, animation) {
-                          final staggered = CurvedAnimation(parent: animation,
-                            curve: Interval((i * .05).clamp(0.0, .35), 1, curve: Curves.easeOutCubic));
-                          return FadeTransition(opacity: staggered, child: SlideTransition(
-                            position: Tween(begin: const Offset(0, .35), end: Offset.zero).animate(staggered), child: child));
-                        },
-                        child: Text(label[i], key: ValueKey('$i-${label[i]}'),
-                          style: TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:foreground)),
-                      ),
-                    ]),
-                ],
+                ),
               )),
             )),
           )),

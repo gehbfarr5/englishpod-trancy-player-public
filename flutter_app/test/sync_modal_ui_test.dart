@@ -107,13 +107,9 @@ void main() {
       api.createGate = Completer<void>();
       await tester.tap(refresh);
       await tester.pump();
-      expect(qr, findsOneWidget);
-      if (platform == 'harmonyos') {
-        expect(find.byKey(const ValueKey('sync_harmony_refresh_loading')), findsOneWidget);
-        expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
-      } else {
-        expect(find.byType(CircularProgressIndicator), findsWidgets);
-      }
+      expect(qr, findsNothing);
+      expect(find.byKey(const ValueKey('sync_qr_skeleton')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(tester.getRect(surface), originalBounds);
       api.createGate!.complete();
       await tester.pump();
@@ -152,7 +148,7 @@ void main() {
       });
       await tester.tap(paste);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Pasted'), findsOneWidget);
       expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);

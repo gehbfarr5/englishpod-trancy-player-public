@@ -12,13 +12,14 @@ import '../../services/sync/sync_platform.dart';
 import '../../services/sync/sync_presentation.dart';
 import '../motion/inline_action_feedback.dart';
 import '../motion/inline_copy_feedback.dart';
+import '../motion/clipboard_morph_icon.dart';
 import '../motion/device_disclosure.dart';
 import '../motion/device_row_motion.dart';
 import '../motion/progress_capsule_morph.dart';
 import '../optical_capsule.dart';
-import '../player_transport_icons.dart';
 import 'sync_qr_code.dart';
 import 'sync_code_keypad.dart';
+import 'sync_code_sound.dart';
 import 'sync_skeleton.dart';
 import 'sync_showcase.dart';
 import 'sync_theme.dart';
@@ -143,6 +144,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   String? _bannerNotice;
   String? _transientNotice;
   Timer? _transientNoticeTimer;
+  bool _codeInputInvalid = false;
+  int _codeErrorRevision = 0;
   int? _sheetPointer;
   Offset? _sheetPointerStart;
   double _sheetDragOffset = 0;
@@ -171,6 +174,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   int _pasteEpoch=0;
   bool _pasteConfirmed = false;
   Timer? _pasteFeedbackTimer;
+  Timer? _pasteFillTimer;
   int _pageDirection = 1;
   final _progressLabelKey=GlobalKey(),_progressDotKey=GlobalKey();
   bool get _canMorph=>widget.origin!=null&&widget.origin!.viewport==MediaQuery.sizeOf(context)&&!MediaQuery.disableAnimationsOf(context);
@@ -208,6 +212,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _qrEntryFocus.dispose();
     _qrTitleFocus.dispose();
     _pasteFeedbackTimer?.cancel();
+    _pasteFillTimer?.cancel();
     _transientNoticeTimer?.cancel();
     _scanEpoch++;
     super.dispose();
@@ -309,11 +314,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _scanEpoch++;_scanActive=false;
     _pasteEpoch++;
     _pasteFeedbackTimer?.cancel();
+    _pasteFillTimer?.cancel();
     _codeInputController.clear();
     setState(() {
       _localError = null;
       _bannerNotice = null;
       _pasteConfirmed = false;
+      _codeInputInvalid = false;
       _pageDirection = 1;
       _mode = _ModalViewMode.enterCode;
     });
@@ -329,6 +336,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (_mode == _ModalViewMode.enterCode) {
       _pasteEpoch++;
       _pasteFeedbackTimer?.cancel();
+      _pasteFillTimer?.cancel();
       _codeFocusNode.unfocus();
     }
     _transientNoticeTimer?.cancel();
@@ -342,9 +350,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _showTransientNotice(String message) {
+    playSyncCodeSound('error');
     _transientNoticeTimer?.cancel();
     setState(() { _localError = null; _transientNotice = message; });
-    _transientNoticeTimer = Timer(const Duration(seconds: 3), () {
+    _transientNoticeTimer = Timer(const Duration(milliseconds: 2400), () {
       if (mounted) setState(() => _transientNotice = null);
     });
   }
@@ -389,6 +398,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Future<void> _pastePairingCode()async{
     if(_busy||_mode!=_ModalViewMode.enterCode)return;
     final epoch=++_pasteEpoch;
+    _pasteFillTimer?.cancel();
     String? raw;
     try {
       raw = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
@@ -400,14 +410,43 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     }
     if(!mounted||epoch!=_pasteEpoch||_mode!=_ModalViewMode.enterCode||_busy)return;
     final code=raw==null?null:normalizePairingCode(raw);
-    if(code==null){_showTransientNotice('No valid pairing code on clipboard.');return;}
-    final formatted = formatDisplayPairingCode(code);
-    _codeInputController.value = TextEditingValue(
-      text: formatted, selection: TextSelection.collapsed(offset: formatted.length),
-    );
+    if(code==null){
+      if(raw != null && raw.trim().isNotEmpty) {
+        setState(() { _codeInputInvalid = true; _codeErrorRevision++; });
+        _showTransientNotice('Invalid pairing code');
+      } else {
+        _showTransientNotice('Clipboard is empty');
+      }
+      return;
+    }
+    void fill(int count) {
+      final partial = code.substring(0, count);
+      final formatted = partial.length > 4 ? '${partial.substring(0, 4)}-${partial.substring(4)}' : partial;
+      _codeInputController.value = TextEditingValue(
+        text: formatted, selection: TextSelection.collapsed(offset: formatted.length));
+      setState(() {});
+    }
     _pasteFeedbackTimer?.cancel();
     _transientNoticeTimer?.cancel();
-    setState(() { _localError=null; _transientNotice=null; _pasteConfirmed=true; });
+    setState(() { _localError=null; _transientNotice=null; _pasteConfirmed=true; _codeInputInvalid=false; });
+    if (MediaQuery.disableAnimationsOf(context)) {
+      fill(code.length);
+      playSyncCodeSound('success');
+    } else {
+      fill(1);
+      playSyncCodeSound('key');
+      var count = 1;
+      _pasteFillTimer = Timer.periodic(const Duration(milliseconds: 55), (timer) {
+        if (!mounted || epoch != _pasteEpoch || _mode != _ModalViewMode.enterCode || _busy) {
+          timer.cancel();
+          return;
+        }
+        count++;
+        fill(count);
+        playSyncCodeSound('key', index: count - 1);
+        if (count == code.length) timer.cancel();
+      });
+    }
     _pasteFeedbackTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted && _mode == _ModalViewMode.enterCode) {
         setState(() => _pasteConfirmed = false);
@@ -451,11 +490,22 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if(_feedback==PairFeedback.none)setState(()=>_mode=previous);
     }catch(_){
       if(!mounted||epoch!=_pairFlowEpoch)return;
+      final invalidCode = previous == _ModalViewMode.enterCode &&
+          const {'INVALID_CODE', 'CODE_NOT_FOUND', 'CODE_USED', 'CODE_EXPIRED'}.contains(widget.engine.errorCode);
       setState((){
         _busy=false;_pairFlowActive=false;
         if(_feedback==PairFeedback.none)_mode=previous;
-        _localError=widget.engine.errorMessage;
+        if (invalidCode && _feedback == PairFeedback.none) {
+          _codeInputInvalid=true;
+          _codeErrorRevision++;
+          _localError=null;
+        } else {
+          _localError=widget.engine.errorMessage;
+        }
       });
+      if (invalidCode && _feedback == PairFeedback.none) {
+        _showTransientNotice('Invalid pairing code');
+      }
     }
   }
 
@@ -738,11 +788,16 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _onCodeInputChanged(String raw) {
+    _pasteEpoch++;
+    _pasteFillTimer?.cancel();
     final filtered = StringBuffer();
+    var invalidCharacter = false;
     for (var i = 0; i < raw.length; i++) {
       final ch = raw[i].toUpperCase();
       if (kSyncPairingAlphabet.contains(ch)) {
         filtered.write(ch);
+      } else if (ch != '-' && ch.trim().isNotEmpty) {
+        invalidCharacter = true;
       }
       if (filtered.length >= 8) break;
     }
@@ -756,7 +811,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         selection: TextSelection.collapsed(offset: formatted.length),
       );
     }
-    setState(() {});
+    _transientNoticeTimer?.cancel();
+    setState(() {
+      _codeInputInvalid = invalidCharacter;
+      if (invalidCharacter) _codeErrorRevision++;
+      _transientNotice = null;
+    });
+    if (invalidCharacter) {
+      _showTransientNotice('Invalid pairing code');
+    } else {
+      playSyncCodeSound('key', index: math.max(0, clean.length - 1));
+    }
   }
 
   void _editPairingCode({String? character, bool delete = false}) {
@@ -861,36 +926,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              surfaceContents,
-              Positioned(
-                top: isMobile ? 44 : 34,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(child: AnimatedSwitcher(
-                  duration: media.disableAnimations ? Duration.zero : const Duration(milliseconds: 180),
-                  child: _transientNotice == null ? const SizedBox.shrink() : Center(
-                    key: ValueKey(_transientNotice),
-                    child: Semantics(liveRegion: true, child: Material(
-                      color: t.surfaceInset,
-                      elevation: 6,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 320),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: t.border)),
-                        child: Text(_transientNotice!, textAlign: TextAlign.center,
-                          style: TextStyle(color: t.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
-                      ),
-                    )),
-                  ),
-                )),
-              ),
-            ],
-          ),
+          child: surfaceContents,
         ),
       ),
     );
@@ -1139,7 +1175,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final display = _qrSettled ? _lastVisibleTicket : null;
     final loading = _qrRequestActive || !_qrSettled;
     final qrSize = ((sheetHeight - 250) * .51).clamp(144.0, 188.0);
-    final harmonyLoading = isHarmonyHost || widget.engine.platform == 'harmonyos';
     return Column(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1153,19 +1188,24 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           key: const ValueKey('sync_qr_outer'),
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
           child: Column(mainAxisSize:MainAxisSize.min,children:[
+            if (loading)
+              SyncQrSkeleton(key:const ValueKey('sync_qr_skeleton'),size:qrSize,color:t.cardSkeletonLine)
+            else ...[
             SizedBox(width:qrSize,height:qrSize,child:Stack(alignment:Alignment.center,children:[
               if(display!=null)
-                ExcludeSemantics(excluding:!valid,child:Opacity(opacity:valid?1:.25,
-                  child:SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:display.qrPayload,tokens:t,size:qrSize)))
-              else if(loading)
-                SyncSkeleton(key:const ValueKey('sync_qr_skeleton'),width:qrSize,height:qrSize,color:t.cardSkeletonLine,radius:14)
+                ExcludeSemantics(excluding:!valid,child:ColorFiltered(
+                  key: const ValueKey('sync_qr_expiry_filter'),
+                  colorFilter: valid ? const ColorFilter.mode(Colors.transparent, BlendMode.dst)
+                    : const ColorFilter.matrix(<double>[
+                      .2126, .7152, .0722, 0, 0,
+                      .2126, .7152, .0722, 0, 0,
+                      .2126, .7152, .0722, 0, 0,
+                      0, 0, 0, .38, 0,
+                    ]),
+                  child:SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:display.qrPayload,tokens:t,size:qrSize,active:valid)))
               else
                 Container(width:qrSize,height:qrSize,decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(14))),
-              if(loading&&display!=null)
-                harmonyLoading
-                  ? EpHeroLoadingIcon(key:const ValueKey('sync_harmony_refresh_loading'),color:t.accent,size:26,useHarmonyOverride:true)
-                  : SizedBox(width:26,height:26,child:CircularProgressIndicator(strokeWidth:2.5,color:t.accent))
-              else if(!valid&&!loading)
+              if(!valid)
                 FilledButton.icon(
                   key:const ValueKey('sync_regenerate_code_btn'),
                   onPressed:_busy?null:_handleGenerateCode,
@@ -1182,7 +1222,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     forceExpired:expired,tokens:t,onExpired:(){
                       if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
                     })
-                : loading ? SyncSkeleton(width:82,height:10,color:t.cardSkeletonLine)
                 : Text('Code unavailable',style:TextStyle(color:t.textSecondary,fontSize:11.5)),
             )),
             const SizedBox(height:6),
@@ -1190,8 +1229,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ? Opacity(opacity:valid?1:.45,child:Text(display.displayCode,key:const ValueKey('sync_display_pairing_code'),
                   style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
                     fontFeatures:const [FontFeature.tabularFigures()])))
-              : loading ? SyncSkeleton(width:126,height:20,color:t.cardSkeletonLine)
               : Text('— — — —',style:TextStyle(color:t.textMuted,fontSize:18)))),
+            ],
             const SizedBox(height:8),
             SizedBox(height:32,child:Center(child:InlineCopyFeedback(
               key:const ValueKey('sync_copy_code_btn'),payload:display?.code??'',enabled:valid,
@@ -1239,7 +1278,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           style: TextStyle(fontSize: 12, color: t.textSecondary),
         ),
         const SizedBox(height: 10),
-        GestureDetector(
+        TweenAnimationBuilder<double>(
+          key: ValueKey('sync_code_shake_$_codeErrorRevision'),
+          tween: Tween(begin: 0, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
+          builder: (context, value, child) => Transform.translate(
+            offset: Offset(_codeInputInvalid ? math.sin(value * math.pi * 4) * 5 * (1 - value) : 0, 0),
+            child: child,
+          ),
+          child: GestureDetector(
           onTap: () => _codeFocusNode.requestFocus(),
           child: Stack(
             alignment: Alignment.center,
@@ -1266,6 +1313,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         tokens: t,
                         char: i < cleanCode.length ? cleanCode[i] : '',
                         isActive: i == cleanCode.length.clamp(0, 7),
+                        invalid: _codeInputInvalid,
                       ),
                       if (i != 3 && i != 7) const SizedBox(width: 5),
                     ],
@@ -1298,7 +1346,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ],
           ),
-        ),
+        )),
         const SizedBox(height: 8),
         SizedBox(height: 30, child: Center(child: InkWell(
           key: const ValueKey('sync_paste_code_btn'),
@@ -1311,16 +1359,25 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               color: t.surfaceInset, borderRadius: BorderRadius.circular(999),
               border: Border.all(color: t.border),
             ),
-            child: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero : const Duration(milliseconds: 250),
-              child: Row(key: ValueKey(_pasteConfirmed), mainAxisAlignment: MainAxisAlignment.center, children: [
-                Icon(_pasteConfirmed ? Icons.check_rounded : Icons.content_paste_rounded, size: 13.5, color: t.accent),
-                const SizedBox(width: 4),
-                Text(_pasteConfirmed ? 'Pasted' : 'Paste', style: TextStyle(
-                  fontSize: 11.5, fontWeight: FontWeight.w700, color: t.textPrimary)),
-              ]),
-            ),
+            child: Center(child: TweenAnimationBuilder<double>(
+              tween: Tween(end: _pasteConfirmed ? 1 : 0),
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
+              builder: (context, progress, _) => AnimatedSize(
+                duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
+                child: OpticalCapsuleContent(
+                  height: 30, fontSize: 11.5,
+                  leadingKind: OpticalCapsuleAdornment.icon, leadingSize: 13.5,
+                  leading: ClipboardMorphIcon(progress: progress, color: t.accent, paste: true, size: 13.5),
+                  label: AnimatedSwitcher(
+                    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 250),
+                    transitionBuilder: (child, animation) => FadeTransition(opacity: animation,
+                      child: SlideTransition(position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(animation), child: child)),
+                    child: Text(_pasteConfirmed ? 'Pasted' : 'Paste', key: ValueKey(_pasteConfirmed),
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: t.textPrimary)),
+                  ),
+                ),
+              ),
+            )),
           ),
         ))),
         const SizedBox(height: 12),
@@ -1338,9 +1395,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           label: 'Connect',
           icon: Icons.link_rounded,
           tokens: t,
+          feedback: _transientNotice,
+          feedbackCapable: true,
           loading: _busy,
-          enabled: !_busy && codeReady,
-          onPressed: !_busy && codeReady
+          enabled: !_busy && codeReady && _transientNotice == null,
+          onPressed: !_busy && codeReady && _transientNotice == null
               ? () => _submitPairingInput(_codeInputController.text)
               : null,
         ),
@@ -1755,11 +1814,13 @@ class _CodeBoxCell extends StatelessWidget {
   final SyncPaletteTokens tokens;
   final String char;
   final bool isActive;
+  final bool invalid;
 
   const _CodeBoxCell({
     required this.tokens,
     required this.char,
     required this.isActive,
+    this.invalid = false,
   });
 
   @override
@@ -1774,20 +1835,24 @@ class _CodeBoxCell extends StatelessWidget {
         color: isActive ? t.accentSoft : t.cardFill,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isActive
+          color: invalid
+              ? (t.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
+              : isActive
               ? t.accent
               : (filled ? t.accent.withValues(alpha: 0.45) : t.border),
           width: isActive ? 1.5 : 1.2,
         ),
       ),
-      child: Text(
-        char,
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
-          color: t.textPrimary,
-          fontFeatures: const [FontFeature.tabularFigures()],
+      child: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(position: Tween(begin: const Offset(0, .25), end: Offset.zero).animate(animation), child: child),
         ),
+        child: Text(char, key: ValueKey(char), style: TextStyle(
+          fontSize: 18, fontWeight: FontWeight.w800, color: t.textPrimary,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        )),
       ),
     );
   }
@@ -1895,6 +1960,8 @@ class _PrimaryButton extends StatelessWidget {
   final bool loading;
   final bool enabled;
   final VoidCallback? onPressed;
+  final bool feedbackCapable;
+  final String? feedback;
 
   const _PrimaryButton({
     super.key,
@@ -1903,12 +1970,61 @@ class _PrimaryButton extends StatelessWidget {
     required this.tokens,
     this.loading = false,
     this.enabled = true,
+    this.feedbackCapable = false,
+    this.feedback,
     this.onPressed,
   });
 
   @override
   Widget build(BuildContext context) {
     final active = enabled && onPressed != null;
+    if (feedbackCapable) {
+      final showingFeedback = feedback != null;
+      final fg = showingFeedback
+          ? (tokens.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
+          : tokens.accentFg;
+      final bg = showingFeedback ? tokens.surfaceInset : tokens.accent;
+      final duration = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero : const Duration(milliseconds: 300);
+      return Semantics(
+        liveRegion: showingFeedback,
+        child: ElevatedButton(
+          onPressed: active ? onPressed : null,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: bg, foregroundColor: fg,
+            disabledBackgroundColor: showingFeedback ? bg : tokens.accent.withValues(alpha: .35),
+            disabledForegroundColor: showingFeedback ? fg : tokens.accentFg.withValues(alpha: .65),
+            minimumSize: const Size.fromHeight(44), elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13),
+              side: showingFeedback ? BorderSide(color: tokens.border) : BorderSide.none),
+          ),
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: const Cubic(.22, 1, .36, 1),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.center,
+              children: [...previous, if (current != null) current],
+            ),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(position: Tween(begin: const Offset(0, .18), end: Offset.zero).animate(animation), child: child),
+            ),
+            child: Row(
+              key: ValueKey(feedback ?? label),
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(showingFeedback ? Icons.info_outline_rounded : icon, size: 18),
+                const SizedBox(width: 7),
+                Flexible(child: Text(feedback ?? label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800))),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return ElevatedButton.icon(
       onPressed: active ? onPressed : null,
       style: ElevatedButton.styleFrom(

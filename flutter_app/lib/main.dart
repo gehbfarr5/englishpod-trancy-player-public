@@ -3229,7 +3229,7 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
     final bool isComplete = _stage == _HeroHoldStage.complete;
     final bool isPlayedBefore =
         _showingHoldContent ? _holdPlayedSnapshot : widget.isPlayedBefore;
-    final String actionWord = isPlayedBefore ? 'replay' : 'start';
+    final String actionWord = isPlayedBefore ? 'REPLAY' : 'START';
 
     final Color pillBg = isComplete ? p.accent : p.accentSoft;
     final Color pillFg = isComplete ? p.accentFg : p.accent;
@@ -3242,14 +3242,7 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
       color: pillFg,
     );
 
-    final TextStyle holdPillStyle = TextStyle(
-      fontSize: 10,
-      height: 1.15,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.0,
-      color: pillFg,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final TextStyle holdPillStyle = idleBadgeStyle;
 
     // 6.0px dot + 6.0px gap + idle text width
     final double idleW = 12.0 +
@@ -3259,17 +3252,17 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
           idleBadgeStyle,
         );
     final double holdWordW =
-        _measureStaggeredWordWidth(context, 'Hold', holdPillStyle);
+        _measureStaggeredWordWidth(context, 'HOLD', holdPillStyle);
     final double releaseWordW =
-        _measureStaggeredWordWidth(context, 'Release', holdPillStyle);
+        _measureStaggeredWordWidth(context, 'RELEASE', holdPillStyle);
     final double toWordW =
-        _measureStaggeredWordWidth(context, 'to', holdPillStyle);
+        _measureStaggeredWordWidth(context, 'TO', holdPillStyle);
     final double actionWordW =
         _measureStaggeredWordWidth(context, actionWord, holdPillStyle);
     final double suffixW =
         _kPillWordGap + toWordW + _kPillWordGap + actionWordW;
 
-    final String activePrefix = isComplete ? 'Release' : 'Hold';
+    final String activePrefix = isComplete ? 'RELEASE' : 'HOLD';
     final double activePhraseW =
         (isComplete ? releaseWordW : holdWordW) + suffixW;
     final double targetContentW = _showingHoldContent ? activePhraseW : idleW;
@@ -3318,7 +3311,7 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
       alignment: Alignment.centerLeft,
       child: _KobraFullPhraseSwitcher(
         prefixWord: activePrefix,
-        middleWord: 'to',
+        middleWord: 'TO',
         actionWord: actionWord,
         wordGap: _kPillWordGap,
         style: holdPillStyle,
