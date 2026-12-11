@@ -271,13 +271,13 @@ void main() {
     api.nextPullResult=SyncPullResponse(serverTimeMs:api.serverTimeMs,serverSeq:api.serverSeq,hasMore:true,lessons:const []);
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(api.claimCalls,1);
-    expect(find.text('Device connected.'),findsOneWidget);
+    expect(find.text('Sync pending · Retry'),findsOneWidget);
     expect(find.text("You're all set."),findsNothing);
     api.nextPullResult=null;
-    await tester.tap(find.byKey(const ValueKey('sync_pair_retry_btn')));await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(api.claimCalls,1);
-    expect(find.text("You're all set."),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
+    expect(find.text('Connected · Done'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (2)'),findsOneWidget);
     expect(tester.widget<TextButton>(find.byKey(const ValueKey('sync_linked_enter_code_btn'))).focusNode?.hasFocus,isTrue);
     await tester.pumpWidget(const SizedBox.shrink());engine.dispose();
@@ -626,8 +626,8 @@ void main() {
 
     expect(engine.hasLinkedPeers, isTrue);
     expect(api.claimCalls, 1);
-    expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
+    expect(find.text('Connected · Done'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_add_device_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
@@ -665,7 +665,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.claimCalls, 2);
     expect(api.lastClaimBearerToken, 'tok-b');
-    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (3)'), findsOneWidget);
 
     // Dismiss mobile sheet by tapping blank backdrop above it.

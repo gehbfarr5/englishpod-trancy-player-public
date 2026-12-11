@@ -5360,10 +5360,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         accentSoft: p.accentSoft,
       );
 
-  Future<String?> _scanQrWithPermissionFeedback(
-    BuildContext dialogCtx,
-    AppPalette p,
-  ) async {
+  Future<String?> _scanQrWithSystemPermission(BuildContext dialogCtx) async {
     final res = await invokePlatformQrScanner();
     if (!dialogCtx.mounted) return null;
     if (res.status == QrScanStatus.success &&
@@ -5372,45 +5369,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       return res.payload!.trim();
     }
     if (res.status == QrScanStatus.permissionDenied) {
-      await showDialog<void>(
-        context: dialogCtx,
-        builder: (alertCtx) => AlertDialog(
-          backgroundColor: p.deckBg,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: p.deckBorder),
-          ),
-          title: Text(
-            '未获得相机权限',
-            style: TextStyle(
-              color: p.textPrimary,
-              fontWeight: FontWeight.w800,
-              fontSize: 16,
-            ),
-          ),
-          content: Text(
-            '您可在系统设置中开启相机权限，或直接返回手动输入 8 位配对码。',
-            style: TextStyle(color: p.textPassed, fontSize: 13.5, height: 1.5),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(alertCtx).pop(),
-              child: Text(
-                '去手动输入',
-                style: TextStyle(color: p.accent, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        ),
-      );
+      throw const SyncQrScanException('Camera access denied');
     } else if (res.status == QrScanStatus.unavailable ||
         res.status == QrScanStatus.error) {
-      ScaffoldMessenger.maybeOf(dialogCtx)?.showSnackBar(
-        SnackBar(
-          content: const Text('暂无法打开相机扫码，请手动输入 8 位配对码'),
-          backgroundColor: p.deckBg,
-        ),
-      );
+      throw const SyncQrScanException('Camera unavailable');
     }
     return null;
   }
@@ -5429,7 +5391,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       notifyHarmonySyncModalVisible(true);
       await showProgressSyncModal(context:context,engine:_syncEngine!,tokens:_syncTokensFor(p),
         completedCount:completedCount,totalCount:totalCount,
-        onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??(ctx)=>_scanQrWithPermissionFeedback(ctx,p)));
+          onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??_scanQrWithSystemPermission));
     }finally{
       notifyHarmonySyncModalVisible(false);
       _syncModalOpening=false;

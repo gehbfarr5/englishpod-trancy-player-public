@@ -1,6 +1,12 @@
+import 'dart:async';
+
 import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
+import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
+import 'package:englishpod_trancy/services/sync/sync_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
+import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
+import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +18,8 @@ Future<SyncEngine> openSync(
   WidgetTester tester, {
   Size size = const Size(440, 744),
   String platform = 'harmonyos',
+  FakeSyncApiClient? api,
+  QrScannerCallback? scanner,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -19,7 +27,7 @@ Future<SyncEngine> openSync(
   addTearDown(tester.view.resetDevicePixelRatio);
   final player = make();
   final engine = SyncEngine(
-    apiClient: FakeSyncApiClient(),
+    apiClient: api ?? FakeSyncApiClient(),
     kvStore: InMemorySyncKeyValueStore(),
     bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
     baseUrl: 'https://sync.example.test/api/sync/v1',
@@ -34,13 +42,42 @@ Future<SyncEngine> openSync(
     webPlayer: player,
     initialPreference: AppThemePreference.dark,
     syncEngine: engine,
-    qrScanner: (_) async => null,
+    qrScanner: scanner ?? (_) async => null,
   )));
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
   await pumpSheet(tester);
   return engine;
+}
+
+class _DelayedApi extends FakeSyncApiClient {
+  final gate = Completer<void>();
+  @override
+  Future<SyncClaimResult> claimPairingTicket({String? bearerToken, required String code,
+      required String deviceName, required String platform}) async {
+    await gate.future;
+    return super.claimPairingTicket(bearerToken: bearerToken, code: code,
+      deviceName: deviceName, platform: platform);
+  }
+}
+
+class _MergeApi extends FakeSyncApiClient implements SyncPairingConsentApi {
+  int inspectCalls = 0;
+  @override
+  Future<SyncPairInspection> inspectPairingCode({String? bearerToken, required String code}) async {
+    inspectCalls++;
+    return const SyncPairInspection(kind: SyncPairKind.mergeRequired, expiresAtMs: 1795400300000, confirmation: 'consent');
+  }
+  @override
+  Future<SyncPairingTicket> createRecoverablePairingTicket({String? bearerToken, required String deviceName, required String platform, String? attemptKey}) =>
+      createPairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({String? bearerToken, required String code,
+      required String deviceName, required String platform, String? confirmation, String? attemptKey}) {
+    if (confirmation != 'consent' || attemptKey == null) throw StateError('Missing merge consent');
+    return claimPairingTicket(bearerToken: bearerToken, code: code, deviceName: deviceName, platform: platform);
+  }
 }
 
 Future<void> pumpSheet(WidgetTester tester) async {
@@ -56,6 +93,125 @@ Future<void> systemBack(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('Harmony connection animates the entered characters and uses the player loader', (tester) async {
+    final api = _DelayedApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
+    final first = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_0'))).opacity;
+    final later = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_3'))).opacity;
+    expect(first, isNot(equals(later)));
+    api.gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Connected · Done'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('scanner permission failure is shown in Connect without a nested dialog', (tester) async {
+    final engine = await openSync(tester,
+      scanner: (_) async => throw const SyncQrScanException('Camera access denied'));
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: find.byKey(const ValueKey('sync_submit_claim_btn')),
+      matching: find.text('Camera access denied')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('merge confirmation stays in the sheet and cancel preserves the code', (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    await tester.enterText(input, 'K7M9P2XR');
+    await tester.pump();
+    final bounds = tester.getRect(surface);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('sync_merge_confirmation')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.getRect(surface), bounds);
+    expect(api.claimCalls, 0);
+    await systemBack(tester);
+    expect(find.byKey(const ValueKey('sync_merge_confirmation')), findsNothing);
+    expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+    expect(api.claimCalls, 0);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.claimCalls, 1);
+    expect(find.text('Connected · Done'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('unstructured 404 stays inside Connect without shifting the sheet', (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final button = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    await tester.enterText(input, 'K7M9P2XR');
+    await tester.pump();
+    final bounds = tester.getRect(input);
+    api.nextError = const SyncApiException(statusCode: 404, code: 'HTTP_404', message: 'Sync request failed (404)');
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: button, matching: find.text('Sync request failed (404)')), findsOneWidget);
+    expect(tester.getRect(input), bounds);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('unknown connection checks the original attempt without another inspection', (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.pump();
+    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: connect, matching: find.text('Connection unknown · Check')), findsOneWidget);
+    expect(api.inspectCalls, 1);
+    expect(api.claimCalls, 1);
+    api.nextError = null;
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.inspectCalls, 1, reason: 'recovery must reuse the existing attempt');
+    expect(api.claimCalls, 2);
+    expect(find.text('Connected · Done'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets(
       'system back returns from both pairing pages while the scrim closes the sheet',
       (tester) async {

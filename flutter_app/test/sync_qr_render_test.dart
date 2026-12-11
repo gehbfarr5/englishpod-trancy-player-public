@@ -27,6 +27,30 @@ SyncPaletteTokens tokens(bool dark) => SyncPaletteTokens.fromColors(
     );
 
 void main() {
+  testWidgets('two touch ripples overlap without restarting the first', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Center(child: SyncQrCodeWidget(
+      payload: 'epsync://v1/pair?c=K7M9P2XR', tokens: tokens(true), size: 216,
+    ))));
+    await tester.pumpAndSettle();
+    final qr = find.byType(SyncQrCodeWidget);
+    final state = tester.state(qr) as dynamic;
+    final center = tester.getCenter(qr);
+    final first = await tester.startGesture(center + const Offset(-35, -20), pointer: 1);
+    final second = await tester.startGesture(center + const Offset(35, 20), pointer: 2);
+    await first.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(state.debugActiveWaveCount, 1);
+    await second.up();
+    await tester.pump();
+    expect(state.debugActiveWaveCount, 2);
+    await tester.pump(const Duration(milliseconds: 950));
+    expect(state.debugActiveWaveCount, 1, reason: 'the earlier wave settles independently');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(state.debugActiveWaveCount, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('brand pixels participate in the same tap wave as the QR', (tester) async {
     final boundaryKey = GlobalKey();
     await tester.pumpWidget(MaterialApp(home: Center(child: RepaintBoundary(

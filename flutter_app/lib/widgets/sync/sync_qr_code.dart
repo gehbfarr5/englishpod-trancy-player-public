@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:qr/qr.dart';
 
 import 'sync_theme.dart';
@@ -27,15 +28,34 @@ class SyncQrCodeWidget extends StatefulWidget {
 
 class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _wave = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  );
+  static const _waveDuration = Duration(milliseconds: 1100);
+  late final Ticker _ticker = createTicker(_tick);
+  final _waves = <_QrWave>[];
+  final _pointers = <int, Offset>{};
+  Duration _elapsed = Duration.zero;
   late QrImage _image;
-  Offset _origin = const Offset(.5, .5);
-  bool _arrival = true;
   bool _foreground = true;
   bool _initialized = false;
+
+  @visibleForTesting
+  int get debugActiveWaveCount => _waves.length;
+
+  void _tick(Duration elapsed) {
+    _elapsed = elapsed;
+    _waves.removeWhere((wave) => elapsed - wave.start >= _waveDuration);
+    if (_waves.isEmpty) {
+      _ticker.stop();
+      _elapsed = Duration.zero;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _stopWaves() {
+    _ticker.stop();
+    _elapsed = Duration.zero;
+    _waves.clear();
+    _pointers.clear();
+  }
 
   void _makeCode() {
     // The centre badge intentionally covers some modules. H provides the
@@ -64,15 +84,13 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
       !MediaQuery.disableAnimationsOf(context);
 
   void _startWave(
-      {required bool arrival, Offset origin = const Offset(.5, .5)}) {
-    _origin = origin;
-    _arrival = arrival;
-    if (_canAnimate) {
-      _wave.forward(from: 0);
-    } else {
-      _wave.stop();
-      _wave.value = 1;
-    }
+      {required bool arrival,
+      Offset origin = const Offset(.5, .5),
+      bool notify = true}) {
+    if (!_canAnimate) return;
+    _waves.add(_QrWave(origin, _elapsed, arrival));
+    if (!_ticker.isActive) _ticker.start();
+    if (notify && mounted) setState(() {});
   }
 
   @override
@@ -80,10 +98,9 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
     super.didChangeDependencies();
     if (!_initialized) {
       _initialized = true;
-      _startWave(arrival: true);
-    } else if (!_canAnimate && _wave.isAnimating) {
-      _wave.stop();
-      _wave.value = 1;
+      _startWave(arrival: true, notify: false);
+    } else if (!_canAnimate && _waves.isNotEmpty) {
+      _stopWaves();
     }
   }
 
@@ -92,27 +109,27 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.payload != widget.payload) {
       _makeCode();
-      _startWave(arrival: true);
+      _stopWaves();
+      _startWave(arrival: true, notify: false);
     } else if (!widget.active && oldWidget.active) {
       // Expiry is immediate: never play or retain a transition on the code.
-      _wave.stop();
-      _wave.value = 1;
+      _stopWaves();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground && _wave.isAnimating) {
-      _wave.stop();
-      _wave.value = 1;
+    if (!_foreground && _waves.isNotEmpty) {
+      _stopWaves();
+      if (mounted) setState(() {});
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _wave.dispose();
+    _ticker.dispose();
     super.dispose();
   }
 
@@ -120,50 +137,61 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final iconSize = widget.size * .21;
+    final frames = [
+      for (final wave in _waves)
+        _QrWaveFrame(
+          wave.origin,
+          ((_elapsed - wave.start).inMicroseconds /
+                  _waveDuration.inMicroseconds)
+              .clamp(0.0, 1.0),
+          wave.arrival,
+        )
+    ];
     return RepaintBoundary(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapUp: widget.active
-            ? (details) => _startWave(
+      child: Semantics(
+        button: widget.active,
+        label: 'Pairing QR code',
+        onTap: widget.active ? () => _startWave(arrival: false) : null,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: widget.active
+              ? (event) => _pointers[event.pointer] = event.localPosition
+              : null,
+          onPointerMove: (event) {
+            final start = _pointers[event.pointer];
+            if (start != null && (event.localPosition - start).distance > 12)
+              _pointers.remove(event.pointer);
+          },
+          onPointerCancel: (event) => _pointers.remove(event.pointer),
+          onPointerUp: (event) {
+            final start = _pointers.remove(event.pointer);
+            final point = event.localPosition;
+            if (widget.active &&
+                start != null &&
+                point.dx >= 0 &&
+                point.dy >= 0 &&
+                point.dx <= widget.size &&
+                point.dy <= widget.size) {
+              _startWave(
                   arrival: false,
-                  origin: Offset(
-                    (details.localPosition.dx / widget.size).clamp(0, 1),
-                    (details.localPosition.dy / widget.size).clamp(0, 1),
-                  ),
-                )
-            : null,
-        child: Container(
-          width: widget.size,
-          height: widget.size,
-          decoration: BoxDecoration(
-            color: t.qrBg,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-                color: t.isDark
-                    ? const Color(0x33FFFFFF)
-                    : const Color(0x1F141413)),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: AnimatedBuilder(
-              animation: _wave,
-              child: Center(
-                child: ClipRRect(
-                  key: const ValueKey('sync_qr_brand_clip'),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    t.isDark
-                        ? 'assets/branding/brand_icon_dark.png'
-                        : 'assets/branding/brand_icon_light.png',
-                    key: const ValueKey('sync_qr_brand_icon'),
-                    width: iconSize,
-                    height: iconSize,
-                    fit: BoxFit.cover,
-                    excludeFromSemantics: true,
-                  ),
-                ),
-              ),
-              builder: (context, brand) => Stack(alignment: Alignment.center, children: [
+                  origin:
+                      Offset(point.dx / widget.size, point.dy / widget.size));
+            }
+          },
+          child: Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              color: t.qrBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: t.isDark
+                      ? const Color(0x33FFFFFF)
+                      : const Color(0x1F141413)),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: Stack(alignment: Alignment.center, children: [
                 Positioned.fill(
                   child: CustomPaint(
                     painter: _QrMatrixPainter(
@@ -171,19 +199,30 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
                       foreground: t.qrFg,
                       background: t.qrBg,
                       accent: t.accent,
-                      progress: _wave.value,
-                      origin: _origin,
-                      arrival: _arrival,
+                      waves: frames,
                     ),
                   ),
                 ),
                 Positioned.fill(
                   child: _QrBrandWave(
                     moduleCount: _image.moduleCount,
-                    progress: _wave.value,
-                    origin: _origin,
-                    arrival: _arrival,
-                    child: brand!,
+                    waves: frames,
+                    child: Center(
+                      child: ClipRRect(
+                        key: const ValueKey('sync_qr_brand_clip'),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.asset(
+                          t.isDark
+                              ? 'assets/branding/brand_icon_dark.png'
+                              : 'assets/branding/brand_icon_light.png',
+                          key: const ValueKey('sync_qr_brand_icon'),
+                          width: iconSize,
+                          height: iconSize,
+                          fit: BoxFit.cover,
+                          excludeFromSemantics: true,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ]),
@@ -195,6 +234,20 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
   }
 }
 
+class _QrWave {
+  const _QrWave(this.origin, this.start, this.arrival);
+  final Offset origin;
+  final Duration start;
+  final bool arrival;
+}
+
+class _QrWaveFrame {
+  const _QrWaveFrame(this.origin, this.progress, this.arrival);
+  final Offset origin;
+  final double progress;
+  final bool arrival;
+}
+
 class _QrWaveSample {
   const _QrWaveSample(this.shifted, this.scale, this.strength);
   final Offset shifted;
@@ -203,12 +256,19 @@ class _QrWaveSample {
 
 /// The matrix and its brand badge sample the same radial motion field.
 class _QrWaveField {
-  _QrWaveField(Size size, int moduleCount, Offset origin, this.progress, this.arrival)
+  _QrWaveField(
+      Size size, int moduleCount, Offset origin, this.progress, this.arrival)
       : unit = size.shortestSide / (moduleCount + 8),
         center = Offset(origin.dx * size.width, origin.dy * size.height),
-        reach = [Offset.zero, Offset(size.width, 0), Offset(0, size.height),
-          Offset(size.width, size.height)]
-            .map((p) => (p - Offset(origin.dx * size.width, origin.dy * size.height)).distance)
+        reach = [
+          Offset.zero,
+          Offset(size.width, 0),
+          Offset(0, size.height),
+          Offset(size.width, size.height)
+        ]
+            .map((p) =>
+                (p - Offset(origin.dx * size.width, origin.dy * size.height))
+                    .distance)
             .reduce(math.max);
 
   final double unit, reach, progress;
@@ -221,7 +281,8 @@ class _QrWaveField {
     final distanceRatio = reach == 0 ? 0.0 : dist / reach;
     final band = ((dist - progress * reach) / (unit * 4)).abs();
     final moving = progress < 1;
-    final strength = moving ? math.exp(-band * band) * math.sin(progress * math.pi) : 0.0;
+    final strength =
+        moving ? math.exp(-band * band) * math.sin(progress * math.pi) : 0.0;
     final direction = dist == 0 ? Offset.zero : delta / dist;
     final shifted = point + direction * (unit * .55 * strength);
     final growth = arrival && moving
@@ -231,55 +292,70 @@ class _QrWaveField {
   }
 }
 
+class _QrCompositeField {
+  _QrCompositeField(Size size, int moduleCount, List<_QrWaveFrame> waves)
+      : fields = [
+          for (final wave in waves)
+            _QrWaveField(
+                size, moduleCount, wave.origin, wave.progress, wave.arrival)
+        ];
+  final List<_QrWaveField> fields;
+
+  _QrWaveSample sample(Offset point) {
+    var shifted = point;
+    var scale = 1.0;
+    var strength = 0.0;
+    for (final field in fields) {
+      final part = field.sample(point);
+      shifted += part.shifted - point;
+      scale *= part.scale;
+      strength = math.max(strength, part.strength);
+    }
+    return _QrWaveSample(shifted, scale.clamp(0.0, 1.35), strength);
+  }
+}
+
 /// Paint the actual rounded brand image in small clipped pieces so it moves
 /// with the code, instead of placing a motionless image over the ripple.
 class _QrBrandWave extends SingleChildRenderObjectWidget {
-  const _QrBrandWave({required this.moduleCount, required this.progress,
-    required this.origin, required this.arrival, required super.child});
+  const _QrBrandWave(
+      {required this.moduleCount, required this.waves, required super.child});
   final int moduleCount;
-  final double progress;
-  final Offset origin;
-  final bool arrival;
+  final List<_QrWaveFrame> waves;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderQrBrandWave(moduleCount, progress, origin, arrival);
+      _RenderQrBrandWave(moduleCount, waves);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderQrBrandWave renderObject) =>
-      renderObject.update(moduleCount, progress, origin, arrival);
+  void updateRenderObject(
+          BuildContext context, _RenderQrBrandWave renderObject) =>
+      renderObject.update(moduleCount, waves);
 }
 
 class _RenderQrBrandWave extends RenderProxyBox {
-  _RenderQrBrandWave(this._moduleCount, this._progress, this._origin, this._arrival);
+  _RenderQrBrandWave(this._moduleCount, this._waves);
   int _moduleCount;
-  double _progress;
-  Offset _origin;
-  bool _arrival;
+  List<_QrWaveFrame> _waves;
 
-  void update(int moduleCount, double progress, Offset origin, bool arrival) {
-    if (_moduleCount == moduleCount && _progress == progress &&
-        _origin == origin && _arrival == arrival) {
-      return;
-    }
+  void update(int moduleCount, List<_QrWaveFrame> waves) {
     _moduleCount = moduleCount;
-    _progress = progress;
-    _origin = origin;
-    _arrival = arrival;
+    _waves = waves;
     markNeedsPaint();
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
     if (child == null) return;
-    if (_progress >= 1) {
+    if (_waves.isEmpty) {
       super.paint(context, offset);
       return;
     }
-    final field = _QrWaveField(size, _moduleCount, _origin, _progress, _arrival);
+    final field = _QrCompositeField(size, _moduleCount, _waves);
     final badgeSize = size.shortestSide * .21;
     final tile = badgeSize / 7;
-    final start = Offset((size.width - badgeSize) / 2, (size.height - badgeSize) / 2);
+    final start =
+        Offset((size.width - badgeSize) / 2, (size.height - badgeSize) / 2);
     final canvas = context.canvas;
     for (var row = 0; row < 7; row++) {
       for (var col = 0; col < 7; col++) {
@@ -287,9 +363,11 @@ class _RenderQrBrandWave extends RenderProxyBox {
         final sample = field.sample(point);
         if (sample.scale <= 0) continue;
         canvas.save();
-        canvas.translate(offset.dx + sample.shifted.dx, offset.dy + sample.shifted.dy);
+        canvas.translate(
+            offset.dx + sample.shifted.dx, offset.dy + sample.shifted.dy);
         canvas.scale(sample.scale);
-        canvas.clipRect(Rect.fromCenter(center: Offset.zero, width: tile + .15, height: tile + .15));
+        canvas.clipRect(Rect.fromCenter(
+            center: Offset.zero, width: tile + .15, height: tile + .15));
         canvas.translate(-point.dx, -point.dy);
         context.paintChild(child!, Offset.zero);
         canvas.restore();
@@ -304,23 +382,19 @@ class _QrMatrixPainter extends CustomPainter {
     required this.foreground,
     required this.background,
     required this.accent,
-    required this.progress,
-    required this.origin,
-    required this.arrival,
+    required this.waves,
   });
 
   final QrImage image;
   final Color foreground, background, accent;
-  final double progress;
-  final Offset origin;
-  final bool arrival;
+  final List<_QrWaveFrame> waves;
 
   @override
   void paint(Canvas canvas, Size size) {
     final count = image.moduleCount;
     final unit = size.shortestSide / (count + 8); // four-module quiet zone
     final start = (size.shortestSide - unit * count) / 2;
-    final field = _QrWaveField(size, count, origin, progress, arrival);
+    final field = _QrCompositeField(size, count, waves);
     final paint = Paint()..isAntiAlias = true;
 
     void drawModule(double x, double y, {bool finder = false}) {
@@ -381,7 +455,5 @@ class _QrMatrixPainter extends CustomPainter {
       old.foreground != foreground ||
       old.background != background ||
       old.accent != accent ||
-      old.progress != progress ||
-      old.origin != origin ||
-      old.arrival != arrival;
+      old.waves != waves;
 }
