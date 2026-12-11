@@ -114,24 +114,29 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
               decoration: BoxDecoration(color: Color.lerp(widget.surface, widget.accent, p),
                 borderRadius: BorderRadius.circular(999), border: Border.all(color: widget.border)),
               child: Opacity(opacity: widget.enabled ? 1 : .45, child: Center(
-                child: AnimatedSize(
+                child: AnimatedSwitcher(
+                  key: const ValueKey('inline_copy_content'),
                   duration: Duration(milliseconds: reduced ? 0 : 300),
-                  curve: Curves.easeOutCubic,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.center,
+                    children: [...previous, if (current != null) current],
+                  ),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(animation),
+                      child: child,
+                    ),
+                  ),
                   child: OpticalCapsuleContent(
+                    key: ValueKey(label),
                     height: 32, fontSize: 11.5,
                     leadingKind: OpticalCapsuleAdornment.icon, leadingSize: 15,
                     leading: ClipboardMorphIcon(
                       key: ValueKey(copied ? 'copy_check' : 'copy_icon'),
-                      progress: p, color: foreground),
-                    label: AnimatedSwitcher(
-                      key: const ValueKey('inline_copy_label'),
-                      duration: Duration(milliseconds: reduced ? 0 : 300),
-                      transitionBuilder: (child, animation) => FadeTransition(
-                        opacity: animation, child: SlideTransition(
-                          position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(animation), child: child)),
-                      child: Text(label, key: ValueKey(label), maxLines: 1,
-                        style: TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:foreground)),
-                    ),
+                      progress: copied ? 1 : 0, color: foreground),
+                    label: Text(label, maxLines: 1,
+                      style: TextStyle(fontSize:11.5,fontWeight:FontWeight.w700,color:foreground)),
                   ),
                 ),
               )),

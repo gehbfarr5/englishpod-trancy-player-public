@@ -27,8 +27,43 @@ SyncPaletteTokens tokens(bool dark) => SyncPaletteTokens.fromColors(
     );
 
 void main() {
+  testWidgets('brand pixels participate in the same tap wave as the QR', (tester) async {
+    final boundaryKey = GlobalKey();
+    await tester.pumpWidget(MaterialApp(home: Center(child: RepaintBoundary(
+      key: boundaryKey,
+      child: SyncQrCodeWidget(payload: 'epsync://v1/pair?c=K7M9P2XR',
+          tokens: tokens(true), size: 216),
+    ))));
+    await tester.pumpAndSettle();
+    Future<List<int>> badgePixels() async {
+      final boundary = boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      late List<int> result;
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+        final bytes = data.buffer.asUint8List();
+        result = [for (var y = 86; y < 130; y++)
+          for (var x = 86; x < 130; x++)
+            ...bytes.sublist((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)];
+        image.dispose();
+      });
+      return result;
+    }
+    final before = await badgePixels();
+    await tester.tap(find.byType(SyncQrCodeWidget));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 170));
+    final during = await badgePixels();
+    var changed = 0;
+    for (var i = 0; i < before.length; i++) {
+      if (before[i] != during[i]) changed++;
+    }
+    expect(changed, greaterThan(20));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final dark in [false, true]) {
-    for (final size in [144.0, 188.0]) {
+    for (final size in [144.0, 188.0, 216.0]) {
       for (final code in ['K7M9P2XR', '23456789', 'QWERTYUP', 'ZXCVBNM2']) {
         testWidgets('branded QR ${dark ? 'dark' : 'light'} $size $code',
             (tester) async {

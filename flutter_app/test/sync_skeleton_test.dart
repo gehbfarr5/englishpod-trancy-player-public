@@ -3,6 +3,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('QR placeholder stays still for a fast response and pulses only after a longer wait', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Center(
+      child: SyncQrSkeleton(size: 180, color: Colors.grey))));
+    final paint = find.descendant(of: find.byType(SyncQrSkeleton), matching: find.byType(CustomPaint));
+    final initial = tester.widget<CustomPaint>(paint).painter;
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(identical(tester.widget<CustomPaint>(paint).painter, initial), isTrue);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(identical(tester.widget<CustomPaint>(paint).painter, initial), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'loading highlight travels across the placeholder and respects reduced motion',
       (tester) async {

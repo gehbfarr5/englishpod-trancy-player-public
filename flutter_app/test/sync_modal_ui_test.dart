@@ -434,10 +434,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(engine.hasLinkedPeers, isTrue);
-    expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsOneWidget);
-    expect(find.text("You're all set."),findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_code_text_field')),findsOneWidget);
+    expect(find.text('Connected · Done'),findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsNothing);
     expect(find.text('Devices (2)'),findsNothing);
-    await tester.tap(find.byKey(const ValueKey('sync_pair_done_btn')));await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('iPhone 17'), findsOneWidget);
     expect(find.text('Show pairing code'), findsOneWidget);

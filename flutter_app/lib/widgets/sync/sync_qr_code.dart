@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:qr/qr.dart';
 
 import 'sync_theme.dart';
@@ -144,11 +145,27 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(14),
-            child: Stack(alignment: Alignment.center, children: [
-              Positioned.fill(
-                child: AnimatedBuilder(
-                  animation: _wave,
-                  builder: (context, _) => CustomPaint(
+            child: AnimatedBuilder(
+              animation: _wave,
+              child: Center(
+                child: ClipRRect(
+                  key: const ValueKey('sync_qr_brand_clip'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    t.isDark
+                        ? 'assets/branding/brand_icon_dark.png'
+                        : 'assets/branding/brand_icon_light.png',
+                    key: const ValueKey('sync_qr_brand_icon'),
+                    width: iconSize,
+                    height: iconSize,
+                    fit: BoxFit.cover,
+                    excludeFromSemantics: true,
+                  ),
+                ),
+              ),
+              builder: (context, brand) => Stack(alignment: Alignment.center, children: [
+                Positioned.fill(
+                  child: CustomPaint(
                     painter: _QrMatrixPainter(
                       image: _image,
                       foreground: t.qrFg,
@@ -160,26 +177,124 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
                     ),
                   ),
                 ),
-              ),
-              ClipRRect(
-                key: const ValueKey('sync_qr_brand_clip'),
-                borderRadius: BorderRadius.circular(14),
-                child: Image.asset(
-                  t.isDark
-                      ? 'assets/branding/brand_icon_dark.png'
-                      : 'assets/branding/brand_icon_light.png',
-                  key: const ValueKey('sync_qr_brand_icon'),
-                  width: iconSize,
-                  height: iconSize,
-                  fit: BoxFit.cover,
-                  excludeFromSemantics: true,
+                Positioned.fill(
+                  child: _QrBrandWave(
+                    moduleCount: _image.moduleCount,
+                    progress: _wave.value,
+                    origin: _origin,
+                    arrival: _arrival,
+                    child: brand!,
+                  ),
                 ),
-              ),
-            ]),
+              ]),
+            ),
           ),
         ),
       ),
     );
+  }
+}
+
+class _QrWaveSample {
+  const _QrWaveSample(this.shifted, this.scale, this.strength);
+  final Offset shifted;
+  final double scale, strength;
+}
+
+/// The matrix and its brand badge sample the same radial motion field.
+class _QrWaveField {
+  _QrWaveField(Size size, int moduleCount, Offset origin, this.progress, this.arrival)
+      : unit = size.shortestSide / (moduleCount + 8),
+        center = Offset(origin.dx * size.width, origin.dy * size.height),
+        reach = [Offset.zero, Offset(size.width, 0), Offset(0, size.height),
+          Offset(size.width, size.height)]
+            .map((p) => (p - Offset(origin.dx * size.width, origin.dy * size.height)).distance)
+            .reduce(math.max);
+
+  final double unit, reach, progress;
+  final Offset center;
+  final bool arrival;
+
+  _QrWaveSample sample(Offset point) {
+    final delta = point - center;
+    final dist = delta.distance;
+    final distanceRatio = reach == 0 ? 0.0 : dist / reach;
+    final band = ((dist - progress * reach) / (unit * 4)).abs();
+    final moving = progress < 1;
+    final strength = moving ? math.exp(-band * band) * math.sin(progress * math.pi) : 0.0;
+    final direction = dist == 0 ? Offset.zero : delta / dist;
+    final shifted = point + direction * (unit * .55 * strength);
+    final growth = arrival && moving
+        ? ((progress - distanceRatio * .45) / .32).clamp(0.0, 1.0)
+        : 1.0;
+    return _QrWaveSample(shifted, growth * (1 + strength * .12), strength);
+  }
+}
+
+/// Paint the actual rounded brand image in small clipped pieces so it moves
+/// with the code, instead of placing a motionless image over the ripple.
+class _QrBrandWave extends SingleChildRenderObjectWidget {
+  const _QrBrandWave({required this.moduleCount, required this.progress,
+    required this.origin, required this.arrival, required super.child});
+  final int moduleCount;
+  final double progress;
+  final Offset origin;
+  final bool arrival;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderQrBrandWave(moduleCount, progress, origin, arrival);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderQrBrandWave renderObject) =>
+      renderObject.update(moduleCount, progress, origin, arrival);
+}
+
+class _RenderQrBrandWave extends RenderProxyBox {
+  _RenderQrBrandWave(this._moduleCount, this._progress, this._origin, this._arrival);
+  int _moduleCount;
+  double _progress;
+  Offset _origin;
+  bool _arrival;
+
+  void update(int moduleCount, double progress, Offset origin, bool arrival) {
+    if (_moduleCount == moduleCount && _progress == progress &&
+        _origin == origin && _arrival == arrival) {
+      return;
+    }
+    _moduleCount = moduleCount;
+    _progress = progress;
+    _origin = origin;
+    _arrival = arrival;
+    markNeedsPaint();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    if (_progress >= 1) {
+      super.paint(context, offset);
+      return;
+    }
+    final field = _QrWaveField(size, _moduleCount, _origin, _progress, _arrival);
+    final badgeSize = size.shortestSide * .21;
+    final tile = badgeSize / 7;
+    final start = Offset((size.width - badgeSize) / 2, (size.height - badgeSize) / 2);
+    final canvas = context.canvas;
+    for (var row = 0; row < 7; row++) {
+      for (var col = 0; col < 7; col++) {
+        final point = start + Offset((col + .5) * tile, (row + .5) * tile);
+        final sample = field.sample(point);
+        if (sample.scale <= 0) continue;
+        canvas.save();
+        canvas.translate(offset.dx + sample.shifted.dx, offset.dy + sample.shifted.dy);
+        canvas.scale(sample.scale);
+        canvas.clipRect(Rect.fromCenter(center: Offset.zero, width: tile + .15, height: tile + .15));
+        canvas.translate(-point.dx, -point.dy);
+        context.paintChild(child!, Offset.zero);
+        canvas.restore();
+      }
+    }
   }
 }
 
@@ -205,35 +320,18 @@ class _QrMatrixPainter extends CustomPainter {
     final count = image.moduleCount;
     final unit = size.shortestSide / (count + 8); // four-module quiet zone
     final start = (size.shortestSide - unit * count) / 2;
-    final center = Offset(origin.dx * size.width, origin.dy * size.height);
-    final reach = [
-      Offset.zero,
-      Offset(size.width, 0),
-      Offset(0, size.height),
-      Offset(size.width, size.height)
-    ].map((p) => (p - center).distance).reduce(math.max);
+    final field = _QrWaveField(size, count, origin, progress, arrival);
     final paint = Paint()..isAntiAlias = true;
-    final moving = progress < 1;
 
     void drawModule(double x, double y, {bool finder = false}) {
       final point = Offset(start + (x + (finder ? 3.5 : .5)) * unit,
           start + (y + (finder ? 3.5 : .5)) * unit);
-      final delta = point - center;
-      final dist = delta.distance;
-      final distanceRatio = reach == 0 ? 0.0 : dist / reach;
-      final band = ((dist - progress * reach) / (unit * 4)).abs();
-      final strength =
-          moving ? math.exp(-band * band) * math.sin(progress * math.pi) : 0.0;
-      final direction = dist == 0 ? Offset.zero : delta / dist;
-      final shifted = point + direction * (unit * .55 * strength);
-      final growth = arrival && moving
-          ? ((progress - distanceRatio * .45) / .32).clamp(0.0, 1.0)
-          : 1.0;
-      if (growth <= 0) return;
+      final motion = field.sample(point);
+      if (motion.scale <= 0) return;
       canvas.save();
-      canvas.translate(shifted.dx, shifted.dy);
-      canvas.scale(growth * (1 + strength * .12));
-      paint.color = Color.lerp(foreground, accent, strength * .7)!;
+      canvas.translate(motion.shifted.dx, motion.shifted.dy);
+      canvas.scale(motion.scale);
+      paint.color = Color.lerp(foreground, accent, motion.strength * .7)!;
       if (finder) {
         canvas.drawRRect(
             RRect.fromRectAndRadius(
@@ -248,7 +346,7 @@ class _QrMatrixPainter extends CustomPainter {
                     center: Offset.zero, width: 5 * unit, height: 5 * unit),
                 Radius.circular(unit)),
             paint);
-        paint.color = Color.lerp(foreground, accent, strength * .7)!;
+        paint.color = Color.lerp(foreground, accent, motion.strength * .7)!;
         canvas.drawRRect(
             RRect.fromRectAndRadius(
                 Rect.fromCenter(

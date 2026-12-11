@@ -164,6 +164,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   bool _qrSettled = false;
   bool _qrRequestActive = false;
   bool _pairFlowActive=false;
+  bool _inlinePairCompleted=false;
+  bool _inlineAlreadyConnected=false;
   int _pairFlowEpoch=0;
   String? _qrVerifiedCode;
   SyncPairingTicket? _lastVisibleTicket;
@@ -205,6 +207,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   void dispose() {
     _pairFlowEpoch++;
     widget.engine.removeListener(_onEngineChanged);
+    if (_inlinePairCompleted) widget.engine.acknowledgePairOutcome();
     _codeInputController.dispose();
     _codeFocusNode.dispose();
     _resultFocus.dispose();
@@ -220,6 +223,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   void _onEngineChanged() {
     if (!mounted) return;
+    if (_mode == _ModalViewMode.enterCode && _inlinePairCompleted &&
+        _feedback != PairFeedback.completed && _feedback != PairFeedback.alreadyConnected) {
+      setState(() { _inlinePairCompleted = false; _mode = _ModalViewMode.result; });
+      _focusAfterFrame(_resultFocus, _ModalViewMode.result);
+      return;
+    }
     final ids=widget.engine.devices.map((d)=>d.deviceId).toList();
     if(_mode==_ModalViewMode.home&&!listEquals(ids,_renderedDeviceIds)) {
       _captureDeviceRows();
@@ -301,7 +310,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if(!mounted||epoch!=_scanEpoch||_mode!=source||ModalRoute.of(context)?.isCurrent!=true)return;
       if(scanned==null||scanned.trim().isEmpty)return;
       if(normalizePairingCode(scanned)==null){setState(()=>_localError='Invalid pairing QR code.');return;}
-      await _submitPairingInput(scanned);
+      await _submitPairingInput(scanned, keepOnEntry: false);
     }catch(_){
       if(mounted&&epoch==_scanEpoch&&_mode==source)setState(()=>_localError='Camera unavailable. Enter the pairing code instead.');
     }finally{
@@ -321,6 +330,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _bannerNotice = null;
       _pasteConfirmed = false;
       _codeInputInvalid = false;
+      _inlinePairCompleted = false;
+      _inlineAlreadyConnected = false;
       _pageDirection = 1;
       _mode = _ModalViewMode.enterCode;
     });
@@ -340,12 +351,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _codeFocusNode.unfocus();
     }
     _transientNoticeTimer?.cancel();
+    final acknowledgeInline = _inlinePairCompleted;
     setState(() {
       _mode = _ModalViewMode.home;
+      _inlinePairCompleted = false;
       _pageDirection = -1;
       _localError = null;
       _transientNotice = null;
     });
+    if (acknowledgeInline) widget.engine.acknowledgePairOutcome();
     _focusAfterFrame(wasQr ? _qrEntryFocus : _entryFocus, _ModalViewMode.home);
   }
 
@@ -472,29 +486,42 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     ))??false;
   }
 
-  Future<void> _submitPairingInput(String raw) async {
+  Future<void> _submitPairingInput(String raw, {bool keepOnEntry = true}) async {
     if(_busy)return;
     final previous=_mode;
+    final inline=keepOnEntry&&previous==_ModalViewMode.enterCode;
     final epoch=++_pairFlowEpoch;
     _pasteEpoch++;
     _codeFocusNode.unfocus();
     setState((){
-      _busy=true;_pairFlowActive=true;_mode=_ModalViewMode.result;
+      _busy=true;_pairFlowActive=true;
+      if(!inline)_mode=_ModalViewMode.result;
       _localError=null;_bannerNotice=null;
     });
-    _focusAfterFrame(_resultFocus,_ModalViewMode.result);
+    if(!inline)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
     try{
       await widget.engine.claimPairingCode(raw,confirmMerge:_confirmMerge);
       if(!mounted||epoch!=_pairFlowEpoch)return;
-      setState((){_busy=false;_pairFlowActive=false;_codeInputController.clear();});
-      if(_feedback==PairFeedback.none)setState(()=>_mode=previous);
+      setState(() {
+        _busy=false;_pairFlowActive=false;
+        final phase=_feedback;
+        final complete=phase==PairFeedback.completed||phase==PairFeedback.alreadyConnected;
+        if(inline&&complete){
+          _inlinePairCompleted=true;
+          _inlineAlreadyConnected=phase==PairFeedback.alreadyConnected;
+        }else{
+          _codeInputController.clear();
+          _mode=phase==PairFeedback.none?previous:_ModalViewMode.result;
+        }
+      });
+      if(_mode==_ModalViewMode.result)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
     }catch(_){
       if(!mounted||epoch!=_pairFlowEpoch)return;
       final invalidCode = previous == _ModalViewMode.enterCode &&
           const {'INVALID_CODE', 'CODE_NOT_FOUND', 'CODE_USED', 'CODE_EXPIRED'}.contains(widget.engine.errorCode);
       setState((){
         _busy=false;_pairFlowActive=false;
-        if(_feedback==PairFeedback.none)_mode=previous;
+        _mode=_feedback==PairFeedback.none?previous:_ModalViewMode.result;
         if (invalidCode && _feedback == PairFeedback.none) {
           _codeInputInvalid=true;
           _codeErrorRevision++;
@@ -506,13 +533,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if (invalidCode && _feedback == PairFeedback.none) {
         _showTransientNotice('Invalid pairing code');
       }
+      if(_mode==_ModalViewMode.result)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
     }
   }
 
   void _finishPairResult(){
     final phase=_feedback;
     if(_busy||phase==PairFeedback.connecting||phase==PairFeedback.syncing||phase==PairFeedback.unknown)return;
-    setState((){_mode=_ModalViewMode.home;_localError=null;_bannerNotice=null;_codeInputController.clear();});
+    setState((){_mode=_ModalViewMode.home;_inlinePairCompleted=false;_localError=null;_bannerNotice=null;_codeInputController.clear();});
     widget.engine.acknowledgePairOutcome();
     _focusAfterFrame(_entryFocus,_ModalViewMode.home);
   }
@@ -1174,7 +1202,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final expired = !_qrRequestActive && (_ticketExpired || (ticket!=null && widget.engine.pairingRemainingMs<=0));
     final display = _qrSettled ? _lastVisibleTicket : null;
     final loading = _qrRequestActive || !_qrSettled;
-    final qrSize = ((sheetHeight - 250) * .51).clamp(144.0, 188.0);
+    final qrSize = math.min(((sheetHeight - 250) * .59).clamp(144.0, 216.0),
+        math.max(0.0, MediaQuery.sizeOf(context).width - 90));
     return Column(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1210,6 +1239,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                   key:const ValueKey('sync_regenerate_code_btn'),
                   onPressed:_busy?null:_handleGenerateCode,
                   style:FilledButton.styleFrom(backgroundColor:t.accent,foregroundColor:t.accentFg,
+                    shape:const StadiumBorder(),
                     padding:const EdgeInsets.symmetric(horizontal:12),visualDensity:VisualDensity.compact),
                   icon:const Icon(Icons.refresh_rounded,size:17),
                   label:Text(expired?'Refresh':'Try again'),
@@ -1261,6 +1291,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget _buildEnterCodeBody(SyncPaletteTokens t) {
     final cleanCode = _codeInputController.text.replaceAll('-', '');
     final codeReady = cleanCode.length == 8;
+    final inputLocked = _busy || _inlinePairCompleted;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1271,7 +1302,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         _buildSubViewHeader(t, 'Enter pairing code'),
         _buildBanners(t),
         ]),
-        Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text(
           'Find it on your other device.',
           textAlign: TextAlign.center,
@@ -1330,10 +1362,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     key: const ValueKey('sync_code_text_field'),
                     controller: _codeInputController,
                     focusNode: _codeFocusNode,
+                    readOnly: inputLocked,
                     keyboardType: widget.isMobileSheet ? TextInputType.none : TextInputType.text,
                     onChanged: _onCodeInputChanged,
                     onSubmitted: (_) {
-                      if (!_busy && codeReady) {
+                      if (!inputLocked && codeReady) {
                         unawaited(_submitPairingInput(_codeInputController.text));
                       }
                     },
@@ -1351,7 +1384,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         SizedBox(height: 30, child: Center(child: InkWell(
           key: const ValueKey('sync_paste_code_btn'),
           borderRadius: BorderRadius.circular(999),
-          onTap: _busy ? null : _pastePairingCode,
+          onTap: inputLocked ? null : _pastePairingCode,
           child: Container(
             height: 30,
             width: 95,
@@ -1383,31 +1416,32 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         const SizedBox(height: 12),
         SyncCodeKeypad(
           tokens: t,
-          canAdd: !_busy && !codeReady,
-          canDelete: !_busy && cleanCode.isNotEmpty,
+          canAdd: !inputLocked && !codeReady,
+          canDelete: !inputLocked && cleanCode.isNotEmpty,
           onCharacter: (character) => _editPairingCode(character: character),
           onBackspace: () => _editPairingCode(delete: true),
         ),
-        ]),
+        ]))),
         Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _PrimaryButton(
           key: const ValueKey('sync_submit_claim_btn'),
-          label: 'Connect',
-          icon: Icons.link_rounded,
+          label: _busy ? (_feedback==PairFeedback.syncing ? 'Syncing…' : 'Connecting…')
+              : _inlinePairCompleted ? (_inlineAlreadyConnected ? 'Already connected · Done' : 'Connected · Done') : 'Connect',
+          icon: _inlinePairCompleted ? Icons.check_rounded : Icons.link_rounded,
           tokens: t,
           feedback: _transientNotice,
           feedbackCapable: true,
           loading: _busy,
-          enabled: !_busy && codeReady && _transientNotice == null,
-          onPressed: !_busy && codeReady && _transientNotice == null
-              ? () => _submitPairingInput(_codeInputController.text)
-              : null,
+          enabled: !inputLocked && codeReady && _transientNotice == null || _inlinePairCompleted,
+          onPressed: _inlinePairCompleted ? _finishPairResult
+              : !_busy && codeReady && _transientNotice == null
+                  ? () => _submitPairingInput(_codeInputController.text) : null,
         ),
         if (_canScan) ...[
           const SizedBox(height: 6),
           TextButton(
             key: const ValueKey('sync_scan_qr_btn'),
-            onPressed: _busy ? null : _handleScanQr,
+            onPressed: inputLocked ? null : _handleScanQr,
             style: TextButton.styleFrom(overlayColor: Colors.transparent, splashFactory: NoSplash.splashFactory),
             child: Text(
               'Scan QR code',
@@ -1995,7 +2029,7 @@ class _PrimaryButton extends StatelessWidget {
             disabledBackgroundColor: showingFeedback ? bg : tokens.accent.withValues(alpha: .35),
             disabledForegroundColor: showingFeedback ? fg : tokens.accentFg.withValues(alpha: .65),
             minimumSize: const Size.fromHeight(44), elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13),
+            shape: StadiumBorder(
               side: showingFeedback ? BorderSide(color: tokens.border) : BorderSide.none),
           ),
           child: AnimatedSwitcher(
@@ -2014,7 +2048,10 @@ class _PrimaryButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(showingFeedback ? Icons.info_outline_rounded : icon, size: 18),
+                if (loading && !showingFeedback)
+                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(
+                    strokeWidth: 2, color: tokens.accentFg))
+                else Icon(showingFeedback ? Icons.info_outline_rounded : icon, size: 18),
                 const SizedBox(width: 7),
                 Flexible(child: Text(feedback ?? label, maxLines: 1, overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -2034,7 +2071,7 @@ class _PrimaryButton extends StatelessWidget {
         disabledForegroundColor: tokens.accentFg.withValues(alpha: 0.65),
         minimumSize: const Size.fromHeight(44),
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        shape: const StadiumBorder(),
       ),
       icon: loading
           ? SizedBox(

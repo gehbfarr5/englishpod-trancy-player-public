@@ -1,5 +1,4 @@
-import 'dart:math' as math;
-import 'dart:ui' as ui;
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -100,8 +99,8 @@ class _SyncSkeletonState extends State<SyncSkeleton>
       );
 }
 
-/// One wave crosses the QR placeholder and both lines without escaping their
-/// rounded shapes. The whole composition keeps its final layout while loading.
+/// A quiet placeholder: fast requests never start an animation, while a
+/// longer wait gets a subtle pulse without holding back the resulting code.
 class SyncQrSkeleton extends StatefulWidget {
   const SyncQrSkeleton({super.key, required this.size, required this.color});
   final double size;
@@ -113,10 +112,11 @@ class SyncQrSkeleton extends StatefulWidget {
 
 class _SyncQrSkeletonState extends State<SyncQrSkeleton>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _wave = AnimationController(
+  late final AnimationController _pulse = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1450),
+    duration: const Duration(milliseconds: 1000),
   );
+  Timer? _delay;
   bool _foreground = true;
 
   @override
@@ -131,10 +131,22 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
     // Keep compatibility with the older Flutter SDKs used by this app.
     // ignore: deprecated_member_use
     if (!_foreground || !TickerMode.of(context) || MediaQuery.disableAnimationsOf(context)) {
-      _wave.stop();
-      _wave.value = 0;
-    } else if (!_wave.isAnimating) {
-      _wave.repeat();
+      _delay?.cancel();
+      _delay = null;
+      _pulse.stop();
+      _pulse.value = 0;
+    } else if (!_pulse.isAnimating && _delay == null) {
+      _delay = Timer(const Duration(milliseconds: 350), () {
+        _delay = null;
+        if (!mounted) return;
+        // Keep compatibility with the older Flutter SDKs used by this app.
+        // ignore: deprecated_member_use
+        final tickerEnabled = TickerMode.of(context);
+        if (_foreground && tickerEnabled &&
+            !MediaQuery.disableAnimationsOf(context)) {
+          _pulse.repeat(reverse: true);
+        }
+      });
     }
   }
 
@@ -153,7 +165,8 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _wave.dispose();
+    _delay?.cancel();
+    _pulse.dispose();
     super.dispose();
   }
 
@@ -163,12 +176,11 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
           width: widget.size,
           height: widget.size + 62,
           child: AnimatedBuilder(
-            animation: _wave,
+            animation: _pulse,
             builder: (context, _) => CustomPaint(
               painter: _QrSkeletonPainter(
                 color: widget.color,
-                progress: _wave.value,
-                reduced: MediaQuery.disableAnimationsOf(context),
+                progress: _pulse.value,
               ),
             ),
           ),
@@ -177,10 +189,9 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
 }
 
 class _QrSkeletonPainter extends CustomPainter {
-  const _QrSkeletonPainter({required this.color, required this.progress, required this.reduced});
+  const _QrSkeletonPainter({required this.color, required this.progress});
   final Color color;
   final double progress;
-  final bool reduced;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -190,25 +201,12 @@ class _QrSkeletonPainter extends CustomPainter {
       ..addRRect(RRect.fromRectAndRadius(Rect.fromLTWH((q - 82) / 2, q + 12, 82, 10), const Radius.circular(5)))
       ..addRRect(RRect.fromRectAndRadius(Rect.fromLTWH((q - 126) / 2, q + 37, 126, 20), const Radius.circular(10)));
     canvas.drawPath(shapes, Paint()..color = color.withValues(alpha: .35));
-    if (reduced || progress <= 0 || progress >= 1) return;
-    canvas.save();
-    canvas.clipPath(shapes);
-    final origin = Offset(q / 2, q / 2);
-    final reach = math.sqrt(q * q / 4 + math.pow(q / 2 + 62, 2));
-    final radius = (1 - math.pow(1 - progress, 2)) * reach;
-    final band = q * .16;
-    final outer = radius + band;
-    final highlight = Colors.white.withValues(alpha: .35 * math.sin(math.pi * progress));
-    final shader = ui.Gradient.radial(origin, outer, [
-      Colors.transparent,
-      highlight,
-      Colors.transparent,
-    ], [math.max(0, radius - band) / outer, radius / outer, 1]);
-    canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
-    canvas.restore();
+    if (progress > 0) {
+      canvas.drawPath(shapes, Paint()..color = Colors.white.withValues(alpha: .08 * progress));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _QrSkeletonPainter old) =>
-      old.color != color || old.progress != progress || old.reduced != reduced;
+      old.color != color || old.progress != progress;
 }
