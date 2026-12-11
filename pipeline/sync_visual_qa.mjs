@@ -167,9 +167,9 @@ try{
     await send('Input.insertText',{text:code.replace('-','')},B.s);
     await sleep(150);
     await click(B,/^Connect$/);
-    await wait(B,/^You're all set\.$/,20000);
+    await wait(B,/^Connected · Done$/,20000);
     await snap(B,'10-real-claim-completed');
-    await click(B,/^Done$/);await wait(B,/^Devices \(2\)$/);
+    await click(B,/^Connected · Done$/);await wait(B,/^Devices \(2\)$/);
     await sleep(600);
     await snap(B,'11-two-device-management');
     await wait(A,/^You're all set\.$/,20000);
