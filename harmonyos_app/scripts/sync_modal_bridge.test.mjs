@@ -52,3 +52,11 @@ test('system back reaches Flutter while the sync sheet is open', () => {
   assert.match(backCommand, /nav\.maybePop\(\)/, 'system back must respect pairing subview navigation');
   assert.doesNotMatch(backCommand, /nav\.pop\(\)/);
 });
+
+test('Harmony host passes only the public model name before Flutter starts', () => {
+  const store = readFileSync(resolve(here, '../entry/src/main/ets/state/PlayerStore.ets'), 'utf8');
+  const url = store.slice(store.indexOf('buildInitialWebUrl(): string'), store.indexOf('private updateSystemBarStyle'));
+  assert.match(url, /encodeURIComponent\(deviceInfo\.marketName\)/);
+  assert.match(url, /epDeviceName=\$\{model\}/);
+  assert.doesNotMatch(url, /serial|udid/i);
+});

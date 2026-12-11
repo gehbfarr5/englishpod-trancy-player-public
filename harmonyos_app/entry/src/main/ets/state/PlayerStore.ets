@@ -4,6 +4,7 @@ import { window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
+import deviceInfo from '@ohos.deviceInfo';
 import { AvSessionController, BackgroundAudioKeeper } from '@englishpod/ep_audio';
 
 const LOG_DOMAIN = 0xE001;
@@ -157,7 +158,8 @@ export class PlayerStore {
   }
 
   buildInitialWebUrl(): string {
-    return `${LOCAL_ORIGIN}index.html?topInset=${this.topSafeInsetVp}&bottomInset=${this.bottomSafeInsetVp}&theme=${this.isDark ? 'dark' : 'light'}&epHost=harmonyos`;
+    const model = encodeURIComponent(deviceInfo.marketName);
+    return `${LOCAL_ORIGIN}index.html?topInset=${this.topSafeInsetVp}&bottomInset=${this.bottomSafeInsetVp}&theme=${this.isDark ? 'dark' : 'light'}&epHost=harmonyos&epDeviceName=${model}`;
   }
 
   private updateSystemBarStyle(): void {
