@@ -97,6 +97,33 @@ Future<void> systemBack(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a revoked device can enter a code and pair again', (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
+    await engine.generatePairingCode();
+    api.nextError = const SyncApiException(statusCode: 401, code: 'DEVICE_REVOKED', message: 'revoked');
+    await engine.syncNow(forcePull: true);
+    expect(engine.status, SyncStatus.revoked);
+    expect(engine.isLinked, isFalse);
+    api.nextError = null;
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(engine.status, SyncStatus.unlinked);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    expect(tester.widget<TextField>(field).readOnly, isFalse);
+    await tester.enterText(field, 'K7M9P2XR');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets('scanner fills the code while connecting then opens devices directly', (tester) async {
     final api = _DelayedApi();
     final engine = await openSync(tester, api: api,

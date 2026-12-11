@@ -160,9 +160,16 @@ try{
     await snap(B,'08-code-entry-opening');
     await sleep(700);
     await snap(B,'09-code-entry-settled');
-    // Focus the accessible text field, rather than the decorative separator.
-    const fields=(await ax(B)).filter(n=>n.role?.value==='textbox'&&n.backendDOMNodeId);
+    // Flutter Web also exposes a zero-sized autofill input. Locate the actual
+    // semantic text field instead of treating that helper as a second field.
+    const fields=[];
+    for(const n of (await ax(B)).filter(n=>n.role?.value==='textbox'&&n.backendDOMNodeId)){
+      const {node}=await send('DOM.describeNode',{backendNodeId:n.backendDOMNodeId},B.s);
+      const attrs=node.attributes||[];
+      if(attrs.some((value,i)=>value==='data-semantics-role'&&attrs[i+1]==='text-field')) fields.push(n);
+    }
     assert.equal(fields.length,1,'Expected one accessible pairing-code field');
+    assert(!fields[0].properties?.some(p=>p.name==='readonly'&&p.value?.value===true),'Pairing-code field must be editable');
     await clickNode(B,fields[0]);
     await send('Input.insertText',{text:code.replace('-','')},B.s);
     await sleep(150);

@@ -279,6 +279,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (_busy || _qrRequestActive) return;
     final regenerate = _mode == _ModalViewMode.showCode && _ticketExpired;
     final opening = _mode != _ModalViewMode.showCode;
+    if (opening) widget.engine.prepareForNewPairing();
     setState(() {
       _qrRequestActive = true;
       if (opening) _lastVisibleTicket = null;
@@ -347,6 +348,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   void _enterManualCodeMode() {
     if(_busy||_mode==_ModalViewMode.enterCode)return;
+    widget.engine.prepareForNewPairing();
     _scanEpoch++;_scanActive=false;
     _pasteEpoch++;
     _pasteFeedbackTimer?.cancel();

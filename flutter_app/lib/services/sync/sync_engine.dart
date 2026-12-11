@@ -89,6 +89,15 @@ class SyncEngine extends ChangeNotifier {
   bool get pairCommandActive => _pairCommandActive;
   bool get ticketVerified => _ticketVerified;
   void acknowledgePairOutcome() { if (_pairOutcome != SyncPairOutcome.unknownOutcome) { _pairOutcome = SyncPairOutcome.none; _safeNotify(); } }
+
+  /// Starting a fresh pairing acknowledges a prior revocation without changing
+  /// local progress or discarding an unresolved pairing attempt.
+  void prepareForNewPairing() {
+    if (_status != SyncStatus.revoked || _state.isLinked) return;
+    _status = SyncStatus.unlinked;
+    _statusMessage = null;
+    _safeNotify();
+  }
   int get pairingRemainingMs => (_activeTicket?.expiresAtMs ?? 0) > _calibratedNowMs ? _activeTicket!.expiresAtMs - _calibratedNowMs : 0;
   SyncPairingStatus? get lastPairingStatus => _lastPairingStatus;
   String? get statusMessage => _statusMessage;
