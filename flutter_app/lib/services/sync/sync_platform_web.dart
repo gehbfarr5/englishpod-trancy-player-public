@@ -29,8 +29,9 @@ String detectSyncPlatform({double shortestSide = 0}) =>
 String defaultSyncDeviceName(String platform) {
   if (platform == 'harmonyos') {
     try {
-      final name = globalContext.getProperty<JSString?>('__epDeviceName'.toJS)?.toDart;
-      return sanitizeSyncDisplayName(name, 'HarmonyOS device');
+      final name = Uri.base.queryParameters['epDeviceName'] ??
+          globalContext.getProperty<JSString?>('__epDeviceName'.toJS)?.toDart;
+      return harmonySyncDeviceName(name);
     } catch (_) {
       return 'HarmonyOS device';
     }

@@ -28,6 +28,10 @@ String sanitizeSyncDisplayName(String? raw, String fallback) {
   return String.fromCharCodes(clean.runes.take(32)).trim();
 }
 
+/// The native host supplies a public model name, never a hardware identifier.
+String harmonySyncDeviceName(String? nativeModel) =>
+    sanitizeSyncDisplayName(nativeModel, 'HarmonyOS device');
+
 String browserSyncDeviceName(String ua) {
   final lower = ua.toLowerCase();
   final browser = lower.contains('edg/') ? 'Edge'

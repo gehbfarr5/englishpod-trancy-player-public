@@ -15,6 +15,8 @@ void main() {
     expect(browserSyncDeviceName('Mozilla Tesla Chrome/123 Safari/123'), 'Chrome on Tesla');
     expect(sanitizeSyncDisplayName('unknown', 'iPhone'), 'iPhone');
     expect(sanitizeSyncDisplayName('  My <iPhone>  ', 'iPhone'), 'My iPhone');
+    expect(harmonySyncDeviceName('  HUAWEI Pura X  '), 'HUAWEI Pura X');
+    expect(harmonySyncDeviceName('unknown'), 'HarmonyOS device');
   });
   test('scanner capability requires a working native bridge', () async {
     const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
