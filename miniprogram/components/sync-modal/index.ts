@@ -15,6 +15,7 @@ import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projec
 import {
   SyncDeviceSummary,
   SyncEngineSnapshot,
+  PAIRING_ALPHABET,
   formatCodeInput,
   normalizePairingCode,
 } from '../../core/syncModels';
@@ -67,6 +68,12 @@ interface ModalRuntime {
   menuTimer?: ReturnType<typeof setTimeout>;
   copyTimer?: ReturnType<typeof setTimeout>;
   feedbackTimer?: ReturnType<typeof setTimeout>;
+  codeNoticeTimer?: ReturnType<typeof setTimeout>;
+  codeClearTimer?: ReturnType<typeof setTimeout>;
+  removalTimer?: ReturnType<typeof setTimeout>;
+  mergeDecision?: (confirmed:boolean)=>void;
+  removingId?:string;
+  deferredRemovalSnapshot?:SyncEngineSnapshot;
 }
 
 const runtimeByInstance = new WeakMap<object, ModalRuntime>();
@@ -173,7 +180,7 @@ Component({
     deviceName: 'WeChat Mini Program',
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
-    subView: 'home' as ModalSubView,
+    subView: 'home' as ModalSubView,pageDirection:'forward',
     showcaseForeground:true,pairCelebrate:false,
     pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
     resultDevices:[] as DeviceViewModel[],showcaseFrame:showcaseFrameAt(0),
@@ -186,7 +193,7 @@ Component({
     codeInput: '',
     codeCells: buildCodeCells(''),
     codeReady: false,
-    codeFocus: false,
+    codeFocus: false,codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,removingId:'',
     returnKind:'',returnPhase:'idle',returnTransform:'none',
     inputMorph:false,inputTransform:'none',
     busy: false,
@@ -284,6 +291,7 @@ Component({
         codeCells: buildCodeCells(''),
         codeReady: false,
         codeFocus: false,
+        codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,removingId:'',
         busy: false,
         manualFeedback: 'idle',
         renaming: false,
@@ -296,7 +304,7 @@ Component({
       const snap = syncService.getSnapshot();
       this.setData({canScan:typeof wx.scanCode==='function'});
       this.applySnapshot(snap);
-      this.startCapsuleOpening();
+      this.resetCapsuleFlight();
       if (snap.linked) {
         void syncService.refreshDevices();
       }
@@ -317,6 +325,12 @@ Component({
       rt.manualGeneration++;
       rt.pairFlowGeneration++;
       rt.scanGeneration++;rt.scanActive=false;
+      rt.mergeDecision?.(false);rt.mergeDecision=undefined;
+      if(rt.codeNoticeTimer!==undefined)clearTimeout(rt.codeNoticeTimer);
+      if(rt.codeClearTimer!==undefined)clearTimeout(rt.codeClearTimer);
+      if(rt.removalTimer!==undefined)clearTimeout(rt.removalTimer);
+      rt.codeNoticeTimer=undefined;rt.codeClearTimer=undefined;rt.removalTimer=undefined;
+      rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
@@ -337,10 +351,21 @@ Component({
 
     applySnapshot(snap: SyncEngineSnapshot): void {
       const devices = toDeviceViewModels(projectSyncPresentation(snap,false).devices);
+      const rt=getModalRuntime(this);
+      if(rt.removingId&&!devices.some(d=>d.deviceId===rt.removingId)){
+        rt.deferredRemovalSnapshot=snap;
+        return;
+      }
       const hasLinkedPeers = snap.hasLinkedPeers;
       let nextSubView: ModalSubView = this.data.subView;
+      let acknowledgeCompletion=false;
 
       if(nextSubView==='qr'&&(snap.ticketStatus==='consumed'||snap.pairOutcome==='unknownOutcome'))nextSubView='result';
+      const phase=projectPairFeedback(snap,this.data.pairFlowActive||Boolean(snap.pairingBusy));
+      if(nextSubView==='result'&&!this.data.pairFlowActive&&snap.linked&&
+          ['completed','alreadyConnected','pending'].includes(phase)){
+        nextSubView='home';acknowledgeCompletion=true;
+      }
 
       const remaining=snap.pairingRemainingMs??0;
       const ticketExpired = snap.ticketStatus==='expired'||(Boolean(snap.activeTicket)&&remaining<=0);
@@ -355,7 +380,7 @@ Component({
         deviceName: snap.deviceName || 'WeChat Mini Program',
         deviceCount: devices.length,
         devices,
-        errorMessage: snap.errorMessage,
+        errorMessage: nextSubView==='code'?'':snap.errorMessage,
         revokedNotice: snap.revokedNotice,
         ticketExpired,
       };
@@ -380,10 +405,10 @@ Component({
       }
       if (snap.activeTicket?.displayCode !== this.data.displayCode || ticketExpired || !snap.ticketVerified || snap.ticketStatus !== 'pending') this.resetCopyFeedback();
       if(this.data.menuMounted&&!devices.some(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf))this.resetDeviceMenu();
-      if(this.data.confirmRemovalId&&!devices.some(d=>d.deviceId===this.data.confirmRemovalId&&!d.isCurrent))patch.confirmRemovalId='';
+      if(this.data.confirmRemovalId&&!devices.some(d=>d.deviceId===this.data.confirmRemovalId))patch.confirmRemovalId='';
       const changed=devices.map(d=>d.deviceId).join('|')!==this.data.devices.map(d=>d.deviceId).join('|');
       if(changed&&hasLinkedPeers&&this.data.hasLinkedPeers&&this.data.subView==='home'&&nextSubView==='home')this.animateDeviceRows(patch,devices);
-      else this.setData(patch);
+      else this.setData(patch,()=>{if(acknowledgeCompletion)syncService.acknowledgePairOutcome();});
 
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
     },
@@ -478,26 +503,11 @@ Component({
     onClose(): void {
       this.resetReturnMorph();
       if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
-      if(this.data.capsuleStage==='closing')return;
       const rt=getModalRuntime(this);
+      rt.mergeDecision?.(false);rt.mergeDecision=undefined;
       rt.scanGeneration++;rt.scanActive=false;
-      if(rt.capsuleTimer!==undefined)clearTimeout(rt.capsuleTimer);
-      const generation=++rt.capsuleGeneration;
-      const stage=this.data.capsuleStage;
-      if(stage==='opening'&&rt.capsuleReturn){
-        // CSS retargets the same surface and glyphs from the current computed
-        // transform, rather than starting a new animation from an endpoint.
-        const target=rt.capsuleReturn;
-        rt.capsuleStartedAt=Date.now();
-        this.setData({capsuleStage:'closing',capsuleTransform:target.surface,
-          capsuleLabelTransform:target.label,capsuleDotTransform:target.dot});
-        rt.capsuleTimer=setTimeout(()=>this.finishCapsuleFlight(generation,true),580);
-        return;
-      }
-      if(!this.data.capsuleOrigin||stage==='measure'||stage==='start'){
-        this.resetCapsuleFlight();this.triggerEvent('close');return;
-      }
-      this.measureCapsuleFlight(generation,true);
+      this.resetCapsuleFlight();
+      this.triggerEvent('close');
     },
 
     noop(): void {
@@ -584,7 +594,10 @@ Component({
             this.setData({ errorMessage: 'Invalid pairing QR code.' });
             return;
           }
-          void this.performPlanAClaim(code);
+          this.setData({subView:'code',pageDirection:'forward',codeInput:formatCodeInput(code),
+            codeCells:buildCodeCells(code),codeReady:true,codeFocus:false,errorMessage:''},()=>{
+              void this.performPlanAClaim(code);
+            });
         },
         fail: (err) => {
           if(!current())return;
@@ -620,7 +633,7 @@ Component({
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.qrGeneration||!this.data.visible)return;
         this.resetReturnMorph();
-        this.setData({subView:'qr',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
+        this.setData({subView:'qr',pageDirection:'forward',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
           qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',errorMessage:'',ticketExpired:false},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-qr-target').boundingClientRect(raw=>{
@@ -649,11 +662,7 @@ Component({
           });
         });
       };
-      const id=opening?event?.currentTarget?.id:'';
-      if(!id){open();return;}
-      this.createSelectorQuery().select('#'+id).boundingClientRect(raw=>{
-        const rect=Array.isArray(raw)?raw[0]:raw;open(rect&&rect.width&&rect.height?rect:undefined);
-      }).exec();
+      open();
     },
 
     resetReturnMorph():void {
@@ -665,6 +674,7 @@ Component({
     },
 
     onCancelSubView(): void {
+      if(this.data.mergeConfirm){this.resolveMerge(false);return;}
       if(this.data.busy&&!this.data.qrRequestActive)return;
       const kind=this.data.subView;
       if(kind!=='qr'&&kind!=='code')return;
@@ -680,7 +690,7 @@ Component({
         this.resetCopyFeedback();
         this.clearCountdownTimer();
         syncService.clearError();
-        this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:'',
+        this.setData({subView:'home',pageDirection:'back',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:'',
           returnKind:source?kind:'',returnPhase:source?'measure':'idle',returnTransform:'none'},()=>{
           if(!source||generation!==rt.returnGeneration)return;
           const entry=kind==='qr'?'#sync-qr-entry-':'#sync-input-entry-';
@@ -703,10 +713,7 @@ Component({
           }).exec();
         });
       };
-      this.createSelectorQuery().select(selector).boundingClientRect(raw=>{
-        const rect=Array.isArray(raw)?raw[0]:raw;
-        goHome(rect&&rect.width&&rect.height?rect:undefined);
-      }).exec();
+      goHome();
     },
 
     resetCopyFeedback(): void {
@@ -755,7 +762,8 @@ Component({
         if(generation!==rt.inputGeneration||!this.data.visible)return;
         this.resetReturnMorph();
         syncService.clearError();
-        this.setData({subView:'code',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
+        this.setData({subView:'code',pageDirection:'forward',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
+          codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,
           codeFocus:!source,errorMessage:notice,inputMorph:Boolean(source),inputTransform:'none'},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-input-target').boundingClientRect(raw=>{
@@ -777,11 +785,7 @@ Component({
           }).exec();
         });
       };
-      const id=event?.currentTarget?.id;
-      if(!id){open();return;}
-      this.createSelectorQuery().select('#'+id).boundingClientRect(raw=>{
-        const rect=Array.isArray(raw)?raw[0]:raw;open(rect&&rect.width&&rect.height?rect:undefined);
-      }).exec();
+      open();
     },
 
     onPasteCode():void{
@@ -791,11 +795,22 @@ Component({
         success:res=>{
           if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code'||this.data.busy)return;
           const code=normalizePairingCode(res.data);
-          if(!code){wx.showToast({title:'No valid pairing code on clipboard.',icon:'none',duration:2500});return;}
-          this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,errorMessage:''});
+          if(!code){this.showCodeFeedback(res.data?'Invalid pairing code':'Clipboard is empty',Boolean(res.data));return;}
+          wx.hideToast();
+          this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,errorMessage:'',codeInvalid:false,connectFeedback:''});
         },
-        fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')wx.showToast({title:'Clipboard unavailable.',icon:'none',duration:2500});},
+        fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')this.showCodeFeedback('Clipboard unavailable',false);},
       });
+    },
+
+    showCodeFeedback(message:string,invalid:boolean):void{
+      const rt=getModalRuntime(this);
+      if(rt.codeNoticeTimer!==undefined)clearTimeout(rt.codeNoticeTimer);
+      this.setData({connectFeedback:message,codeInvalid:invalid,errorMessage:''});
+      rt.codeNoticeTimer=setTimeout(()=>{
+        if(this.data.visible&&this.data.subView==='code')this.setData({connectFeedback:''});
+        rt.codeNoticeTimer=undefined;
+      },2400);
     },
 
     onFocusCodeInput(): void {
@@ -803,20 +818,38 @@ Component({
     },
 
     onCodeInput(event: WechatMiniprogram.Input): void {
-      const formatted = formatCodeInput(event.detail.value || '');
+      if(this.data.codeClearing)return;
+      const raw=event.detail.value||'';
+      const previous=this.data.codeInput.replace(/[^A-Z0-9]/g,'');
+      const incoming=raw.toUpperCase().replace(/[^A-Z0-9]/g,'');
+      if(this.data.codeInvalid&&incoming.length<previous.length){
+        const rt=getModalRuntime(this);
+        if(rt.codeClearTimer!==undefined)clearTimeout(rt.codeClearTimer);
+        this.setData({codeClearing:true,codeReady:false,codeFocus:false,connectFeedback:''});
+        rt.codeClearTimer=setTimeout(()=>{
+          rt.codeClearTimer=undefined;
+          if(this.data.visible&&this.data.subView==='code')this.setData({codeInput:'',codeCells:buildCodeCells(''),
+            codeReady:false,codeInvalid:false,codeClearing:false,codeFocus:true});
+        },400);
+        return;
+      }
+      const invalid=[...raw.toUpperCase()].some(ch=>ch!=='-'&&ch.trim()!==''&&!PAIRING_ALPHABET.includes(ch));
+      const formatted = formatCodeInput(raw);
       const clean = formatted.replace(/[^A-Z0-9]/g, '');
       this.setData({
         codeInput: formatted,
         codeCells: buildCodeCells(clean),
         codeReady: clean.length === 8,
+        codeInvalid:invalid,connectFeedback:'',
       });
+      if(invalid)this.showCodeFeedback('Invalid pairing code',true);
     },
 
     onSubmitCode(): void {
-      if (this.data.busy || !this.data.codeReady) return;
+      if (this.data.busy || this.data.codeClearing || this.data.connectFeedback || !this.data.codeReady) return;
       const code = normalizePairingCode(this.data.codeInput);
       if (!code) {
-        this.setData({ errorMessage: 'Enter the 8-character pairing code.' });
+        this.showCodeFeedback('Invalid pairing code',true);
         return;
       }
       void this.performPlanAClaim(code);
@@ -839,13 +872,14 @@ Component({
       if(this.data.busy||!this.data.visible)return;
       const previous=this.data.subView,rt=getModalRuntime(this),generation=++rt.pairFlowGeneration;
       rt.pairCelebrated=false;
-      this.setData({busy:true,pairFlowActive:true,subView:'result',pairFeedback:'connecting',pairCelebrate:false,pairResultTitle:'Connecting…',
-        pairResultDescription:'Checking the pairing request.',pairCanDone:false,pairCanRetry:false,resultDevices:[],errorMessage:'',codeFocus:false});
+      this.setData({busy:true,pairFlowActive:true,subView:'code',pageDirection:'forward',
+        codeInput:formatCodeInput(normalizedCode),codeCells:buildCodeCells(normalizedCode),codeReady:true,
+        codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,errorMessage:'',codeFocus:false});
       try{
         await syncService.claimPairingCode(normalizedCode,()=>new Promise<boolean>(resolve=>{
           if(generation!==rt.pairFlowGeneration||!this.data.visible){resolve(false);return;}
-          wx.showModal({title:'Merge devices?',content:"All connected devices will share their learning progress. This can't be undone automatically.",
-            confirmText:'Merge',cancelText:'Cancel',success:res=>resolve(Boolean(res.confirm)),fail:()=>resolve(false)});
+          rt.mergeDecision=resolve;
+          this.setData({mergeConfirm:true});
         }));
       }catch(_){
         // The engine retains its typed result and recovery journal.
@@ -853,13 +887,33 @@ Component({
         if(generation===rt.pairFlowGeneration&&this.data.visible){
           const snap=syncService.getSnapshot();
           const phase=projectPairFeedback(snap);
-          this.setData({busy:false,pairFlowActive:false,subView:phase==='none'?previous:'result',
-            errorMessage:snap.errorMessage,...this.pairResultPatch(snap)},()=>{
+          const connected=snap.linked&&['completed','alreadyConnected','pending'].includes(phase);
+          const next=connected?'home':phase==='unknown'?'result':previous==='qr'?'code':previous;
+          this.setData({busy:false,pairFlowActive:false,mergeConfirm:false,subView:next,pageDirection:'forward',
+            errorMessage:next==='code'?'':snap.errorMessage,...this.pairResultPatch(snap)},()=>{
+              if(connected)syncService.acknowledgePairOutcome();
+              else if(next==='code'&&snap.errorCode){
+                const labels:Record<string,string>={INVALID_CODE:'Invalid pairing code',CODE_NOT_FOUND:'Invalid pairing code',
+                  CODE_EXPIRED:'Pairing code expired',CODE_USED:'Code already used',HTTP_404:'Sync request failed (404)',
+                  NETWORK_ERROR:'No network connection',GROUP_FULL:'Device limit reached',RATE_LIMITED:'Too many tries. Try later'};
+                this.showCodeFeedback(labels[snap.errorCode]||'Sync request failed',
+                  ['INVALID_CODE','CODE_NOT_FOUND','CODE_EXPIRED','CODE_USED'].includes(snap.errorCode));
+              }
               if(this.data.subView==='result')this.applySnapshot(syncService.getSnapshot());
             });
         }
       }
     },
+
+    resolveMerge(confirmed:boolean):void{
+      const rt=getModalRuntime(this),decision=rt.mergeDecision;
+      if(!decision)return;
+      rt.mergeDecision=undefined;
+      this.setData({mergeConfirm:false});
+      decision(confirmed);
+    },
+    onMergeConfirm():void{this.resolveMerge(true);},
+    onMergeCancel():void{this.resolveMerge(false);},
 
     onPairDone():void{
       if(this.data.busy||!this.data.pairCanDone)return;
@@ -987,6 +1041,14 @@ Component({
       if(!dev.isCurrent&&action==='remove')this.confirmRemoveDevice(dev.deviceId,dev.deviceName);
     },
 
+    onDirectDeviceAction(event:WechatMiniprogram.TouchEvent):void{
+      const id=String(event.currentTarget.dataset.id||'');
+      const dev=this.data.devices.find(item=>item.deviceId===id);
+      if(!dev||this.data.busy)return;
+      if(dev.isCurrent)this.onLeaveGroup();
+      else this.confirmRemoveDevice(dev.deviceId,dev.deviceName);
+    },
+
     onStartRename(): void {
       this.setData({
         renaming: true,
@@ -1067,38 +1129,33 @@ Component({
 
     submitRemoveDevice(event:WechatMiniprogram.TouchEvent):void{
       const id=String(event.currentTarget.dataset.id||'');
-      if(this.data.busy||id!==this.data.confirmRemovalId||!this.data.devices.some(d=>d.deviceId===id&&!d.isCurrent))return;
+      const dev=this.data.devices.find(d=>d.deviceId===id);
+      if(this.data.busy||id!==this.data.confirmRemovalId||!dev)return;
+      const rt=getModalRuntime(this);
+      rt.removingId=id;rt.deferredRemovalSnapshot=undefined;
       this.setData({busy:true,errorMessage:''});
-      void syncService.removeDevice(id).then(ok=>{
+      const action=dev.isCurrent?syncService.leaveGroup().then(()=>true):syncService.removeDevice(id);
+      void action.then(ok=>{
         if(ok&&this.data.visible&&this.data.subView==='home') {
-          this.setData({confirmRemovalId:''});
-          wx.showToast({title:'Device removed.',icon:'success'});
+          this.setData({confirmRemovalId:'',removingId:id});
+          rt.removalTimer=setTimeout(()=>{
+            rt.removalTimer=undefined;rt.removingId=undefined;
+            const latest=rt.deferredRemovalSnapshot??syncService.getSnapshot();
+            rt.deferredRemovalSnapshot=undefined;
+            this.setData({removingId:''},()=>this.applySnapshot(latest));
+          },400);
+        }else{
+          rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;
+          if(this.data.visible)this.setData({errorMessage:syncService.getSnapshot().errorMessage||"Couldn't remove device."});
         }
-      }).catch(()=>{if(this.data.visible)this.setData({errorMessage:"Couldn't remove device."});})
+      }).catch(()=>{rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;if(this.data.visible)this.setData({errorMessage:"Couldn't remove device."});})
         .finally(()=>this.setData({busy:false}));
     },
 
     onLeaveGroup(): void {
       if (this.data.busy || !this.data.linked) return;
-      wx.showModal({
-        title: 'Disconnect this device?',
-        content: 'Your saved progress will stay on this device.',
-        confirmText: 'Disconnect',
-        confirmColor: '#D9534F',
-        success: (res) => {
-          if (!res.confirm) return;
-          this.setData({ busy: true });
-          void syncService
-            .leaveGroup()
-            .then(() => {
-              this.setData({ subView: 'home', renaming: false });
-              wx.showToast({ title: 'Device disconnected.', icon: 'success' });
-            })
-            .finally(() => {
-              this.setData({ busy: false });
-            });
-        },
-      });
+      const self=this.data.devices.find(d=>d.isCurrent);
+      if(self)this.animateDeviceRows({confirmRemovalId:self.deviceId});
     },
 
     // -------------------------------------------------------------- 二维码绘制与倒计时

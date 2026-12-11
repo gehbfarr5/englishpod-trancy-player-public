@@ -167,22 +167,17 @@ try{
     await send('Input.insertText',{text:code.replace('-','')},B.s);
     await sleep(150);
     await click(B,/^Connect$/);
-    await wait(B,/^Connected · Done$/,20000);
+    await wait(B,/^Devices \(2\)$/,20000);
     await snap(B,'10-real-claim-completed');
-    await click(B,/^Connected · Done$/);await wait(B,/^Devices \(2\)$/);
     await sleep(600);
     await snap(B,'11-two-device-management');
-    await wait(A,/^You're all set\.$/,20000);
+    await wait(A,/^Devices \(2\)$/,20000);
     await snap(A,'12-inviter-completed');
-    await click(A,/^Done$/);await wait(A,/^Devices \(2\)$/);
   });
-  await scenario('V04-manual-sync-and-remove-cancel',async()=>{
-    await click(B,/^Sync now$/);await sleep(350);await snap(B,'13-manual-sync');
-    const menus=await wait(B,/^Device actions$/);
-    assert(menus.length>=2,'Expected two real device menus');
-    await click(B,/^Device actions$/,1);await sleep(450);
-    await snap(B,'14-peer-menu');
-    await click(B,/^Remove device$/);await sleep(500);
+  await scenario('V04-device-remove-cancel',async()=>{
+    assert.equal((await ax(B)).filter(n=>/^Sync now$/.test(n.name?.value||'')).length,0,'Manual sync must not be shown');
+    await snap(B,'13-automatic-sync-status');
+    await click(B,/^Remove .+/);await sleep(500);
     await snap(B,'15-remove-confirmation');
     await click(B,/^Cancel$/);await wait(B,/^Devices \(2\)$/);
     await snap(B,'16-cancel-preserved-membership');

@@ -188,7 +188,7 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
                                 color: foreground),
                             label: FittedBox(
                                 fit: BoxFit.scaleDown,
-                                child: _CopyStaggeredLabel(
+                                child: StaggeredCapsuleLabel(
                                     label: label,
                                     reduced: reduced,
                                     style: TextStyle(
@@ -208,16 +208,18 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
 
 /// Uses the player's staggered entrance rhythm while the entire icon/label
 /// group remains centered and enters or exits together.
-class _CopyStaggeredLabel extends StatelessWidget {
-  const _CopyStaggeredLabel(
-      {required this.label, required this.style, required this.reduced});
+class StaggeredCapsuleLabel extends StatelessWidget {
+  const StaggeredCapsuleLabel(
+      {super.key, required this.label, required this.style, required this.reduced});
   final String label;
   final TextStyle style;
   final bool reduced;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-        key: ValueKey('copy_label_$label'),
+  Widget build(BuildContext context) => Semantics(
+      label: label,
+      child: ExcludeSemantics(child: TweenAnimationBuilder<double>(
+        key: ValueKey('capsule_label_$label'),
         tween: Tween(begin: reduced ? 1 : 0, end: 1),
         duration: Duration(milliseconds: reduced ? 0 : 380),
         builder: (context, value, _) => Row(
@@ -246,5 +248,5 @@ class _CopyStaggeredLabel extends StatelessWidget {
               })
           ],
         ),
-      );
+      )));
 }

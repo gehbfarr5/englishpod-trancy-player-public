@@ -20,7 +20,7 @@
     </view>
 
     <!-- 视图 1：展示This device二维码 -->
-    <view wx:if="{{subView === 'qr'}}" class="sync-panel">
+    <view wx:if="{{subView === 'qr'}}" class="sync-panel sync-page-{{pageDirection}}">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
@@ -70,7 +70,7 @@
     </view>
 
     <!-- 视图 2：手动输入 8 位配对码（分格输入） -->
-    <view wx:elif="{{subView === 'code'}}" class="sync-panel">
+    <view wx:elif="{{subView === 'code'}}" class="sync-panel sync-page-{{pageDirection}}">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
@@ -82,7 +82,7 @@
         Find it on your other device.
       </text>
 
-      <view id="sync-input-target" class="sync-code-boxes sync-input-morph {{inputMorph?'is-positioning':''}}" style="transform:{{inputTransform}}" bindtap="onFocusCodeInput">
+      <view id="sync-input-target" class="sync-code-boxes sync-input-morph {{inputMorph?'is-positioning':''}} {{codeInvalid?'is-invalid':''}} {{codeClearing?'is-clearing':''}}" style="transform:{{inputTransform}}" bindtap="onFocusCodeInput">
         <block wx:for="{{codeCells}}" wx:key="index">
           <text wx:if="{{index === 4}}" class="sync-code-dash">-</text>
           <view class="sync-code-cell {{item.filled ? 'is-filled' : ''}} {{item.active ? 'is-active' : ''}}">
@@ -93,6 +93,7 @@
           class="sync-code-hidden-input"
           type="text"
           maxlength="9"
+          disabled="{{busy || codeClearing}}"
           focus="{{codeFocus}}"
           value="{{codeInput}}"
           bindinput="onCodeInput"
@@ -100,21 +101,30 @@
         />
       </view>
 
+      <view wx:if="{{mergeConfirm}}" class="sync-inline-merge">
+        <text class="sync-inline-merge__title">Merge device groups?</text>
+        <text class="sync-inline-merge__hint">All devices in both groups will share progress. This can't be undone automatically.</text>
+        <view class="sync-inline-merge__actions"><view class="sync-paste-btn" bindtap="onMergeCancel" aria-role="button">Cancel</view><view class="sync-paste-btn" bindtap="onMergeConfirm" aria-role="button">Merge &amp; connect</view></view>
+      </view>
+      <block wx:else>
       <view class="sync-paste-row"><view class="sync-paste-btn" aria-role="button" bindtap="onPasteCode">Paste</view></view>
       <view
-        class="sync-btn sync-btn--primary {{!codeReady || busy ? 'is-disabled' : ''}}"
+        class="sync-btn sync-btn--primary {{!codeReady || busy || codeClearing || connectFeedback ? 'is-disabled' : ''}}"
         hover-class="sync-btn--hover"
         bindtap="onSubmitCode"
       >
-        <text class="sync-btn__text">{{busy ? 'Connecting…' : 'Connect'}}</text>
+        <text wx:if="{{connectFeedback}}" class="sync-btn__text sync-connect-content">{{connectFeedback}}</text>
+        <text wx:elif="{{busy}}" class="sync-btn__text sync-connect-content">Connecting…</text>
+        <text wx:else class="sync-btn__text sync-connect-content">Connect</text>
       </view>
 
       <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
+      </block>
     </view>
 
-    <view wx:elif="{{subView==='result'}}" class="sync-panel sync-pair-result">
+    <view wx:elif="{{subView==='result'}}" class="sync-panel sync-pair-result sync-page-{{pageDirection}}">
       <view class="sync-head"><text class="sync-head__title">Progress Sync</text></view>
       <view class="sync-result-mark sync-result-mark--{{pairFeedback}} {{pairCelebrate?'is-celebrating':''}}">
         <view wx:if="{{pairFeedback==='completed'||pairFeedback==='alreadyConnected'}}" class="sync-result-check"></view>
@@ -136,7 +146,7 @@
     </view>
 
     <!-- 视图 3：未配对首页（含单机展码未扫） -->
-    <view wx:elif="{{!hasLinkedPeers}}" class="sync-panel">
+    <view wx:elif="{{!hasLinkedPeers}}" class="sync-panel sync-page-{{pageDirection}}">
       <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
@@ -149,7 +159,7 @@
 
       <view class="sync-showcase">
         <text class="sync-showcase-caption">How sync works · Example</text>
-        <view class="sync-showcase-stage" aria-label="Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.">
+        <view class="sync-showcase-stage" aria-label="Illustration: the same example lesson advances from 35 to 72 percent across three devices. Not your actual progress.">
           <view class="sync-showcase-stack {{showcaseFrame.expanded?'is-expanded':''}}" aria-hidden="true">
             <view wx:for="{{showcaseFrame.cards}}" wx:key="key" class="sync-showcase-card sync-showcase-card--{{index}} {{item.updated?'is-updated':''}}">
               <view class="sync-showcase-card-top">
@@ -178,7 +188,7 @@
     </view>
 
     <!-- 视图 4：已加入同步组（参考微信输入法 342.jpg，无右上角关闭按钮） -->
-    <view wx:else class="sync-panel">
+    <view wx:else class="sync-panel sync-page-{{pageDirection}}">
       <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
@@ -188,7 +198,6 @@
             <text class="sync-head__sub">{{statusLabel}}</text>
           </view>
         </view>
-        <inline-action-feedback phase="{{manualFeedback}}" enabled="{{!busy}}" visible="{{visible && subView === 'home'}}" bind:action="onSyncNow" />
       </view>
 
       <text class="sync-section-label">Devices ({{deviceCount}})</text>
@@ -199,7 +208,7 @@
           scroll-y="{{deviceCount > 3 || !!confirmRemovalId}}"
           show-scrollbar="{{false}}"
         >
-          <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{rowPositioning?'is-positioning':''}}" style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
+          <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{rowPositioning?'is-positioning':''}} {{removingId===item.deviceId?'is-removing':''}}" style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
             <view class="sync-device-row-line {{item.isCurrent ? 'is-self' : ''}}">
             <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
               <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
@@ -213,41 +222,21 @@
               <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
             </view>
 
-            <view id="sync-more-{{index}}" class="sync-more-btn" hover-class="sync-btn--hover"
-              data-id="{{item.deviceId}}" data-index="{{index}}" bindtap="onOpenDeviceMenu" aria-role="button" aria-label="Device actions">
-              <text class="sync-more-btn__dots" style="opacity:{{menuMounted && menuDeviceId === item.deviceId ? 0 : 1}}">⋮</text>
+            <view class="sync-device-action" data-id="{{item.deviceId}}" bindtap="onDirectDeviceAction" aria-role="button" aria-label="{{item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName}}">
+              <view class="sync-device-action__icon {{item.isCurrent?'is-leave':''}}"></view>
             </view>
             </view>
-            <view wx:if="{{confirmRemovalId===item.deviceId && !item.isCurrent}}" class="sync-removal-confirm">
-              <text class="sync-removal-title">Remove {{item.deviceName}}?</text>
+            <view wx:if="{{confirmRemovalId===item.deviceId}}" class="sync-removal-confirm">
+              <text class="sync-removal-title">{{item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
               <text class="sync-removal-hint">Saved progress will stay on this device.</text>
               <view class="sync-removal-actions">
                 <view class="sync-paste-btn" bindtap="cancelRemoveDevice" aria-role="button">Cancel</view>
-                <view class="sync-paste-btn sync-removal-submit" data-id="{{item.deviceId}}" bindtap="submitRemoveDevice" aria-role="button">{{busy?'Removing…':'Remove device'}}</view>
+                <view class="sync-paste-btn sync-removal-submit" data-id="{{item.deviceId}}" bindtap="submitRemoveDevice" aria-role="button">{{busy?'Working…':(item.isCurrent?'Disconnect':'Remove device')}}</view>
               </view>
             </view>
           </view>
         </scroll-view>
 
-        <!-- This device内联重命名条 -->
-        <view wx:if="{{renaming}}" class="sync-rename-row">
-          <input
-            class="sync-rename-input"
-            type="text"
-            maxlength="32"
-            focus="{{renaming}}"
-            value="{{renameInput}}"
-            placeholder="输入This device名称"
-            bindinput="onRenameInput"
-            bindconfirm="onConfirmRename"
-          />
-          <view class="sync-chip-btn" bindtap="onCancelRename">
-            <text class="sync-chip-btn__text">Cancel</text>
-          </view>
-          <view class="sync-chip-btn sync-chip-btn--accent" bindtap="onConfirmRename">
-            <text class="sync-chip-btn__text">Save</text>
-          </view>
-        </view>
       </view>
 
       <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
@@ -255,18 +244,6 @@
       </view>
       <view id="sync-input-entry-linked" class="sync-subtle-link {{returnKind==='code'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='code'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
         <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
-      </view>
-    </view>
-  </view>
-  <view wx:if="{{menuMounted}}" class="sync-menu-layer" catchtap="onCloseDeviceMenu">
-    <view class="sync-disclosure {{menuExpanded ? 'is-expanded' : ''}}" catchtap="noop"
-      style="left:{{menuLeft}}px;top:{{menuTop}}px;width:{{menuWidth}}px;height:{{menuHeight}}px;transform:{{menuExpanded ? 'none' : menuStartTransform}};">
-      <view class="sync-disclosure__origin">⋮</view>
-      <view class="sync-disclosure__content">
-        <text class="sync-disclosure__title">{{menuName}}</text>
-        <view wx:if="{{menuIsSelf}}" class="sync-disclosure__item" data-action="rename" catchtap="onDeviceMenuAction" aria-role="button">Rename</view>
-        <view wx:if="{{menuIsSelf}}" class="sync-disclosure__item sync-disclosure__item--danger" data-action="leave" catchtap="onDeviceMenuAction" aria-role="button">Disconnect</view>
-        <view wx:else class="sync-disclosure__item sync-disclosure__item--danger" data-action="remove" catchtap="onDeviceMenuAction" aria-role="button">Remove device</view>
       </view>
     </view>
   </view>

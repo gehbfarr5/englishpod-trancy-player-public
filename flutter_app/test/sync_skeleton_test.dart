@@ -3,16 +3,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('QR placeholder remains static during a longer wait', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: Center(
-      child: SyncQrSkeleton(size: 180, color: Colors.grey))));
-    final paint = find.descendant(of: find.byType(SyncQrSkeleton), matching: find.byType(CustomPaint));
-    final initial = tester.widget<CustomPaint>(paint).painter;
+  testWidgets('QR sheen pauses in background and respects reduced motion', (tester) async {
+    Future<void> show(bool reduced) => tester.pumpWidget(MaterialApp(home: MediaQuery(
+      data: MediaQueryData(disableAnimations: reduced),
+      child: const Center(child: SyncQrSkeleton(size: 180, color: Colors.grey, accent: Colors.green)))));
+    await show(false);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(identical(tester.widget<CustomPaint>(paint).painter, initial), isTrue);
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(identical(tester.widget<CustomPaint>(paint).painter, initial), isTrue);
+    expect(tester.hasRunningAnimations, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await show(true);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

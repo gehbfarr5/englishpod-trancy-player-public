@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "mobile": {
-    "version": "1.0.11",
-    "build": 12
+    "version": "1.0.12",
+    "build": 13
   },
   "miniprogram": {
-    "version": "0.3.30",
+    "version": "0.3.31",
     "highest_observed_platform_version": "0.3.27"
   },
   "web_preview": {

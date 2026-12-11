@@ -252,7 +252,7 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('M-QA5 initial sync pending retries progress, never claims again', (tester) async {
+  testWidgets('initial sync pending enters devices and a later sync never claims again', (tester) async {
     tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(430,880);
     addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
     final player=make(),api=FakeSyncApiClient();
@@ -271,13 +271,12 @@ void main() {
     api.nextPullResult=SyncPullResponse(serverTimeMs:api.serverTimeMs,serverSeq:api.serverSeq,hasMore:true,lessons:const []);
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(api.claimCalls,1);
-    expect(find.text('Sync pending · Retry'),findsOneWidget);
+    expect(find.text('Devices (2)'),findsOneWidget);
+    expect(find.text('Up to date · Just now'),findsNothing);
     expect(find.text("You're all set."),findsNothing);
     api.nextPullResult=null;
-    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
+    await engine.syncNow(forcePull:true);await tester.pumpAndSettle();
     expect(api.claimCalls,1);
-    expect(find.text('Connected · Done'),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (2)'),findsOneWidget);
     expect(tester.widget<TextButton>(find.byKey(const ValueKey('sync_linked_enter_code_btn'))).focusNode?.hasFocus,isTrue);
     await tester.pumpWidget(const SizedBox.shrink());engine.dispose();
@@ -434,32 +433,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(engine.hasLinkedPeers, isTrue);
-    expect(find.byKey(const ValueKey('sync_code_text_field')),findsOneWidget);
-    expect(find.text('Connected · Done'),findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_code_text_field')),findsNothing);
+    expect(find.text('Connected · Done'),findsNothing);
     expect(find.byKey(const ValueKey('sync_pair_done_btn')),findsNothing);
-    expect(find.text('Devices (2)'),findsNothing);
-    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('iPhone 17'), findsOneWidget);
     expect(find.text('Show pairing code'), findsOneWidget);
     // Already-linked Web view STILL provides manual code association CTA.
     expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
 
-    // M01: manual refresh uses the existing control, not a success banner.
+    // Automatic sync does not expose a manual refresh control.
     api.serverDevices = engine.devices.toList();
-    final beforeRefresh = api.pullCalls;
-    await tester.tap(find.byKey(const ValueKey('sync_now_btn')));
-    await tester.pumpAndSettle();
-    expect(api.pullCalls, greaterThan(beforeRefresh));
-    expect(find.text('已完成双向同步'), findsNothing);
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sync_now_btn')), findsNothing);
 
-    // Revoke other device (dev-a) via menu confirmation.
+    // The visible delete control opens an inline confirmation.
     await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
-    await tester.pumpAndSettle();
-    expect(api.revokeCalls,0);
-    await tester.tap(find.byKey(const ValueKey('sync_peer_remove_action_dev-a')));
     await tester.pumpAndSettle();
     expect(api.revokeCalls,0);
     await tester.ensureVisible(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
@@ -467,8 +455,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.revokeCalls,0);
     await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sync_peer_remove_action_dev-a')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
     await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
@@ -497,8 +483,6 @@ void main() {
     await engine.refreshDevices();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('sync_self_more_btn')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sync_leave_group_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Disconnect').last);
@@ -626,8 +610,7 @@ void main() {
 
     expect(engine.hasLinkedPeers, isTrue);
     expect(api.claimCalls, 1);
-    expect(find.text('Connected · Done'),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
+    expect(find.text('Connected · Done'),findsNothing);
     expect(find.byKey(const ValueKey('sync_linked_enter_code_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_add_device_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsNothing);
@@ -665,7 +648,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.claimCalls, 2);
     expect(api.lastClaimBearerToken, 'tok-b');
-    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));await tester.pumpAndSettle();
     expect(find.text('Devices (3)'), findsOneWidget);
 
     // Dismiss mobile sheet by tapping blank backdrop above it.

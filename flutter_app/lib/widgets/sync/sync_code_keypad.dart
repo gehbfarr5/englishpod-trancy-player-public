@@ -12,6 +12,7 @@ class SyncCodeKeypad extends StatelessWidget {
     required this.onBackspace,
     required this.canAdd,
     required this.canDelete,
+    this.clearsAll = false,
   });
 
   final SyncPaletteTokens tokens;
@@ -19,6 +20,7 @@ class SyncCodeKeypad extends StatelessWidget {
   final VoidCallback onBackspace;
   final bool canAdd;
   final bool canDelete;
+  final bool clearsAll;
 
   static const rows = ['23456789', 'QWERTYUP', 'ASDFGHJK', 'ZXCVBNM'];
 
@@ -35,7 +37,7 @@ class SyncCodeKeypad extends StatelessWidget {
           child: Semantics(
             button: true,
             enabled: enabled,
-            label: deleting ? 'Delete last character' : value,
+            label: deleting ? (clearsAll ? 'Clear pairing code' : 'Delete last character') : value,
             onTap: action,
             child: ExcludeSemantics(
                 child: Material(

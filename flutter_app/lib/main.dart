@@ -29,6 +29,7 @@ import 'services/sync/sync_models.dart';
 import 'services/sync/sync_platform.dart';
 import 'services/sync/sync_storage_bridge.dart';
 import 'widgets/player_transport_icons.dart';
+import 'widgets/motion/panel_reveal.dart';
 import 'widgets/optical_capsule.dart';
 import 'widgets/sync/sync_modal.dart';
 import 'widgets/sync/sync_progress_pill.dart';
@@ -5737,12 +5738,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (w == null) return;
     _webMoreOpen = true;
     _webTouch();
-    await showModalBottomSheet<void>(context: context, backgroundColor: p.deckBg,
+    await showModalBottomSheet<void>(context: context, backgroundColor: Colors.transparent,
+      sheetAnimationStyle: epPanelAnimationStyle(context),
       builder: (context) {
         _webMoreRoute = ModalRoute.of<void>(context);
-        return AnimatedBuilder(animation: w, builder: (context, _) => SafeArea(
+        return EpPanelReveal(child: Material(color:p.deckBg,
+          borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
+          child:AnimatedBuilder(animation: w, builder: (context, _) => SafeArea(
           child: SingleChildScrollView(padding: const EdgeInsets.all(24),
-            child: _webOptions(p, showImmersive: MediaQuery.sizeOf(context).width < 1000))));
+            child: _webOptions(p, showImmersive: MediaQuery.sizeOf(context).width < 1000))))));
       });
     _webMoreRoute = null;
     _webMoreOpen = false;
@@ -6919,7 +6923,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   void _safeScrollTranscriptToIndex(
     int targetIndex, {
-    Duration duration = _M3Motion.durScroll,
+    Duration duration = const Duration(milliseconds: 500),
     Curve curve = _M3Motion.easeSmoothOut,
     bool isJump = false,
   }) {
@@ -6982,7 +6986,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
     }
 
-    if (isJump) {
+    if (isJump || MediaQuery.disableAnimationsOf(context)) {
       _itemScrollController.jumpTo(
         index: clampedIndex,
         alignment: targetAlignment,
@@ -8236,7 +8240,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                 : KeyedSubtree(
                                     key: ValueKey(
                                         'tab_transcript_${lesson.lessonId}_$_currentTrack'),
-                                    child: NotificationListener<
+                                    child: ShaderMask(
+                                      blendMode: BlendMode.dstIn,
+                                      shaderCallback: (bounds) {
+                                        final edge=(20 / math.max(1.0,bounds.height)).clamp(0.0,.12);
+                                        return LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,
+                                          colors:const [Colors.transparent,Colors.white,Colors.white,Colors.transparent],
+                                          stops:[0,edge,1-edge,1]).createShader(bounds);
+                                      },
+                                      child: NotificationListener<
                                         ScrollNotification>(
                                       onNotification: (notification) {
                                         if (_useWeb ? (notification is UserScrollNotification && notification.direction != ScrollDirection.idle || notification is ScrollUpdateNotification && notification.dragDetails != null) : (notification is UserScrollNotification || notification is ScrollUpdateNotification)) {
@@ -8290,7 +8302,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                           return itemWidget;
                                         },
                                       )),
-                                    ),
+                                    )),
                                   ),
                           );
   }
@@ -9746,12 +9758,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   void _showSpeedPickerModal(AppPalette p) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: p.surface1,
+      sheetAnimationStyle: epPanelAnimationStyle(context),
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) {
-        return SafeArea(
+        return EpPanelReveal(child: Material(color:p.surface1,
+          borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
+          child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
             child: Column(
@@ -9828,7 +9843,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               ],
             ),
           ),
-        );
+        )));
       },
     );
   }

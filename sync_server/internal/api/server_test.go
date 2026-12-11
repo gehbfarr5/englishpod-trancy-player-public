@@ -348,6 +348,8 @@ func TestPlanASmartGroupMergeHTTP(t *testing.T) {
 	if preflight.Code != http.StatusOK { t.Fatalf("inspect: %d %s", preflight.Code, preflight.Body.String()) }
 	preview := decodeMap(t, preflight)
 	if preview["kind"] != "MERGE_REQUIRED" { t.Fatalf("unexpected inspect: %+v", preview) }
+	oldGroupEvents, unsubscribe := env.srv.broker.Subscribe(r1["groupId"].(string), "observer")
+	defer unsubscribe()
 	// HarmonyOS scans iPad's QR with Bearer tokenH -> smart merge into 3-device group.
 	recMerge := env.do(t, http.MethodPost, "/api/sync/v1/pair/claim", tokenH, "203.0.113.30", map[string]any{
 		"code":       codePad,
@@ -365,6 +367,12 @@ func TestPlanASmartGroupMergeHTTP(t *testing.T) {
 	devices := mergeData["devices"].([]any)
 	if len(devices) != 3 {
 		t.Fatalf("expected 3 devices after merge, got %d", len(devices))
+	}
+	select {
+	case event := <-oldGroupEvents:
+		if event.Type != "group_changed" { t.Fatalf("old group event = %q", event.Type) }
+	case <-time.After(time.Second):
+		t.Fatal("old group was not notified of the merge")
 	}
 
 	// iPhone 17 still sees all 3 devices with its original token.

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'sync_theme.dart';
 import '../../services/sync/sync_presentation.dart';
 
-const _platforms=['ios','android','web'];
-const _labels=['iPhone','Android','Web'];
+const _platformLabels={'ios':'iPhone','android':'Android','web':'Web',
+  'harmonyos':'HarmonyOS','wechat':'Mini Program'};
 
 /// Generic illustrative platform symbols, not device identities.
 /// The same marks are used for real devices in the separate result view.
@@ -56,13 +56,17 @@ abstract final class SyncShowcaseC2 {
   static const updateMs=[2700,2150,1450];
   static const curve=Cubic(.22,1,.36,1);
   static const stageWidth=290.0,stageHeight=254.0,cardWidth=228.0,cardHeight=104.0;
-  /// Back-to-front stack order. Unknown host types are represented by Web.
+  /// Back-to-front stack order. Known hosts use their own mark in front.
   static List<String> platformsFor(String platform,{required bool reversePeers}){
-    final current=switch(platform){'ios'||'ipad'=>'ios','android'=>'android',_=>'web'};
-    final peers=_platforms.where((item)=>item!=current).toList();
+    final current=switch(platform){
+      'ios'||'ipad'=>'ios','android'=>'android','harmonyos'||'ohos'=>'harmonyos',
+      'wechat'=>'wechat',_=>'web'};
+    final peers=current=='ios'?['android','web']:
+      current=='android'?['ios','web']:['ios','android'];
     if(reversePeers){final first=peers[0];peers[0]=peers[1];peers[1]=first;}
     return [...peers,current];
   }
+  static int timingIndex(String platform)=>switch(platform){'ios'=>0,'android'=>1,_=>2};
   static double ease(double value)=>curve.transform(value.clamp(0.0,1.0).toDouble());
   static double expanded(double ms)=>ms<collapseMs?ease((ms-expandMs)/620):1-ease((ms-collapseMs)/620);
   static bool updated(int index,double ms)=>ms>=updateMs[index]&&ms<resetMs;
@@ -154,7 +158,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
     return Container(key:const ValueKey('sync_showcase'),padding:const EdgeInsets.fromLTRB(12,10,12,15),
       child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text('How sync works · Example',style:TextStyle(color:t.textSecondary,fontSize:10.5,fontWeight:FontWeight.w600)),
-        Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on Web, Android and iPhone. Not your actual progress.',
+        Semantics(label:'Illustration: the same example lesson advances from 35 to 72 percent on ${_cardPlatforms.map((p)=>_platformLabels[p]).join(', ')}. Not your actual progress.',
           child:ExcludeSemantics(child:LayoutBuilder(builder:(ctx,c){
             // Reserve room for the surrounding modal, caption and actions.
             final available=math.max(200.0,media.size.height-media.padding.vertical-media.viewInsets.bottom-410);
@@ -185,7 +189,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
       ]));
   }
   Widget _courseCard(int i,double ms,SyncPaletteTokens t){
-    final platform=_cardPlatforms[i],timingIndex=_platforms.indexOf(platform);
+    final platform=_cardPlatforms[i],timingIndex=SyncShowcaseC2.timingIndex(platform);
     final check=SyncShowcaseC2.confirmed(timingIndex,ms),updated=SyncShowcaseC2.updated(timingIndex,ms);
     return Container(key:ValueKey('showcase-platform-$i'),width:SyncShowcaseC2.cardWidth,height:SyncShowcaseC2.cardHeight,
       padding:const EdgeInsets.symmetric(horizontal:12,vertical:10),
@@ -195,7 +199,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
           SyncPlatformMark(platform,color:t.textSecondary,size:15),const SizedBox(width:6),
-          Expanded(child:Text(_labels[timingIndex],style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.textSecondary))),
+          Expanded(child:Text(_platformLabels[platform]!,style:TextStyle(fontSize:10,fontWeight:FontWeight.w600,color:t.textSecondary))),
           Opacity(opacity:check,child:Transform.scale(scale:_reduced?1:.6+.4*check,child:Container(width:17,height:17,
             decoration:BoxDecoration(shape:BoxShape.circle,color:t.accentSoft),
             child:Icon(Icons.check_rounded,color:t.accent,size:11)))),

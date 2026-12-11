@@ -2,14 +2,18 @@
 export const C2_CYCLE_MS=6800;
 export const C2_BOUNDARIES=[650,1450,2150,2700,5700,6800] as const;
 export const C2_PLATFORMS=[{key:'apple',label:'iPhone',updateAt:2700},{key:'android',label:'Android',updateAt:2150},{key:'web',label:'Web',updateAt:1450}] as const;
-export type ShowcasePlatform=typeof C2_PLATFORMS[number];
+export type ShowcasePlatform={key:'apple'|'android'|'web'|'harmonyos'|'miniprogram';label:string;updateAt:number};
+const extraPlatforms:ShowcasePlatform[]=[{key:'harmonyos',label:'HarmonyOS',updateAt:1450},{key:'miniprogram',label:'Mini Program',updateAt:1450}];
 
-/** Back-to-front order; unsupported hosts are represented by Web. */
+/** Back-to-front order; known hosts retain their own mark. */
 export function showcasePlatformsFor(platform:string,reversePeers:boolean):ShowcasePlatform[]{
-  const current=platform==='ios'||platform==='ipad'?'apple':platform==='android'?'android':'web';
-  const peers:ShowcasePlatform[]=C2_PLATFORMS.filter(item=>item.key!==current);
+  const current=platform==='ios'||platform==='ipad'?'apple':platform==='android'?'android':
+    platform==='harmonyos'||platform==='ohos'?'harmonyos':platform==='wechat'?'miniprogram':'web';
+  const all:ShowcasePlatform[]=[...C2_PLATFORMS,...extraPlatforms];
+  const peerKeys=current==='apple'?['android','web']:current==='android'?['apple','web']:['apple','android'];
+  const peers=peerKeys.map(key=>all.find(item=>item.key===key)!);
   if(reversePeers)peers.reverse();
-  return [...peers,C2_PLATFORMS.find(item=>item.key===current)!];
+  return [...peers,all.find(item=>item.key===current)!];
 }
 
 export function showcaseFrameAt(elapsed:number,platforms:readonly ShowcasePlatform[]=C2_PLATFORMS){

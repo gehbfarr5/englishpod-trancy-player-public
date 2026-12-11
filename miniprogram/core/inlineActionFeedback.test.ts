@@ -74,15 +74,16 @@ test('C2 three-card example updates in order and resets after 6.8s',()=>{
 });
 
 test('C2 keeps current platform in front and randomly orders the other two',()=>{
- for(const [host,expected] of [['ios','apple'],['ipad','apple'],['android','android'],['web','web'],['ohos','web'],['windows','web']] as const){
+ for(const [host,expected] of [['ios','apple'],['ipad','apple'],['android','android'],['web','web'],['ohos','harmonyos'],['wechat','miniprogram'],['windows','web']] as const){
   const first=showcasePlatformsFor(host,false);
   const second=showcasePlatformsFor(host,true);
   assert.equal(first[2].key,expected);
   assert.equal(second[2].key,expected);
-  assert.deepEqual(first.map(p=>p.key).sort(),['android','apple','web']);
+  const third=expected==='harmonyos'||expected==='miniprogram'?expected:'web';
+  assert.deepEqual(first.map(p=>p.key).sort(),['android','apple',third].sort());
   assert.deepEqual(first.slice(0,2).map(p=>p.key),second.slice(0,2).map(p=>p.key).reverse());
-  for(const [ms,updated] of [[1450,['web']],[2150,['android','web']],[2700,['android','apple','web']]] as const){
-   assert.deepEqual(showcaseFrameAt(ms,second).cards.filter(c=>c.updated).map(c=>c.key).sort(),updated);
+  for(const [ms,updated] of [[1450,[third]],[2150,['android',third]],[2700,['android','apple',third]]] as const){
+   assert.deepEqual(showcaseFrameAt(ms,second).cards.filter(c=>c.updated).map(c=>c.key).sort(),[...updated].sort());
   }
  }
 });
@@ -155,8 +156,8 @@ test('C2 component stops timers on page hide, subview change, and detach',async(
    (globals.wx as any).showToast=(options:any)=>{toast=options;};
    modal.data.subView='code';modal.data.errorMessage='';
    modal.onPasteCode();
-   assert.equal(toast.title,'No valid pairing code on clipboard.');
-   assert.equal(toast.icon,'none');
+   assert.equal(toast,undefined);
+   assert.equal(modal.data.connectFeedback,'Clipboard is empty');
    assert.equal(modal.data.errorMessage,'');
    for(const name of ['resetCapsuleFlight','resetReturnMorph','resetCopyFeedback','resetDeviceMenu','resetInputMorph','resetQrMorph','resetRowMotion','clearCountdownTimer','clearQrRetryTimer'])modal[name]=()=>{};
    definition.lifetimes.detached.call(modal);

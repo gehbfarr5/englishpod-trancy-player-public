@@ -267,6 +267,8 @@ class SyncEngine extends ChangeNotifier {
       baseUrl: baseUrl,
       bearerToken: _state.deviceToken,
       currentServerSeq: () => _state.lastServerSeq,
+      currentDevicesRev: () => _state.devicesRev,
+      currentGroupId: () => _state.groupId,
       onEvent: _handleRealtimeEvent,
       onRevoked: () {
         unawaited(_handleRevoked());
@@ -282,13 +284,28 @@ class SyncEngine extends ChangeNotifier {
   void _handleRealtimeEvent(SyncRealtimeEvent ev) {
     if (_disposed || !_state.isLinked) return;
     switch (ev.type) {
+      case 'connected':
+        // SSE reconnects do not replay missed events. Reconcile both progress
+        // and membership after a connection is established again.
+        unawaited(syncNow(forcePull: true).catchError((Object error) {
+          debugPrint('Automatic sync failed (${error.runtimeType}).');
+        }));
+        unawaited(refreshDevices().catchError((Object error) {
+          debugPrint('Automatic device refresh failed (${error.runtimeType}).');
+        }));
       case 'progress_updated':
         if (ev.sourceDeviceId != _state.deviceId &&
             (ev.serverSeq == 0 || ev.serverSeq > _state.lastServerSeq)) {
           unawaited(syncNow(forcePull: true).catchError((_) {}));
         }
       case 'devices_changed':
-        unawaited(refreshDevices().catchError((_) {}));
+      case 'group_changed':
+        unawaited(syncNow(forcePull: true).catchError((Object error) {
+          debugPrint('Automatic sync failed (${error.runtimeType}).');
+        }));
+        unawaited(refreshDevices().catchError((Object error) {
+          debugPrint('Automatic device refresh failed (${error.runtimeType}).');
+        }));
       case 'pair_consumed':
         if (_activeTicket != null &&
             (ev.code.isEmpty || ev.code == _activeTicket!.code)) {
@@ -819,6 +836,9 @@ class SyncEngine extends ChangeNotifier {
       _state.groupId = remoteGroupId;
       _state.lastEtag = '';
       shouldRefreshDevices = true;
+      // Native SSE was subscribed to the old group; reconnect to the new one.
+      stopRealtime();
+      startRealtime();
     }
     if (remoteDevicesRev > 0 && remoteDevicesRev != _state.devicesRev) {
       final prev = _state.devicesRev;

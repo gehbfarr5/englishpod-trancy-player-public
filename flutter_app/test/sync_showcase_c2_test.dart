@@ -51,12 +51,15 @@ void main(){
   });
 
   test('current platform stays in front; peer order may be reversed',(){
-    for(final (platform,expected) in [('ios','ios'),('ipad','ios'),('android','android'),('web','web'),('harmonyos','web'),('windows','web')]){
+    for(final (platform,expected) in [('ios','ios'),('ipad','ios'),('android','android'),('web','web'),('harmonyos','harmonyos'),('wechat','wechat'),('windows','web')]){
       final a=SyncShowcaseC2.platformsFor(platform,reversePeers:false);
       final b=SyncShowcaseC2.platformsFor(platform,reversePeers:true);
       expect(a.last,expected);
       expect(b.last,expected);
-      expect(a.toSet(),{'ios','android','web'});
+      expect(a.length,3);
+      expect(a.toSet().length,3);
+      if(expected=='harmonyos'||expected=='wechat')expect(a.toSet(),{expected,'ios','android'});
+      else expect(a.toSet(),{'ios','android','web'});
       expect(a.take(2).toList(),b.take(2).toList().reversed.toList());
     }
   });
@@ -101,6 +104,16 @@ void main(){
     expect(_contains(tester,android,'35%'),isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds:8));
+  });
+
+  testWidgets('HarmonyOS uses its own mark on the front card', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SyncShowcase(
+      tokens:_tokens,completedCount:0,totalCount:335,currentPlatform:'harmonyos'))));
+    expect(_contains(tester,2,'HarmonyOS'),isTrue);
+    expect(find.text('iPhone'),findsOneWidget);
+    expect(find.text('Android'),findsOneWidget);
+    expect(find.text('Web'),findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('reduced motion displays a stable completed example', (tester) async {
