@@ -10,12 +10,23 @@ import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:englishpod_trancy/main.dart' as app;
 import 'package:englishpod_trancy/services/playback_platform_native.dart' as native;
+import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (!native.usesNativeRegressionWav) {
+    throw StateError('Run the native regression driver with its synthetic WAV fixture');
+  }
   final results = <Map<String, Object>>[];
   // Isolate fixture progress from the user's application keys even on a device.
   SharedPreferences.setPrefix('ep_native_regression.');
+
+  Finder hero(bool playing) => find.byWidgetPredicate(
+    (widget) => widget is EpMorphingPlayPauseIcon &&
+        widget.key == const ValueKey('hero_play_pause_morph') &&
+        widget.isPlaying == playing,
+    description: 'active hero transport with isPlaying=$playing',
+  ).hitTestable();
 
   Future<void> until(WidgetTester tester, bool Function() predicate) async {
     final deadline = DateTime.now().add(const Duration(seconds: 20));
@@ -78,7 +89,6 @@ void main() {
       expect(find.text('Native regression fixture'), findsWidgets);
       await tester.tap(card.first);
 
-      Finder hero(bool playing) => find.byKey(ValueKey('hero_icon_${playing}_false')).hitTestable();
       Future<void> playing(bool value) async {
         await until(tester, () => hero(value).evaluate().isNotEmpty);
         await tester.pump(const Duration(milliseconds: 400));
@@ -155,7 +165,6 @@ void main() {
       await until(tester, () => card.evaluate().isNotEmpty);
       await tester.tap(card.first);
 
-      Finder hero(bool playing) => find.byKey(ValueKey('hero_icon_${playing}_false')).hitTestable();
       Future<void> playing(bool value) async {
         await until(tester, () => hero(value).evaluate().isNotEmpty);
         await tester.pump(const Duration(milliseconds: 400));
