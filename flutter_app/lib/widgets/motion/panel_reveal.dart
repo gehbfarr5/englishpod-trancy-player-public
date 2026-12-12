@@ -24,54 +24,78 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
   Duration get reverseTransitionDuration => transitionDuration == Duration.zero
       ? Duration.zero
       : const Duration(milliseconds: 350);
+
+  @override
+  AnimationController createAnimationController() => _PanelController(
+        vsync: navigator!,
+        duration: transitionDuration,
+        reverseDuration: reverseTransitionDuration,
+      );
+
+  // Back can navigate within a panel. Tapping the scrim always dismisses it.
+  @override
+  Widget buildModalBarrier() {
+    final color = barrierColor ?? Colors.transparent;
+    return AnimatedModalBarrier(
+      color: animation!.drive(ColorTween(
+        begin: color.withValues(alpha: 0),
+        end: color,
+      )),
+      dismissible: true,
+      semanticsLabel: barrierLabel,
+      barrierSemanticsDismissible: semanticsDismissible,
+      onDismiss: () {
+        if (isCurrent) navigator?.pop();
+      },
+    );
+  }
 }
 
-/// Animate the bounded panel surface while its route and layout stay fixed.
-class EpPanelReveal extends StatefulWidget {
+/// Store the visible fraction on the route itself. Flutter then shortens a
+/// reversal by the actual distance travelled, as CSS transitions do. The
+/// surface, blur and scrim all follow this one clock in either direction.
+class _PanelController extends AnimationController {
+  _PanelController({
+    required super.vsync,
+    required super.duration,
+    required super.reverseDuration,
+  });
+
+  @override
+  TickerFuture forward({double? from}) {
+    if (from != null) value = from;
+    return animateTo(upperBound, curve: epRevealCurve);
+  }
+
+  @override
+  TickerFuture reverse({double? from}) {
+    if (from != null) value = from;
+    return animateBack(lowerBound, curve: epRevealCurve);
+  }
+}
+
+/// Animate only the bounded panel surface, keeping its layout fixed.
+class EpPanelReveal extends StatelessWidget {
   const EpPanelReveal({super.key, required this.child});
 
   final Widget child;
-
-  @override
-  State<EpPanelReveal> createState() => _EpPanelRevealState();
-}
-
-class _EpPanelRevealState extends State<EpPanelReveal> {
-  double _lastRaw = 0;
-  double _lastVisible = 0;
-  double _closeFromRaw = 1;
-  double _closeFromVisible = 1;
-  bool _closing = false;
 
   @override
   Widget build(BuildContext context) {
     final animation = ModalRoute.of(context)!.animation!;
     return AnimatedBuilder(
       animation: animation,
-      child: RepaintBoundary(child: widget.child),
+      child: RepaintBoundary(child: child),
       builder: (context, child) {
-        final raw = animation.value;
-        final closing = animation.status == AnimationStatus.reverse ||
-            animation.status == AnimationStatus.dismissed;
-        if (closing && !_closing) {
-          _closeFromRaw = _lastRaw;
-          _closeFromVisible = _lastVisible;
-        }
-        // Apply the opening ease to elapsed close time too. If dismissed
-        // during opening, start the close at the last painted position.
-        final elapsed =
-            _closeFromRaw > 0 ? (1 - raw / _closeFromRaw).clamp(0.0, 1.0) : 1.0;
-        final visible = closing
-            ? _closeFromVisible * (1 - epRevealCurve.transform(elapsed))
-            : epRevealCurve.transform(raw);
-        _closing = closing;
-        _lastRaw = raw;
-        _lastVisible = visible;
-        return EpRevealFrame(
-          opacity: visible,
-          offset: Offset(0, 93.5 * (1 - visible)),
-          blur: 2 * (1 - visible),
-          child: child!,
+        final hidden = 1 - animation.value;
+        return IgnorePointer(
+          ignoring: animation.status == AnimationStatus.reverse,
+          child: EpRevealFrame(
+            opacity: animation.value,
+            offset: Offset(0, 93.5 * hidden),
+            blur: 2 * hidden,
+            child: child!,
+          ),
         );
       },
     );

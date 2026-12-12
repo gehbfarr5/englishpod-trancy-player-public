@@ -193,6 +193,27 @@ void main() {
       expect(find.text('Devices ($count)'), findsOneWidget);
     }
 
+    testWidgets('iPhone disconnect returns to pairing inside the original panel',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'ios');
+      final sheet = tester.element(surface);
+      api.serverDevices = engine.devices.where((d) => d.isCurrent).toList();
+      await engine.refreshDevices();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.element(surface), same(sheet));
+      expect(enter, findsOneWidget);
+      final pairing = find.byKey(const ValueKey('sync_enter_code_btn'));
+      expect(pairing, findsOneWidget);
+      expect(tester.getCenter(pairing).dx, lessThan(tester.getCenter(enter).dx));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(enter, findsNothing);
+      expect(pairing.hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
     testWidgets('uses real content height and restores the cap for pairing',
         (tester) async {
       final api = FakeSyncApiClient();

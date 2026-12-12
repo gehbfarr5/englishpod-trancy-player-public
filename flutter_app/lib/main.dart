@@ -30,6 +30,7 @@ import 'services/sync/sync_platform.dart';
 import 'services/sync/sync_storage_bridge.dart';
 import 'widgets/player_transport_icons.dart';
 import 'widgets/motion/panel_reveal.dart';
+import 'widgets/motion/page_side_by_side.dart';
 import 'widgets/optical_capsule.dart';
 import 'widgets/sync/sync_modal.dart';
 import 'widgets/sync/sync_progress_pill.dart';
@@ -1169,6 +1170,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   _HeroHoldStage _stage = _HeroHoldStage.idle;
   bool _isPressing = false;
   int? _activePointerId;
+  Offset _tapOrigin = Offset.zero;
   Timer? _tapThresholdTimer;
   int _holdEntryEpoch = 0;
 
@@ -1347,6 +1349,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   void _handlePointerDown(PointerDownEvent event) {
     if (_activePointerId != null) return;
     _activePointerId = event.pointer;
+    _tapOrigin = event.position;
     _tapThresholdTimer?.cancel();
 
     if (_stage == _HeroHoldStage.confirming) {
@@ -1368,6 +1371,11 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
 
   void _handlePointerMove(PointerMoveEvent event) {
     if (event.pointer != _activePointerId) return;
+    if (_stage == _HeroHoldStage.pendingTap &&
+        (event.position - _tapOrigin).distance > kTouchSlop) {
+      _cancelHold();
+      return;
+    }
     if (_stage != _HeroHoldStage.pendingTap &&
         _stage != _HeroHoldStage.inProgress &&
         _stage != _HeroHoldStage.complete) {
@@ -1388,7 +1396,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   void _handlePointerUp(PointerUpEvent event) {
     if (event.pointer != _activePointerId) return;
     if (_stage == _HeroHoldStage.pendingTap) {
-      // Short tap (<150ms) -> normal Play/Pause toggle (zero vibration on release)
+      // The player confirms a short tap once the requested action takes effect.
       _tapThresholdTimer?.cancel();
       _tapThresholdTimer = null;
       setState(() {
@@ -4406,6 +4414,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool _nativeShowAudioLoading = false;
   bool _isDraggingSlider = false;
   int _audioLoadToken = 0;
+  int _transportTap = 0;
+  ({int source, double position})? _pendingPlayTap;
 
   // EP-PBC-001: progress snapshots are serialised in the order they were taken.
   // A failed write must not poison the queue — the next snapshot rewrites the
@@ -4443,6 +4453,63 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             ? 'Playback waits for user gesture: $error'
             : 'Playback start failed: $error',
       );
+    }
+  }
+
+  void _confirmTransportTap() {
+    if (!mounted || _appLifecycleState != AppLifecycleState.resumed) return;
+    if (isHarmonyHost) {
+      // ArkWeb forwards this to the same tick as the native buttons.
+      // ignore: avoid_print
+      print('[EP_PLAYBACK_HAPTIC]tick');
+    } else {
+      unawaited(HapticFeedback.selectionClick());
+    }
+  }
+
+  // Both players report play intent before the audio has started. Use their
+  // existing position callbacks, once, and never arm this for autoplay or hold.
+  void _confirmPlaybackAdvance(int source, double position) {
+    final tap = _pendingPlayTap;
+    if (tap == null || tap.source != source || position <= tap.position) return;
+    _pendingPlayTap = null;
+    _confirmTransportTap();
+  }
+
+  Future<void> _onTransportTap({String? webResumeId}) async {
+    final w = _web;
+    if (_useWeb && w == null) return;
+    final tap = ++_transportTap;
+    _pendingPlayTap = null;
+    if (webResumeId == null && (w?.wantsPlay ?? _isPlaying)) {
+      final source = w?.generation ?? _audioLoadToken;
+      final wasPlaying = w?.playing ?? _globalPlayer.playing;
+      final paused = w?.setPlaying(false) ?? _globalPlayer.pause();
+      if (w == null) unawaited(_saveProgressSnapshot(forceDiskFlush: true));
+      await paused;
+      if (mounted && wasPlaying && tap == _transportTap &&
+          source == (w?.generation ?? _audioLoadToken) &&
+          !(w?.wantsPlay ?? _globalPlayer.playing)) {
+        _confirmTransportTap();
+      }
+    } else if (w != null) {
+      final alreadyPlaying = w.playing && w.track == 'pb' &&
+          w.lesson?.lessonId == webResumeId;
+      final pending = webResumeId == null
+          ? w.setPlaying(true)
+          : _openLessonFromLibrary(webResumeId, autoPlayIfPaused: true, resume: true);
+      if (!alreadyPlaying) {
+        _pendingPlayTap = (source: w.generation, position: w.position);
+      }
+      await pending;
+    } else if (!_globalPlayer.playing) {
+      _pendingPlayTap = (
+        source: _audioLoadToken,
+        position: _globalPlayer.position.inMilliseconds / 1000,
+      );
+      // just_audio's play future ends on pause, completion or failure.
+      await _safePlay();
+      if (tap == _transportTap) _pendingPlayTap = null;
     }
   }
 
@@ -4950,6 +5017,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _syncKeepScreenOn(force: state == AppLifecycleState.resumed);
     if (_useWeb && state != AppLifecycleState.resumed) unawaited(_web?.checkpoint());
     if (state != AppLifecycleState.resumed) {
+      ++_transportTap;
+      _pendingPlayTap = null;
       // Only flush & pause realtime once when leaving resumed state (avoids 3x duplicate flush on inactive->hidden->paused).
       if (prevState == AppLifecycleState.resumed) {
         _syncEngine?.stopRealtime();
@@ -5445,6 +5514,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final w = _web;
     if (!mounted || w == null) return;
     final startedPlaying = !_isPlaying && w.playing;
+    if (_pendingPlayTap != null) {
+      if (_pendingPlayTap!.source != w.generation || !w.wantsPlay ||
+          w.error != null || w.waitingGesture) {
+        _pendingPlayTap = null;
+      } else if (w.playing && !w.loading) {
+        if (startedPlaying || !w.advancedSinceSeek) {
+          _pendingPlayTap = (source: w.generation, position: w.position);
+        } else {
+          _confirmPlaybackAdvance(w.generation, w.position);
+        }
+      }
+    }
     if (!w.playing || !w.wantsPlay || w.loading || w.error != null || w.waitingGesture) {
       _webIdleTimer?.cancel();
       _setWebChromeHidden(false);
@@ -5573,7 +5654,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         child: _HoldToReplayHeroButton(
         palette: p, isPlaying: requested, isEnded: w?.ended ?? false,
         isLoading: _webShowAudioLoading, fitHoldContent: true,
-        onTap: () { _webTouch(reveal: false); unawaited(w?.setPlaying(!requested)); },
+        onTap: () { _webTouch(reveal: false); unawaited(_onTransportTap()); },
         onConfirmReplay: () => _restartCurrentTrackFromBeginning(),
       )));
   }
@@ -5705,7 +5786,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       ]));
   }
 
-  Widget _webOptions(AppPalette p, {VoidCallback? refresh, bool showImmersive = true}) {
+  Widget _webOptions(AppPalette p, {VoidCallback? refresh, VoidCallback? onSpeed, bool showImmersive = true}) {
     final w = _web;
     if (w == null) return const SizedBox();
     final quietTextStyle = TextButton.styleFrom(foregroundColor: p.accent).copyWith(
@@ -5733,25 +5814,56 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       option('Track loop', w.trackLoop, w.toggleTrackLoop),
       option('Auto-next Podcast', w.autoNext, w.toggleAutoNext),
       if (showImmersive) option('Immersive mode', w.immersive, () { w.toggleImmersive(); _webTouch(); }),
-      TextButton(style: quietTextStyle, onPressed: () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accent))),
+      TextButton(style: quietTextStyle, onPressed: onSpeed ?? () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accent))),
       TextButton(style: quietTextStyle, onPressed: _snapBackToActiveSentence, child: Text('Current sentence', style: TextStyle(color: p.accent))),
     ]));
   }
 
   Future<void> _showWebMore(AppPalette p) async {
     final w = _web;
-    if (w == null) return;
+    if (w == null || _webMoreOpen) return;
     _webMoreOpen = true;
     _webTouch();
-    await showEpBottomPanel<void>(context: context,
+    var speed = false;
+    await showEpBottomPanel<void>(
+      context: context,
       builder: (context) {
         _webMoreRoute = ModalRoute.of<void>(context);
-        return Material(color:p.deckBg,
-          borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
-          child:AnimatedBuilder(animation: w, builder: (context, _) => SafeArea(
-          child: SingleChildScrollView(padding: const EdgeInsets.all(24),
-            child: _webOptions(p, showImmersive: MediaQuery.sizeOf(context).width < 1000)))));
-      });
+        return StatefulBuilder(builder: (context, update) {
+          void back() => update(() => speed = false);
+          return PopScope<void>(
+            canPop: !speed,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop && speed) back();
+            },
+            child: Material(
+              color: p.deckBg,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              clipBehavior: Clip.antiAlias,
+              child: EpPageSideBySide(
+                page: speed,
+                forward: speed,
+                reducedMotion: MediaQuery.disableAnimationsOf(context),
+                child: speed
+                    ? _speedPicker(context, p, onBack: back)
+                    : AnimatedBuilder(
+                        animation: w,
+                        builder: (context, _) => SafeArea(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(24),
+                            child: _webOptions(p,
+                              onSpeed: () => update(() => speed = true),
+                              showImmersive: MediaQuery.sizeOf(context).width < 1000,
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+          );
+        });
+      },
+    );
     _webMoreRoute = null;
     _webMoreOpen = false;
     if (mounted) _webTouch();
@@ -5768,6 +5880,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         .listen((pos) {
       if (_isAudioLoading) return;
       final sec = pos.inMilliseconds / 1000.0;
+      if (_pendingPlayTap != null && _globalPlayer.playing &&
+          _globalPlayer.processingState == ProcessingState.ready) {
+        _confirmPlaybackAdvance(_audioLoadToken, sec);
+      }
       _onPositionTick(sec);
     });
     _durSub = _globalPlayer.durationStream.listen((dur) {
@@ -5781,6 +5897,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _stateSub = _globalPlayer.playerStateStream.listen((st) {
       final bool nowPlaying =
           st.playing && st.processingState != ProcessingState.completed;
+      if (!nowPlaying) _pendingPlayTap = null;
       final bool nowBuffering =
           st.processingState == ProcessingState.loading ||
           st.processingState == ProcessingState.buffering;
@@ -6124,6 +6241,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     bool autoPlay = true,
     bool allowBackgroundAutoPlay = false,
   }) async {
+    _pendingPlayTap = null;
     if (_useWeb) {
       final w = _web;
       if (w == null || w.loading) return;
@@ -7942,15 +8060,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         autoPlayIfPaused: false,
         resume: true,
       ),
-      onPlayPauseTap: () {
-        if (_useWeb) { unawaited(_openLessonFromLibrary(lessonId, autoPlayIfPaused: true, resume: true)); return; }
-        if (_isPlaying) {
-          _globalPlayer.pause();
-          _saveProgressSnapshot(forceDiskFlush: true);
-        } else {
-          unawaited(_safePlay());
-        }
-      },
+      onPlayPauseTap: () => _onTransportTap(webResumeId: _useWeb ? lessonId : null),
       onConfirmReplay: () => _openLessonFromLibrary(
         lessonId,
         autoPlayIfPaused: true,
@@ -9583,14 +9693,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                   isPlaying: _isPlaying,
                   isLoading: _nativeShowAudioLoading,
                   palette: p,
-                  onTap: () {
-                    if (_isPlaying) {
-                      _globalPlayer.pause();
-                      _saveProgressSnapshot(forceDiskFlush: true);
-                    } else {
-                      unawaited(_safePlay());
-                    }
-                  },
+                  onTap: _onTransportTap,
                   onConfirmReplay: () => _restartCurrentTrackFromBeginning(),
                 ),
               ),
@@ -9762,117 +9865,142 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   void _showSpeedPickerModal(AppPalette p) {
     showEpBottomPanel<void>(
       context: context,
-      builder: (sheetContext) {
-        return Material(
-          key: const ValueKey('playback_speed_sheet'),
-          color: p.surface1,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          clipBehavior: Clip.antiAlias,
-          child: SafeArea(
+      builder: (sheetContext) => _speedPicker(sheetContext, p),
+    );
+  }
+
+  Widget _speedPicker(BuildContext sheetContext, AppPalette p, {VoidCallback? onBack}) {
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 36,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: p.border,
+              borderRadius: BorderRadius.circular(9999),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: p.border,
-                      borderRadius: BorderRadius.circular(9999),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 14),
-                      child: Text(
-                        'Playback Speed',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Flexible(
-                    child: ScrollConfiguration(
-                      // Keep downward drag dismissal when the list fits, even
-                      // with the app's always-scrollable player behavior.
-                      behavior: ScrollConfiguration.of(sheetContext).copyWith(
-                        physics: const ClampingScrollPhysics(),
-                      ),
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: _speedOptions.map((opt) {
-                            final isSelected =
-                                (opt.$1 - _currentSpeed).abs() < 0.01;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: _M3TactileScale(
-                                pressedScale: 0.97,
-                                feedback: _TactileFeedback.none,
-                                onTap: () {
-                                  _setPlaybackSpeed(opt.$1);
-                                  Navigator.pop(sheetContext);
-                                },
-                                child: AnimatedContainer(
-                                  duration: _M3Motion.durFast,
-                                  curve: _M3Motion.easeSmoothOut,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 13,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? p.accentSoft
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          opt.$2,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: isSelected
-                                                ? p.accent
-                                                : p.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (isSelected)
-                                        Icon(
-                                          Icons.check_rounded,
-                                          size: 20,
-                                          color: p.accent,
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              padding: const EdgeInsets.only(left: 14),
+              child: Text(
+                'Playback Speed',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: p.textPrimary,
+                ),
               ),
             ),
           ),
-        );
-      },
+          const SizedBox(height: 12),
+          Flexible(
+            child: ScrollConfiguration(
+              // Keep downward drag dismissal when the list fits, even
+              // with the app's always-scrollable player behavior.
+              behavior: ScrollConfiguration.of(sheetContext).copyWith(
+                physics: const ClampingScrollPhysics(),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _speedOptions.map((opt) {
+                    final isSelected =
+                        (opt.$1 - _currentSpeed).abs() < 0.01;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _M3TactileScale(
+                        pressedScale: 0.97,
+                        feedback: _TactileFeedback.none,
+                        onTap: () {
+                          _setPlaybackSpeed(opt.$1);
+                          if (onBack != null) {
+                            onBack();
+                          } else {
+                            Navigator.pop(sheetContext);
+                          }
+                        },
+                        child: AnimatedContainer(
+                          duration: _M3Motion.durFast,
+                          curve: _M3Motion.easeSmoothOut,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 13,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? p.accentSoft
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  opt.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: isSelected
+                                        ? p.accent
+                                        : p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (isSelected)
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 20,
+                                  color: p.accent,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Material(
+      key: const ValueKey('playback_speed_sheet'),
+      color: onBack == null ? p.surface1 : Colors.transparent,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        // Put the back affordance into the existing margin. The title keeps
+        // the same top and leading alignment as the standalone speed panel.
+        child: onBack == null ? content : Stack(children: [
+          content,
+          Positioned(
+            top: 18,
+            left: 0,
+            width: 40,
+            height: 44,
+            child: BackButton(
+              onPressed: onBack,
+              color: p.textPrimary,
+              style: IconButton.styleFrom(
+                iconSize: 18,
+                padding: const EdgeInsets.only(right: 6),
+              ),
+            ),
+          ),
+        ]),
+      ),
     );
   }
 

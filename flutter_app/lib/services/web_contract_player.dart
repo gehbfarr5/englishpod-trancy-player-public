@@ -67,6 +67,7 @@ class ContractPlayer extends ChangeNotifier {
   int _loopIndex = 0, _playIntent = 0, _seekIntent = 0;
   ContractAudio? _audio;
   bool _disposed = false, _advanced = false, _seeking = false;
+  bool get advancedSinceSeek => _advanced;
   double? _previous;
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void> _writes = Future.value();

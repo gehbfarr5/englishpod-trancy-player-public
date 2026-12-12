@@ -53,15 +53,17 @@ class _PageFlight {
 
 class _EpPageSideBySideState extends State<EpPageSideBySide>
     with SingleTickerProviderStateMixin {
+  static const _duration = Duration(milliseconds: 250);
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 250),
+    duration: _duration,
     value: 1,
   )..addStatusListener(_onStatus);
   final Map<Object, _PageFlight> _flights = {};
 
   void _onStatus(AnimationStatus status) {
     if (status == AnimationStatus.completed && _flights.isNotEmpty) {
+      _controller.duration = _duration;
       setState(_flights.clear);
     }
   }
@@ -71,6 +73,7 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
     super.didUpdateWidget(oldWidget);
     if (widget.reducedMotion) {
       _flights.clear();
+      _controller.duration = _duration;
       _controller.value = 1;
       return;
     }
@@ -103,6 +106,9 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
         : [widget.page, oldWidget.page]) {
       _flights[id] = next[id]!;
     }
+    // A CSS transition reversing mid-flight travels only the remaining
+    // distance. Its shortened duration applies to both pages together.
+    _controller.duration = _duration * (1 - (incoming?.opacityAt(t) ?? 0.0));
     _controller.forward(from: 0);
   }
 
@@ -112,40 +118,42 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
     super.dispose();
   }
 
-  Widget _buildPage(Object id, _PageFlight flight) {
+  Widget _buildPage(Object id, _PageFlight flight, BoxConstraints bounds) {
     final active = widget.page == id;
-    // Retain the same keyed subtree when a transition reverses. The outgoing
-    // page paints in the available space without imposing its previous height.
+    // Both pages keep the original viewport constraints. In particular a
+    // tall keypad must not reflow into a shorter device list on its way out.
     return Positioned(
       key: ValueKey(id),
       left: active ? null : 0,
       top: active ? null : 0,
       right: active ? null : 0,
-      bottom: active ? null : 0,
-      child: ExcludeFocus(
-        excluding: !active,
-        child: ExcludeSemantics(
+      child: ConstrainedBox(
+        constraints: bounds,
+        child: ExcludeFocus(
           excluding: !active,
-          child: IgnorePointer(
-            ignoring: !active,
-            child: AnimatedBuilder(
-              animation: _controller,
-              child: TickerMode(
-                enabled: active,
-                child: RepaintBoundary(
-                  child: active ? widget.child : flight.child,
+          child: ExcludeSemantics(
+            excluding: !active,
+            child: IgnorePointer(
+              ignoring: !active,
+              child: AnimatedBuilder(
+                animation: _controller,
+                child: TickerMode(
+                  enabled: active,
+                  child: RepaintBoundary(
+                    child: active ? widget.child : flight.child,
+                  ),
                 ),
+                builder: (context, child) {
+                  final t = epRevealCurve.transform(_controller.value);
+                  final opacity = flight.opacityAt(t);
+                  return EpRevealFrame(
+                    opacity: opacity,
+                    offset: Offset(flight.xAt(t), 0),
+                    blur: 3 * (1 - opacity),
+                    child: child!,
+                  );
+                },
               ),
-              builder: (context, child) {
-                final t = epRevealCurve.transform(_controller.value);
-                final opacity = flight.opacityAt(t);
-                return EpRevealFrame(
-                  opacity: opacity,
-                  offset: Offset(flight.xAt(t), 0),
-                  blur: 3 * (1 - opacity),
-                  child: child!,
-                );
-              },
             ),
           ),
         ),
@@ -154,13 +162,34 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-        fit: StackFit.passthrough,
-        children: _flights.isEmpty
-            ? [_buildPage(widget.page, _PageFlight.resting(widget.child))]
-            : [
-                for (final entry in _flights.entries)
-                  _buildPage(entry.key, entry.value),
-              ],
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, bounds) {
+          final pages = Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: _flights.isEmpty
+                ? [
+                    _buildPage(
+                        widget.page, _PageFlight.resting(widget.child), bounds)
+                  ]
+                : [
+                    for (final entry in _flights.entries)
+                      _buildPage(entry.key, entry.value, bounds),
+                  ],
+          );
+          // Clip at the animated height, not the incoming page's final height.
+          // The handle and the rounded outer panel are outside this transition.
+          return ClipRect(
+            child: widget.reducedMotion || bounds.isTight
+                ? pages
+                : AnimatedSize(
+                    alignment: Alignment.topCenter,
+                    duration: _controller.duration!,
+                    curve: epRevealCurve,
+                    clipBehavior: Clip.none,
+                    child: pages,
+                  ),
+          );
+        },
       );
 }

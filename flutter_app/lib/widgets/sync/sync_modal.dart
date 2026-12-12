@@ -35,33 +35,6 @@ class SyncQrScanException implements Exception {
 
 enum _ModalViewMode { home, showCode, enterCode, result }
 
-// A scrim tap closes the sheet even when system back is reserved for the
-// pairing subview. Flutter's default barrier calls maybePop for both actions.
-mixin _SyncBarrier<T> on ModalRoute<T> {
-  @override
-  Widget buildModalBarrier() {
-    final color = barrierColor ?? Colors.transparent;
-    return AnimatedModalBarrier(
-      color: animation!.drive(ColorTween(
-        begin: color.withValues(alpha: 0), end: color,
-      ).chain(CurveTween(curve: barrierCurve))),
-      dismissible: true,
-      semanticsLabel: barrierLabel,
-      barrierSemanticsDismissible: semanticsDismissible,
-      onDismiss: () { if (isCurrent) navigator?.pop(); },
-    );
-  }
-}
-
-class _SyncPanelRoute extends EpPanelRoute<void> with _SyncBarrier<void> {
-  _SyncPanelRoute({
-    required super.pageBuilder,
-    required super.reducedMotion,
-    required super.barrierLabel,
-    super.barrierColor,
-  });
-}
-
 Future<void> showProgressSyncModal({
   required BuildContext context,
   required SyncEngine engine,
@@ -73,7 +46,7 @@ Future<void> showProgressSyncModal({
   final isMobileSheet = !syncIsWeb && engine.platform != 'web';
   final navigator = Navigator.of(context, rootNavigator: true);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  final route = _SyncPanelRoute(
+  final route = EpPanelRoute<void>(
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: 'Close progress sync modal',
     barrierColor: tokens.scrimColor,
@@ -142,8 +115,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
   final _resultFocus=FocusNode(debugLabel:'Pairing result');
-  final _entryFocus=FocusNode(debugLabel:'Pairing entry');
-  final _qrEntryFocus=FocusNode(debugLabel:'Show pairing code');
+  // Linked and unlinked home can coexist during the page transition.
+  final _homeFocus = {
+    for (final linked in [false, true])
+      linked: (
+        entry: FocusNode(debugLabel: 'Pairing entry'),
+        qr: FocusNode(debugLabel: 'Show pairing code'),
+      ),
+  };
+  bool get _showDevices => widget.engine.hasLinkedPeers || _departingDevice != null;
+  FocusNode get _entryFocus => _homeFocus[_showDevices]!.entry;
+  FocusNode get _qrEntryFocus => _homeFocus[_showDevices]!.qr;
   final _qrTitleFocus=FocusNode(debugLabel:'Pairing code');
   int _scanEpoch=0;
   bool _scanActive=false;
@@ -220,8 +202,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _codeInputController.dispose();
     _codeFocusNode.dispose();
     _resultFocus.dispose();
-    _entryFocus.dispose();
-    _qrEntryFocus.dispose();
+    for (final nodes in _homeFocus.values) {
+      nodes.entry.dispose();
+      nodes.qr.dispose();
+    }
     _qrTitleFocus.dispose();
     _pasteFeedbackTimer?.cancel();
     _pasteFillTimer?.cancel();
@@ -1006,7 +990,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final media = MediaQuery.of(context);
-    final engine = widget.engine;
     final isMobile = widget.isMobileSheet;
     final bottomInset = media.viewInsets.bottom;
     final safeBottom = media.padding.bottom;
@@ -1014,8 +997,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final availableHeight = media.size.height - bottomInset - reservedTop;
     final sheetHeight = math.min(620.0, math.max(0.0, availableHeight));
 
-    final linkedHome = _mode == _ModalViewMode.home &&
-        (engine.hasLinkedPeers || _departingDevice != null);
+    final linkedHome = _mode == _ModalViewMode.home && _showDevices;
     final Widget body = switch (_mode) {
       _ModalViewMode.showCode => _buildShowCodeBody(t, sheetHeight),
       _ModalViewMode.enterCode => _buildEnterCodeBody(t),
@@ -1045,24 +1027,22 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
           ),
         Flexible(
-          child: ClipRect(
-            child: LayoutBuilder(builder: (context, constraints) {
-              return EpPageSideBySide(
-                page: _mode,
-                forward: _pageDirection > 0,
-                reducedMotion: media.disableAnimations,
-                child: linkedHome
-                    ? body
-                    : SingleChildScrollView(
-                        physics: const ClampingScrollPhysics(),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                          child: body,
-                        ),
+          child: LayoutBuilder(builder: (context, constraints) {
+            return EpPageSideBySide(
+              page: (_mode, linkedHome),
+              forward: _pageDirection > 0 && (_mode != _ModalViewMode.home || linkedHome),
+              reducedMotion: media.disableAnimations,
+              child: linkedHome
+                  ? body
+                  : SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                        child: body,
                       ),
-              );
-            }),
-          ),
+                    ),
+            );
+          }),
         ),
       ],
     );
@@ -1085,14 +1065,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: media.disableAnimations
-              ? surfaceContents
-              : AnimatedSize(
-                  alignment: Alignment.topCenter,
-                  duration: const Duration(milliseconds: 250),
-                  curve: epRevealCurve,
-                  child: surfaceContents,
-                ),
+          child: surfaceContents,
         ),
     );
 
@@ -1287,14 +1260,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   Widget _pairingActions(SyncPaletteTokens t,{required bool linked,required bool enabled}){
     return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Focus(focusNode:_qrEntryFocus,onKeyEvent:(node,event){
+      Focus(focusNode:_homeFocus[linked]!.qr,onKeyEvent:(node,event){
         if(enabled&&event is KeyDownEvent&&(event.logicalKey==LogicalKeyboardKey.enter||event.logicalKey==LogicalKeyboardKey.space)){
           unawaited(_handleGenerateCode());return KeyEventResult.handled;
         }return KeyEventResult.ignored;
       },child:_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
         label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null)),
       const SizedBox(height:4),
-      TextButton(focusNode:_entryFocus,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
+      TextButton(focusNode:_homeFocus[linked]!.entry,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
         onPressed:enabled?_enterManualCodeMode:null,
         style:TextButton.styleFrom(minimumSize:const Size.fromHeight(36),foregroundColor:t.accent),
         child:Text(_canScan?'Enter code or scan':'Enter pairing code',
@@ -1569,8 +1542,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           ),
         ))),
         SizedBox(height: nativePaste ? 9 : 12),
-        SizedBox(height: 168, child: AnimatedSwitcher(
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
+        SizedBox(height: 168, child: EpPageSideBySide(
+          page: confirming,
+          forward: confirming,
+          reducedMotion: MediaQuery.disableAnimationsOf(context),
           child: confirming ? Center(key: const ValueKey('sync_merge_confirmation'), child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
