@@ -36,6 +36,7 @@ import {
   PlaybackRate,
 } from '../../core/types';
 import { playbackSession } from '../../services/playbackSession';
+import { playbackHaptic } from './playbackHaptic';
 import { classifyAudioError } from './audio';
 import { BrandCoverTheme, resolveBrandCoverHttps } from './brandCover';
 import { isCloudFileId, resolvePlayableUrl } from './cloudAudioUrl';
@@ -366,6 +367,8 @@ export class BackgroundAudioAdapter implements AudioAdapter {
     if (this.destroyed || this.isLoadPending()) {
       return;
     }
+    // Stop also emits onPause to the player but is never a pause-button tap.
+    playbackHaptic.cancel();
     playbackSession.setIsPlaying(false);
     this.events.onPause?.();
   }

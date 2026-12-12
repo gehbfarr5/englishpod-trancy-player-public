@@ -103,6 +103,39 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       pull();
       assert.equal(closes,3);
       view.handleCloseCleanup();
+      assert.equal(view.data.dragging,false);
+      assert.equal(view.data.dragOffsetPx,115,'closing continues from release beyond 93.5px');
+    });
+
+    await t.test('Back reverses mounted pages without restaging or accepting a stale render',()=>{
+      const renders: (() => void)[] = [];
+      const view = {
+        ...modal, data:{ ...modal.data, subView:'home', hasLinkedPeers:true, departingPage:'' },
+        setData(patch:Record<string,unknown>, done?:()=>void) {
+          Object.assign(this.data,patch);
+          if(done) renders.push(done);
+        },
+      };
+      view.setPanelData({subView:'code'});
+      assert.equal(view.data.departingPage,'devices');
+      assert.equal(view.data.pageStaging,true);
+      renders.shift()!();
+      assert.equal(view.data.pageStaging,false);
+      view.setPanelData({subView:'home',pageDirection:'back'});
+      assert.equal(view.data.departingPage,'code');
+      assert.equal(view.data.pageDirection,'back');
+      assert.equal(view.data.pageStaging,false);
+      renders.shift()!(); // Late forward callback
+      assert.equal(view.data.departingPage,'code');
+      renders.shift()!();
+      view.resetPageMotion();
+      view.setPanelData({subView:'qr'});
+      assert.equal(view.data.pageStaging,true);
+      view.handleCloseCleanup();
+      renders.shift()!();
+      assert.equal(view.data.pageStaging,false);
+      assert.equal(view.data.departingPage,'');
+      assert.equal(renders.length,0);
     });
 
     await t.test('first tap only arms one row and cancel sends no request',()=>{

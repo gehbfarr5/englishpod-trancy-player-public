@@ -31,7 +31,7 @@
   flex-direction: column;
 }
 
-.sync-sheet.is-dragging {
+.sync-mask.is-visible .sync-sheet.is-dragging {
   transition: none;
 }
 
@@ -147,36 +147,36 @@
   flex-direction: column;
 }
 
-/* Transitions.dev Page side-by-side. Both pages use the same clock and the
-   outgoing page stays mounted until the handoff completes. */
+/* https://transitions.dev/transitions/page-side-by-side/
+   Both mounted pages share the clock. A reversal changes only their targets. */
 .sync-pages.is-switching .sync-page {
-  animation: 250ms cubic-bezier(.22, 1, .36, 1) both;
+  transition: opacity 250ms cubic-bezier(.22, 1, .36, 1),
+    transform 250ms cubic-bezier(.22, 1, .36, 1),
+    filter 250ms cubic-bezier(.22, 1, .36, 1);
   will-change: opacity, transform, filter;
 }
-.sync-page.is-departing { pointer-events: none; }
-.sync-pages--forward.is-switching .sync-page.is-current { animation-name: sync-page-enter-right; z-index: 1; }
-.sync-pages--forward.is-switching .sync-page.is-departing { animation-name: sync-page-exit-left; }
-.sync-pages--back.is-switching .sync-page.is-current { animation-name: sync-page-enter-left; }
-.sync-pages--back.is-switching .sync-page.is-departing { animation-name: sync-page-exit-right; z-index: 1; }
 
-@keyframes sync-page-enter-right {
-  from { opacity: 0; transform: translate3d(8px, 0, 0); filter: blur(3px); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+.sync-pages--forward .sync-page.is-current,
+.sync-pages--back .sync-page.is-departing { z-index: 1; }
+.sync-page.is-departing { pointer-events: none; }
+.sync-pages.is-staging .sync-page.is-current { transition: none; }
+
+.sync-pages--forward.is-staging .sync-page.is-current,
+.sync-pages--back:not(.is-staging) .sync-page.is-departing {
+  opacity: 0;
+  transform: translate3d(8px, 0, 0);
+  filter: blur(3px);
 }
-@keyframes sync-page-exit-left {
-  from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-  to { opacity: 0; transform: translate3d(-8px, 0, 0); filter: blur(3px); }
+.sync-pages--back.is-staging .sync-page.is-current,
+.sync-pages--forward:not(.is-staging) .sync-page.is-departing {
+  opacity: 0;
+  transform: translate3d(-8px, 0, 0);
+  filter: blur(3px);
 }
-@keyframes sync-page-enter-left {
-  from { opacity: 0; transform: translate3d(-8px, 0, 0); filter: blur(3px); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-}
-@keyframes sync-page-exit-right {
-  from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
-  to { opacity: 0; transform: translate3d(8px, 0, 0); filter: blur(3px); }
-}
+
 @media (prefers-reduced-motion: reduce) {
-  .sync-pages.is-switching .sync-page { animation: none; }
+  .sync-pages.is-switching .sync-page { transition: none; }
+  .sync-pages.is-staging .sync-page.is-current { opacity: 1; transform: none; filter: none; }
   .sync-page.is-departing { visibility: hidden; }
 }
 .sync-code-boxes.is-invalid {animation:sync-code-error 400ms ease-out;}
@@ -557,6 +557,19 @@
 .sync-page--devices.is-current {
   position: relative;
   inset: auto;
+}
+
+/* Preserve an outgoing page's natural size while the incoming page takes
+   ownership of the sheet height. The full panel reserves 45px for the
+   border, padding and grabber, in addition to the bottom safe area. */
+.sync-page--devices.is-departing {
+  bottom: auto;
+  max-height: 100%;
+}
+.sync-sheet--devices .sync-page.is-departing {
+  bottom: auto;
+  height: calc(575px - env(safe-area-inset-bottom));
+  max-height: calc(100vh - 85px - env(safe-area-inset-bottom));
 }
 
 .sync-page--devices .sync-panel {

@@ -190,6 +190,7 @@ Component({
     devices: [] as DeviceViewModel[],
     subView: 'home' as ModalSubView,
     pageDirection: 'forward',
+    pageStaging: false,
     departingPage: '' as ModalPage | '',
     departingCodeCells: buildCodeCells(''),
     departingConnectLabel: '',
@@ -278,9 +279,14 @@ Component({
       if (rt.pageTransitionTimer !== undefined) clearTimeout(rt.pageTransitionTimer);
       const token = {};
       rt.pageTransitionToken = token;
+      // A newly mounted page needs one render at its starting offset.
+      // During Back both pages already exist. Let the browser reverse the
+      // running transitions from the current frame instead of restarting.
+      const stage = next !== this.data.departingPage;
       this.setData({
         ...changes,
         pageDirection,
+        pageStaging: stage,
         departingPage: previous,
         departingCodeCells: previous === 'code' ? this.data.codeCells : [],
         departingConnectLabel: previous === 'code'
@@ -290,9 +296,14 @@ Component({
           ? { ready: this.data.qrReady, code: this.data.displayCode, countdown: this.data.countdownText }
           : { ready: false, code: '', countdown: '' },
       }, () => {
-        done?.();
         if (rt.pageTransitionToken !== token) return;
-        rt.pageTransitionTimer = setTimeout(() => this.resetPageMotion(), PAGE_TRANSITION_MS);
+        const finishRender = () => {
+          if (rt.pageTransitionToken !== token) return;
+          rt.pageTransitionTimer = setTimeout(() => this.resetPageMotion(), PAGE_TRANSITION_MS);
+        };
+        if (stage) this.setData({ pageStaging: false }, finishRender);
+        else finishRender();
+        done?.();
       });
     },
 
@@ -303,6 +314,7 @@ Component({
       rt.pageTransitionToken = undefined;
       if (this.data.departingPage) this.setData({
         departingPage: '',
+        pageStaging: false,
         departingCodeCells: [],
         departingConnectLabel: '',
         departingQr: { ready: false, code: '', countdown: '' },
@@ -381,9 +393,8 @@ Component({
 
     handleCloseCleanup(): void {
       this.stopShowcase(true);
-      if (this.data.dragging || this.data.dragOffsetPx !== 0) {
-        this.setData({ dragging: false, dragOffsetPx: 0 });
-      }
+      // Keep the drag distance through the close. handleOpen resets it.
+      if (this.data.dragging) this.setData({ dragging: false });
       getModalRuntime(this).showcasePlatforms=undefined;
       this.resetCapsuleFlight();
       this.resetPageMotion();

@@ -4,7 +4,7 @@
   <view
     id="sync-capsule-target"
     class="sync-sheet ep-panel-reveal {{subView === 'home' && hasLinkedPeers ? 'sync-sheet--devices' : ''}} {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
-    style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
+    style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : '--ep-panel-pull:' + dragOffsetPx + 'px;'}}"
     bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
     bindtouchstart="onSheetTouchStart" bindtouchmove="onSheetTouchMove"
     bindtouchend="onSheetTouchEnd" bindtouchcancel="onSheetTouchCancel"
@@ -20,7 +20,7 @@
       <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
     </view>
 
-    <view class="sync-pages sync-pages--{{pageDirection}} {{departingPage ? 'is-switching' : ''}}">
+    <view class="sync-pages sync-pages--{{pageDirection}} {{departingPage ? 'is-switching' : ''}} {{pageStaging ? 'is-staging' : ''}}">
     <!-- 视图 1：展示This device二维码 -->
     <view wx:if="{{subView === 'qr' || departingPage === 'qr'}}"
       class="sync-page {{subView === 'qr' ? 'is-current' : 'is-departing'}}" aria-hidden="{{subView !== 'qr'}}">

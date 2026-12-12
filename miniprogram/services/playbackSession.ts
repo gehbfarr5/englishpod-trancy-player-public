@@ -501,7 +501,7 @@ export class PlaybackSessionService {
     this.notifyState();
   }
 
-  togglePlay(): void {
+  togglePlay(): boolean {
     try {
       const bam = wx.getBackgroundAudioManager();
       if (!bam.paused && typeof bam.currentTime === 'number' && bam.currentTime > 0) {
@@ -511,8 +511,10 @@ export class PlaybackSessionService {
         bam.play();
         this.setIsPlaying(true);
       }
-    } catch {
-      // 忽略
+      return true;
+    } catch (err) {
+      console.warn('[session] 播放切换失败', err);
+      return false;
     }
   }
 
