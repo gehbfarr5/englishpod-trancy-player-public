@@ -14,6 +14,7 @@ const LOCAL_ORIGIN = 'https://app.englishpod.local/';
 
 interface BridgePayload {
   action?: string;
+  scanId?: string;
   screen?: string;
   ready?: boolean;
   isDark?: boolean;
@@ -41,7 +42,6 @@ interface AudioTickPayload {
 
 interface ScanErrShape {
   code?: number;
-  message?: string;
 }
 
 @ObservedV2
@@ -73,6 +73,7 @@ export class PlayerStore {
     });
 
   private abilityContext?: common.UIAbilityContext;
+  private scanEpoch: number = 0;
   private mainWindow?: window.Window;
   private systemIsDark: boolean = true;
   private themePref: string = 'system';
@@ -165,7 +166,8 @@ export class PlayerStore {
 
   buildInitialWebUrl(): string {
     const model = encodeURIComponent(deviceInfo.marketName);
-    return `${LOCAL_ORIGIN}index.html?topInset=${this.topSafeInsetVp}&bottomInset=${this.bottomSafeInsetVp}&theme=${this.isDark ? 'dark' : 'light'}&epHost=harmonyos&epDeviceName=${model}`;
+    const qrBridge = canIUse('SystemCapability.Multimedia.Scan.ScanBarcode') ? 2 : 0;
+    return `${LOCAL_ORIGIN}index.html?topInset=${this.topSafeInsetVp}&bottomInset=${this.bottomSafeInsetVp}&theme=${this.isDark ? 'dark' : 'light'}&epHost=harmonyos&epQrBridge=${qrBridge}&epDeviceName=${model}`;
   }
 
   private updateSystemBarStyle(): void {
@@ -198,6 +200,7 @@ export class PlayerStore {
   handleWebConsole(msg: string): void {
     if (msg === '[EP_SYNC_MODAL]open' || msg === '[EP_SYNC_MODAL]closed') {
       this.syncModalVisible = msg === '[EP_SYNC_MODAL]open';
+      if (!this.syncModalVisible) this.scanEpoch++;
       this.pairingClipboard.setSheetVisible(this.syncModalVisible);
       return;
     }
@@ -207,7 +210,10 @@ export class PlayerStore {
       try {
         const parsed = JSON.parse(rawJson) as BridgePayload;
         if (parsed.action === 'scanQr') {
-          void this.handleScanQrFromWeb();
+          if (parsed.scanId === undefined ||
+            (typeof parsed.scanId === 'string' && /^[0-9]{1,18}-[0-9]{1,10}$/.test(parsed.scanId))) {
+            void this.handleScanQrFromWeb(parsed.scanId);
+          }
           return;
         }
         if (parsed.ready === true && !this.flutterReady) {
@@ -363,52 +369,48 @@ export class PlayerStore {
     this.sendCommandToWeb('back');
   }
 
-  private notifyWebQrScanResult(status: string, payload: string): void {
+  private async notifyWebQrScanResult(status: string, payload: string, scanId?: string): Promise<void> {
     try {
-      const sJson = JSON.stringify(status);
-      const pJson = JSON.stringify(payload);
-      this.webController.runJavaScript(`window.__epOnQrScanResult && window.__epOnQrScanResult(${sJson}, ${pJson});`);
-    } catch {
-      // Ignore
+      // Older Flutter bundles send no scanId and expect exactly two arguments.
+      const args: string[] = [status, payload];
+      if (scanId !== undefined) args.push(scanId);
+      const params = args.map((item: string) => JSON.stringify(item)).join(',');
+      await this.webController.runJavaScript(
+        "if(location.origin==='https://app.englishpod.local' && location.pathname==='/index.html' && " +
+        "typeof window.__epOnQrScanResult==='function') { window.__epOnQrScanResult(" + params + "); }"
+      );
+    } catch (_) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'QR scan callback could not be delivered');
     }
   }
 
-  private async handleScanQrFromWeb(): Promise<void> {
-    if (!this.abilityContext) {
-      this.notifyWebQrScanResult('error', 'Ability context unavailable');
-      return;
-    }
+  private async handleScanQrFromWeb(scanId?: string): Promise<void> {
+    const epoch = ++this.scanEpoch;
     try {
-      const options: scanBarcode.ScanOptions = {
-        scanTypes: [scanCore.ScanType.QR_CODE],
-        enableMultiMode: false,
-        enableAlbum: true
-      };
-      const res: scanBarcode.ScanResult = await new Promise<scanBarcode.ScanResult>((resolve, reject) => {
-        scanBarcode.startScanForResult(this.abilityContext!, options, (err, data) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve(data);
-        });
-      });
-      const val = res && typeof res.originalValue === 'string' ? res.originalValue.trim() : '';
-      if (val.length > 0) {
-        this.notifyWebQrScanResult('success', val);
+      if (canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+        if (!this.abilityContext) {
+          await this.notifyWebQrScanResult('error', '', scanId);
+          return;
+        }
+        const options: scanBarcode.ScanOptions = {
+          scanTypes: [scanCore.ScanType.QR_CODE],
+          enableMultiMode: false,
+          enableAlbum: true
+        };
+        const res = await scanBarcode.startScanForResult(this.abilityContext, options);
+        if (epoch !== this.scanEpoch) return;
+        const val = res && typeof res.originalValue === 'string' ? res.originalValue.trim() : '';
+        await this.notifyWebQrScanResult(val.length > 0 ? 'success' : 'error', val, scanId);
       } else {
-        this.notifyWebQrScanResult('cancelled', '');
+        await this.notifyWebQrScanResult('error', '', scanId);
       }
     } catch (err) {
+      if (epoch !== this.scanEpoch) return;
       const bizErr = err as ScanErrShape;
       const code = typeof bizErr?.code === 'number' ? bizErr.code : -1;
-      if (code === 1000500002) {
-        this.notifyWebQrScanResult('cancelled', '');
-      } else if (code === 201) {
-        this.notifyWebQrScanResult('permission_denied', '');
-      } else {
-        this.notifyWebQrScanResult('error', String(bizErr?.message ?? err ?? 'Scan failed'));
-      }
+      const status = code === scanCore.ScanErrorCode.SCAN_SERVICE_CANCELED ? 'cancelled' :
+        (code === 201 ? 'permission_denied' : 'error');
+      await this.notifyWebQrScanResult(status, '', scanId);
     }
   }
 
