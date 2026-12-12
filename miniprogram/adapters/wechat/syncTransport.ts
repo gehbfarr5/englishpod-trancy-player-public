@@ -13,6 +13,7 @@
 import { CLOUD_FUNCTION_NAMES } from '../../config/env';
 import {
   ClaimPairResult,
+  PairInspection,
   PairingStatusResult,
   PairingTicket,
   SyncApiError,
@@ -60,19 +61,20 @@ export function detectWechatDeviceName(): string {
   try {
     if (typeof wx !== 'undefined' && typeof wx.getDeviceInfo === 'function') {
       const info = wx.getDeviceInfo();
-      const brand = typeof info?.brand === 'string' ? info.brand.trim() : '';
-      const model = typeof info?.model === 'string' ? info.model.trim() : '';
+      const clean = (value: unknown): string => typeof value === 'string' && !['unknown','undefined','null'].includes(value.trim().toLowerCase()) ? value.trim() : '';
+      const brand = clean(info?.brand);
+      const model = clean(info?.model);
       const combined = model && brand && !model.toLowerCase().startsWith(brand.toLowerCase())
         ? `${brand} ${model}`
         : model || brand;
       if (combined) {
-        return sanitizeDeviceName(combined, '微信小程序');
+        return sanitizeDeviceName(combined, 'WeChat Mini Program');
       }
     }
   } catch {
     // 降级兜底
   }
-  return '微信小程序';
+  return 'WeChat Mini Program';
 }
 
 function defaultWxCallFunction(args: {
@@ -154,8 +156,20 @@ export class WechatSyncTransport implements SyncTransport {
     return envelope.data as unknown as T;
   }
 
+  makePairAttemptKey(): Promise<string> {
+    return new Promise((resolve,reject) => {
+      if (typeof wx === 'undefined' || typeof wx.getRandomValues !== 'function') { reject(new Error('Secure random unavailable')); return; }
+      wx.getRandomValues({length:32,success: (res) => {
+        const bytes = new Uint8Array(res.randomValues);
+        if (bytes.length !== 32) { reject(new Error('Invalid secure random')); return; }
+        resolve(Array.from(bytes, b => b.toString(16).padStart(2,'0')).join(''));
+      },fail: () => reject(new Error('Secure random unavailable'))});
+    });
+  }
+
   pairCreate(params: {
     token?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<PairingTicket> {
@@ -164,6 +178,7 @@ export class WechatSyncTransport implements SyncTransport {
       path: '/api/sync/v1/pair/create',
       token: params.token,
       body: {
+        ...(params.attemptKey ? { attemptKey: params.attemptKey } : {}),
         deviceName: params.deviceName,
         platform: params.platform,
       },
@@ -179,9 +194,36 @@ export class WechatSyncTransport implements SyncTransport {
     });
   }
 
+  async pairInspect(params: { token?: string; code: string }): Promise<PairInspection> {
+    try {
+      return await this.request<PairInspection>({
+        method: 'POST',
+        path: '/api/sync/v1/pair/inspect',
+        token: params.token,
+        body: { code: params.code },
+      });
+    } catch (error) {
+      // A previous gateway may reject this route before reaching the API.
+      // A previous API can return a plain 404, wrapped as UPSTREAM_ERROR.
+      if (error instanceof SyncApiError && (
+        error.code === 'INVALID_ROUTE' ||
+        ([404, 405].includes(error.status) && ['UPSTREAM_ERROR', 'SYNC_ERROR'].includes(error.code))
+      )) {
+        throw new SyncApiError({
+          status: error.status,
+          code: 'PAIRING_UNAVAILABLE',
+          message: 'Pairing temporarily unavailable',
+        });
+      }
+      throw error;
+    }
+  }
+
   pairClaim(params: {
     token?: string;
     code: string;
+    confirmation?: string;
+    attemptKey?: string;
     deviceName: string;
     platform: SyncPlatform;
   }): Promise<ClaimPairResult> {
@@ -191,6 +233,8 @@ export class WechatSyncTransport implements SyncTransport {
       token: params.token,
       body: {
         code: params.code,
+        ...(params.confirmation ? { confirmation: params.confirmation } : {}),
+        ...(params.attemptKey ? { attemptKey: params.attemptKey } : {}),
         deviceName: params.deviceName,
         platform: params.platform,
       },

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+// The existing npm test command explicitly enumerates this entrypoint.
+import './inlineActionFeedback.test';
 import { describe, test } from 'node:test';
 
 import { LEARNING_SCHEMA_VERSION, LessonLearningRecord } from './learningRecord';
@@ -582,4 +584,60 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
     assert.equal(kv.get(SYNC_STATE_STORAGE_KEY), '');
     engine.dispose();
   });
+});
+
+test('lost claim response is recovered using the same persisted random proof after restart', async () => {
+  const kv = createMemoryKeyValue();
+  const bridge = new FakeProgressBridge();
+  const transport = createFakeTransport();
+  const scheduler = new FakeTimerScheduler();
+  const proofs: Array<string|undefined> = [];
+  let inspectCalls = 0;
+  const original = transport.pairClaim.bind(transport);
+  transport.makePairAttemptKey = async () => 'd'.repeat(64);
+  transport.pairInspect = async () => { inspectCalls++; return {kind:'NEW_CONNECTION',expiresAtMs:1760000300000}; };
+  transport.pairClaim = async params => {
+    proofs.push(params.attemptKey);
+    const result = await original(params);
+    if (proofs.length === 1) throw new SyncApiError({status:502,code:'UPSTREAM_UNREACHABLE',message:'lost response'});
+    return result;
+  };
+  const options = {kv,bridge,transport,now:()=>1760000000000,setTimer:scheduler.setTimer,clearTimer:scheduler.clearTimer};
+  let engine = new SyncEngine(options);
+  engine.init();
+  assert.equal(await engine.claimPairingCode('K7M9P2XR'),false);
+  assert.equal(engine.getSnapshot().pairOutcome,'unknownOutcome');
+  engine.dispose();
+  engine = new SyncEngine(options);
+  engine.init();
+  assert.equal(engine.getSnapshot().pairOutcome,'unknownOutcome');
+  await engine.recoverPendingPairing();
+  assert.equal(engine.getSnapshot().pairOutcome,'completed');
+  assert.deepEqual(proofs,['d'.repeat(64),'d'.repeat(64)]);
+  assert.equal(inspectCalls,1);
+  assert.equal(kv.get('ep_sync_pair_attempt_v1'),'');
+  engine.dispose();
+});
+
+test('M01 manual sync coalesces repeated calls and rejects stale success after failure', async () => {
+  const kv=createMemoryKeyValue(), bridge=new FakeProgressBridge(), transport=createFakeTransport(), scheduler=new FakeTimerScheduler();
+  const engine=new SyncEngine({kv,bridge,transport,now:()=>1760000000000,setTimer:scheduler.setTimer,clearTimer:scheduler.clearTimer});
+  engine.init();
+  assert.equal(await engine.syncNow(),false);
+  await engine.claimPairingCode('K7M9P2XR');
+  const before=transport.pullSinceSeqs.length;
+  const one=engine.syncNow(), two=engine.syncNow();
+  assert.equal(one,two);
+  assert.equal(await one,true);
+  assert.equal(transport.pullSinceSeqs.length,before+1);
+  transport.pullPages.push({serverSeq:engine.getSnapshot().lastSyncedSeq,hasMore:true,lessons:[],lastOpened:null});
+  assert.equal(await engine.syncNow(),false);
+  assert.equal(engine.getSnapshot().remoteChecked,false);
+  transport.failWithNetwork=true;
+  assert.equal(await engine.syncNow(),false);
+  transport.failWithNetwork=false;
+  transport.failWithRevoked=true;
+  assert.equal(await engine.syncNow(),false);
+  assert.equal(engine.getSnapshot().linked,false);
+  engine.dispose();
 });

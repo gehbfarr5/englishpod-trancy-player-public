@@ -73,6 +73,7 @@ type DeviceSummary struct {
 
 // ClaimPairResult contains credentials and device list returned after claiming a ticket.
 type ClaimPairResult struct {
+	Replayed bool `json:"-"`
 	GroupID        string          `json:"groupId"`
 	DeviceID       string          `json:"deviceId"`
 	DeviceToken    string          `json:"deviceToken,omitempty"`

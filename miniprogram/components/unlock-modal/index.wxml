@@ -1,6 +1,7 @@
 <!-- 解锁弹窗底抽屉 -->
-<view class="unlock-mask {{visible ? 'is-visible' : ''}}" bindtap="onClose">
-  <view class="unlock-sheet {{visible ? 'is-open' : ''}}" catchtap="noop">
+<view class="unlock-mask ep-panel-overlay {{visible ? 'is-visible' : ''}}" bindtap="onClose">
+  <view class="unlock-scrim ep-panel-scrim" aria-hidden="true"></view>
+  <view class="unlock-sheet ep-panel-reveal" catchtap="noop">
     <!-- 顶部拖拽把手（极简纯粹，点击遮罩空白区域即可关闭） -->
     <view class="unlock-sheet__header">
       <view class="unlock-sheet__grabber"></view>

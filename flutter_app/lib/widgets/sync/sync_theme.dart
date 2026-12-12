@@ -6,6 +6,7 @@ class SyncPaletteTokens {
   final bool isDark;
   final Color scrimColor;
   final Color dialogBg;
+  final Color mobileSheetBg;
   final Color dialogBorder;
   final Color folderBackFill;
   final Color folderBackInnerGlow;
@@ -30,6 +31,7 @@ class SyncPaletteTokens {
     required this.isDark,
     required this.scrimColor,
     required this.dialogBg,
+    required this.mobileSheetBg,
     required this.dialogBorder,
     required this.folderBackFill,
     required this.folderBackInnerGlow,
@@ -75,6 +77,7 @@ class SyncPaletteTokens {
           ? bgWell.withValues(alpha: 0.72)
           : const Color(0x5C141413),
       dialogBg: deckBg,
+      mobileSheetBg: surface1,
       dialogBorder: deckBorder,
       folderBackFill: isDark ? surface1 : surface2,
       folderBackInnerGlow:

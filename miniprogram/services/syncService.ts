@@ -22,6 +22,7 @@ import {
   SyncKeyValuePort,
   SyncTransport,
 } from '../core/syncModels';
+import { projectSyncPresentation, SyncPresentation } from '../core/syncPresentation';
 import { AudioTrackKey } from '../core/types';
 import { playbackSession } from './playbackSession';
 import { JournalChangeEvent, ProgressJournal, progressJournal } from './progressJournal';
@@ -111,6 +112,14 @@ export class SyncService {
     return this.engine.getSnapshot();
   }
 
+  acknowledgePairOutcome(): void { this.engine.acknowledgePairOutcome(); }
+
+  recoverPendingPairing(): Promise<void> { return this.engine.recoverPendingPairing(); }
+
+  getPresentation(): SyncPresentation {
+    return projectSyncPresentation(this.engine.getSnapshot(), typeof wx !== 'undefined' && typeof wx.scanCode === 'function');
+  }
+
   subscribe(listener: (snapshot: SyncEngineSnapshot) => void): () => void {
     return this.engine.subscribe(listener);
   }
@@ -140,11 +149,11 @@ export class SyncService {
     }
   }
 
-  createPairingCode(): Promise<PairingTicket | null> {
+  createPairingCode(regenerate = false): Promise<PairingTicket | null> {
     if (!this.started) {
       this.init();
     }
-    return this.engine.createPairingCode();
+    return this.engine.createPairingCode(regenerate);
   }
 
   cancelPairingPoll(): void {
@@ -155,11 +164,11 @@ export class SyncService {
     this.engine.clearActiveTicket();
   }
 
-  claimPairingCode(rawCode: string): Promise<boolean> {
+  claimPairingCode(rawCode: string, confirmMerge?: () => Promise<boolean>): Promise<boolean> {
     if (!this.started) {
       this.init();
     }
-    return this.engine.claimPairingCode(rawCode);
+    return this.engine.claimPairingCode(rawCode, confirmMerge);
   }
 
   switchGroupWithCode(rawCode: string): Promise<boolean> {

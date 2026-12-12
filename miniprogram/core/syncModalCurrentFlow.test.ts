@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { SyncEngineSnapshot } from './syncModels';
+
+test('sync modal supports pairing and inline membership changes', async (t) => {
+  const globals=globalThis as unknown as {Component:unknown;wx:unknown};
+  const oldComponent=globals.Component,oldWx=globals.wx;
+  let definition:any;
+  globals.Component=(value:unknown)=>{definition=value;};
+  globals.wx={getDeviceInfo:()=>({platform:'android'}),getStorageSync:()=>undefined,
+    setStorageSync:()=>{},removeStorageSync:()=>{},scanCode:()=>{}};
+  const {syncService}=await import('../services/syncService');
+  const service=syncService as any;
+  const original={claimPairingCode:service.claimPairingCode,getSnapshot:service.getSnapshot,
+    acknowledgePairOutcome:service.acknowledgePairOutcome,clearError:service.clearError,
+    removeDevice:service.removeDevice,leaveGroup:service.leaveGroup};
+  const snapshot:SyncEngineSnapshot={linked:true,hasLinkedPeers:true,status:'synced',groupId:'g',deviceId:'a',deviceName:'A',
+    lastSyncedSeq:1,lastSyncedAtMs:1,pendingCount:0,activeTicket:null,ticketStatus:null,lastClaimedDevice:null,
+    errorMessage:'',errorCode:'',revokedNotice:false,remoteChecked:true,pairOutcome:'completed',devices:[
+      {deviceId:'a',deviceName:'A',platform:'wechat',createdAtMs:1,lastSeenAtMs:1,isCurrent:true},
+      {deviceId:'b',deviceName:'B',platform:'ios',createdAtMs:1,lastSeenAtMs:1,isCurrent:false}]};
+  try {
+    await import('../components/sync-modal/index');
+    const modal:any={...definition.methods,data:{...definition.data,visible:true,subView:'code',busy:false},
+      setData(patch:Record<string,unknown>,done?:()=>void){Object.assign(this.data,patch);done?.();},triggerEvent(){}};
+    let acknowledged=0;
+    service.getSnapshot=()=>snapshot;
+    service.acknowledgePairOutcome=()=>{acknowledged++;};
+    service.claimPairingCode=async()=>true;
+    await modal.performPlanAClaim('K7M9P2XR');
+    assert.equal(modal.data.subView,'home');
+    assert.equal(acknowledged,1);
+    assert.equal(modal.data.departingPage,'code');
+    assert.equal(modal.data.departingCodeCells.map((cell:{char:string})=>cell.char).join(''), 'K7M9P2XR');
+
+    modal.data.subView='code';
+    service.getSnapshot=()=>({...snapshot,pairOutcome:'none'});
+    let accepted:boolean|undefined;
+    service.claimPairingCode=async(_code:string,confirm:()=>Promise<boolean>)=>{accepted=await confirm();return false;};
+    const pending=modal.performPlanAClaim('K7M9P2XR');
+    assert.equal(modal.data.mergeConfirm,true);
+    modal.onMergeCancel();
+    await pending;
+    assert.equal(accepted,false);
+    assert.equal(modal.data.subView,'code');
+    assert.equal(modal.data.codeInput,'K7M9-P2XR');
+
+    modal.data.codeInvalid=true;
+    modal.onCodeInput({detail:{value:'K7M9-P2X'}});
+    assert.equal(modal.data.codeClearing,true);
+    await new Promise(resolve=>setTimeout(resolve,450));
+    assert.equal(modal.data.codeInput,'');
+    assert.equal(modal.data.codeInvalid,false);
+    assert.equal(modal.data.departingPage,'');
+    assert.deepEqual(modal.data.departingCodeCells,[]);
+
+    const tap=(id:string)=>modal.onDirectDeviceAction({currentTarget:{dataset:{id}}});
+    const current={...snapshot,pairOutcome:'none' as const};
+    const unlinked:SyncEngineSnapshot={...current,linked:false,hasLinkedPeers:false,status:'unlinked',devices:[]};
+    service.getSnapshot=()=>current;
+    modal.data.subView='home';
+    modal.applySnapshot(current);
+    let removals=0,leaves=0;
+    service.clearError=()=>{};
+    service.removeDevice=async()=>{removals++;return false;};
+    service.leaveGroup=async()=>{leaves++;service.getSnapshot=()=>unlinked;modal.applySnapshot(unlinked);};
+
+    await t.test('first tap only arms one row and cancel sends no request',()=>{
+      tap('b');
+      assert.equal(modal.data.confirmRemovalId,'b');
+      tap('a');
+      assert.equal(modal.data.confirmRemovalId,'a');
+      modal.cancelRemoveDevice();
+      tap('unknown');
+      assert.equal(modal.data.confirmRemovalId,'');
+      assert.equal(removals+leaves,0);
+    });
+
+    await t.test('failed confirmation retains the row and requires another first tap',async()=>{
+      tap('b');tap('b');
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(removals,1);
+      assert.equal(modal.data.confirmRemovalId,'');
+      assert.equal(modal.data.busy,false);
+      assert.equal(modal.data.deviceCount,2);
+      assert.equal(modal.data.errorMessage,"Couldn't remove device.");
+    });
+
+    await t.test('fold only after acknowledgement and reject repeat taps during removal',async()=>{
+      const remaining={...current,devices:current.devices.slice(0,1),hasLinkedPeers:false};
+      service.removeDevice=async(id:string)=>{
+        removals++;
+        assert.equal(id,'b');
+        service.getSnapshot=()=>remaining;
+        modal.applySnapshot(remaining);
+        return true;
+      };
+      tap('b');tap('b');tap('b');
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(modal.data.removingId,'b');
+      assert.equal(modal.data.busy,true);
+      assert.equal(modal.data.deviceCount,2);
+      tap('a');tap('b');
+      assert.equal(removals,2);
+      assert.equal(leaves,0);
+      await new Promise(resolve=>setTimeout(resolve,270));
+      assert.equal(modal.data.deviceCount,1);
+      assert.equal(modal.data.hasLinkedPeers,false);
+      assert.equal(modal.data.busy,false);
+      assert.equal(modal.data.confirmRemovalId,'');
+      assert.equal(modal.data.removingId,'');
+      assert.equal(modal.data.errorMessage,'');
+    });
+
+    await t.test('second tap on self leaves without a success or revocation banner',async()=>{
+      service.getSnapshot=()=>current;
+      modal.applySnapshot(current);
+      tap('a');tap('a');
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(leaves,1);
+      assert.equal(modal.data.linked,false);
+      assert.equal(modal.data.hasLinkedPeers,false);
+      assert.equal(modal.data.subView,'home');
+      assert.equal(modal.data.errorMessage,'');
+      modal.applySnapshot({...unlinked,revokedNotice:true,errorMessage:'Device disconnected.'});
+      assert.equal(modal.data.errorMessage,'');
+    });
+    modal.resetPageMotion();
+  } finally {
+    Object.assign(service,original);
+    globals.Component=oldComponent;globals.wx=oldWx;
+  }
+});

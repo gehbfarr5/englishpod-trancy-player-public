@@ -12,6 +12,8 @@ class SyncSseClient {
   final void Function(SyncRealtimeEvent event) onEvent;
   final void Function()? onRevoked;
   final int Function()? currentServerSeq;
+  final int Function()? currentDevicesRev;
+  final String Function()? currentGroupId;
 
   HttpClient? _client;
   StreamSubscription<String>? _sub;
@@ -25,6 +27,8 @@ class SyncSseClient {
     required this.onEvent,
     this.onRevoked,
     this.currentServerSeq,
+    this.currentDevicesRev,
+    this.currentGroupId,
   });
 
   void start() {

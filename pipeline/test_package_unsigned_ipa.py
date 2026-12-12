@@ -1,18 +1,34 @@
 import plistlib
 import stat
+import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
-from package_unsigned_ipa import APP_PREFIX, package, validate_app, verify_archive
+from package_unsigned_ipa import APP_PREFIX, main, package, validate_app, verify_archive
 from validate_ios_profile import BUNDLE_ID
 
 class UnsignedIpaTests(unittest.TestCase):
+    def test_cli_rejects_an_unchanged_release_before_creating_archive(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = self.make_app(root)
+            output = root / 'test.ipa'
+            versions = {'mobile': {'version': '1.0.3', 'build': 4}}
+            with patch.object(sys, 'argv', ['package_unsigned_ipa.py', '--app', str(app),
+                                           '--output', str(output), '--base-ref', 'previous']), \
+                 patch('package_unsigned_ipa.check_source_versions', return_value=versions), \
+                 patch('package_unsigned_ipa.read_git_baseline', return_value=versions):
+                self.assertEqual(main(), 1)
+            self.assertFalse(output.exists())
+
     def make_app(self, root):
         app = root / "Runner.app"
         app.mkdir()
         (app / "Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "Runner"}))
+            "CFBundleIdentifier": BUNDLE_ID, "CFBundleExecutable": "Runner",
+            "CFBundleShortVersionString": "1.0.3", "CFBundleVersion": "4"}))
         (app / "Runner").write_bytes(b"fake-binary")
         (app / "Frameworks").mkdir()
         (app / "Frameworks" / "Real.framework").mkdir()
@@ -47,6 +63,18 @@ class UnsignedIpaTests(unittest.TestCase):
             (app / "_CodeSignature").mkdir()
             with self.assertRaises(ValueError):
                 validate_app(app)
+
+    def test_release_rejects_stale_compiled_version_before_creating_ipa(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = self.make_app(root)
+            output = root / "release.ipa"
+            with self.assertRaisesRegex(ValueError, "version does not match"):
+                package(app, output, {"version": "1.0.4", "build": 5})
+            self.assertFalse(output.exists())
+            self.assertEqual(package(app, output, {"version": "1.0.3", "build": 4}), BUNDLE_ID)
+            with self.assertRaisesRegex(ValueError, "version does not match"):
+                verify_archive(output, {"version": "1.0.3", "build": 5})
 
     def test_missing_executable_and_no_overwrite(self):
         with TemporaryDirectory() as temp:

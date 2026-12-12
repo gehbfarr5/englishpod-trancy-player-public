@@ -7,7 +7,7 @@
 -->
 <wxs src="/wxs/highlight.wxs" module="hl" />
 <view class="sbox sbox--{{stageKind}} {{hl.boxVisible(boxGroupId, collapsedIds) ? 'is-open' : ''}}">
-  <view class="sbox__head m3-tactile-985" hover-class="m3-press-985" hover-start-time="0" hover-stay-time="150" bindtap="onToggle">
+  <view class="sbox__head" hover-class="none" bindtap="onToggle">
     <text class="sbox__badge">{{badgeText}}</text>
     <text class="sbox__sub">{{subText}}</text>
     <view class="sbox__chevron {{hl.boxVisible(boxGroupId, collapsedIds) ? '' : 'is-collapsed'}}">

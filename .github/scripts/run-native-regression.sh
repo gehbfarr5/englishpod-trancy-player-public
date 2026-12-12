@@ -15,6 +15,7 @@ import sys
 
 process = subprocess.Popen([
     'flutter', 'drive', '--no-pub', '--driver=test_driver/native_regression.dart',
+    '--dart-define=EP_NATIVE_SYNTHETIC_WAV=true',
     '--target=integration_test/native_regression_test.dart', '-d', os.environ['NATIVE_DEVICE'],
 ], start_new_session=True)
 try:

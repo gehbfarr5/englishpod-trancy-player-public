@@ -95,6 +95,7 @@ func NewServer(cfg config.Config, st *store.Store, lim *ratelimit.Limiter, now f
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.HandleFunc("POST /api/sync/v1/pair/create", s.handlePairCreate)
 	mux.HandleFunc("GET /api/sync/v1/pair/status", s.handlePairStatus)
+	mux.HandleFunc("POST /api/sync/v1/pair/inspect", s.handlePairInspect)
 	mux.HandleFunc("POST /api/sync/v1/pair/claim", s.handlePairClaim)
 	mux.HandleFunc("POST /api/sync/v1/sync", s.handleBidirectionalSync)
 	mux.HandleFunc("POST /api/sync/v1/sync/push", s.handleSyncPush)
@@ -164,6 +165,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeviceName string `json:"deviceName"`
 		Platform   string `json:"platform"`
+		AttemptKey string `json:"attemptKey"`
 	}
 	if len(strings.TrimSpace(string(body))) > 0 {
 		if err := json.Unmarshal(body, &req); err != nil {
@@ -186,7 +188,7 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 		platform = existing.Platform
 	}
 
-	res, err := s.store.CreatePairingTicket(r.Context(), existing, req.DeviceName, platform, s.cfg.PairTTL)
+	res, err := s.store.CreatePairingTicket(r.Context(), existing, req.DeviceName, platform, s.cfg.PairTTL, req.AttemptKey)
 	if err != nil {
 		s.writeStoreError(w, r, err)
 		return
@@ -283,9 +285,11 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Code       string `json:"code"`
-		DeviceName string `json:"deviceName"`
-		Platform   string `json:"platform"`
+		Code         string `json:"code"`
+		Confirmation string `json:"confirmation"`
+		AttemptKey   string `json:"attemptKey"`
+		DeviceName   string `json:"deviceName"`
+		Platform     string `json:"platform"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.limiter.RecordClaimFailure(subject)
@@ -304,16 +308,12 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var existingCaller *store.AuthenticatedDevice
-	if rawAuth := strings.TrimSpace(r.Header.Get("Authorization")); rawAuth != "" {
-		if token, ok := parseBearerToken(rawAuth); ok {
-			if dev, authErr := s.store.AuthenticateDevice(r.Context(), token); authErr == nil {
-				existingCaller = dev
-			}
-		}
+	existingCaller, ok := s.optionalPairCaller(w, r)
+	if !ok {
+		return
 	}
 
-	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup)
+	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup, req.Confirmation, req.AttemptKey)
 	if err != nil {
 		if errors.Is(err, store.ErrCodeNotFound) || errors.Is(err, store.ErrCodeExpired) || errors.Is(err, store.ErrCodeUsed) {
 			s.limiter.RecordClaimFailure(subject)
@@ -324,23 +324,35 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 
 	s.limiter.RecordClaimSuccess(subject)
 
-	// Notify waiting pair/status listeners and online peers immediately.
-	s.broker.Publish(res.GroupID, realtime.Event{
-		Type:           "pair_consumed",
-		ServerSeq:      res.ServerSeq,
-		SourceDeviceID: res.DeviceID,
-		Code:           code,
-		Payload: map[string]any{
-			"deviceId": res.DeviceID,
-			"merged":   res.Merged,
-		},
-	})
-	if res.Merged {
+	// Notify waiting listeners only on the original committed claim.
+	if !res.Replayed {
 		s.broker.Publish(res.GroupID, realtime.Event{
-			Type:           "progress_updated",
+			Type:           "pair_consumed",
 			ServerSeq:      res.ServerSeq,
 			SourceDeviceID: res.DeviceID,
+			Code:           code,
+			Payload: map[string]any{
+				"deviceId": res.DeviceID,
+				"merged":   res.Merged,
+			},
 		})
+		s.broker.Publish(res.GroupID, realtime.Event{
+			Type: "devices_changed", SourceDeviceID: res.DeviceID,
+			Payload: map[string]any{"action": "joined", "deviceId": res.DeviceID},
+		})
+		if res.Merged {
+			s.broker.Publish(res.GroupID, realtime.Event{
+				Type:           "progress_updated",
+				ServerSeq:      res.ServerSeq,
+				SourceDeviceID: res.DeviceID,
+			})
+			if existingCaller != nil && existingCaller.GroupID != res.GroupID {
+				s.broker.Publish(existingCaller.GroupID, realtime.Event{
+					Type: "group_changed", SourceDeviceID: res.DeviceID,
+					Payload: map[string]any{"groupId": res.GroupID},
+				})
+			}
+		}
 	}
 
 	s.writeJSON(w, r, http.StatusOK, struct {
@@ -486,6 +498,17 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var sinceDevicesRev int64
+	hasDevicesRev := false
+	if raw := strings.TrimSpace(r.URL.Query().Get("since_devices_rev")); raw != "" {
+		var parseErr error
+		sinceDevicesRev, parseErr = strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || sinceDevicesRev < 0 {
+			s.writeError(w, r, http.StatusBadRequest, "INVALID_QUERY", "since_devices_rev must be a non-negative integer", 0)
+			return
+		}
+		hasDevicesRev = true
+	}
 
 	res, err := s.store.PullWithOptions(r.Context(), dev, sinceSeq, limit)
 	if err != nil {
@@ -493,16 +516,23 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optional long-poll: hold request until a newer server_seq arrives or wait elapses.
-	if waitDur > 0 && sinceSeq >= res.ServerSeq {
+	// New clients can wait for membership changes as well as progress. The
+	// revision parameter is optional, preserving existing clients' requests.
+	sinceGroupID := strings.TrimSpace(r.URL.Query().Get("since_group_id"))
+	upToDate := func() bool {
+		return sinceSeq >= res.ServerSeq && (!hasDevicesRev || sinceDevicesRev == res.DevicesRev) && (sinceGroupID == "" || sinceGroupID == res.GroupID)
+	}
+	if waitDur > 0 && upToDate() {
 		s.extendWriteDeadline(w, waitDur+10*time.Second)
 		ch, unsub := s.broker.Subscribe(dev.GroupID, dev.DeviceID)
 		defer unsub()
 
-		if res2, err2 := s.store.PullWithOptions(r.Context(), dev, sinceSeq, limit); err2 == nil {
-			res = res2
+		res, err = s.store.PullWithOptions(r.Context(), dev, sinceSeq, limit)
+		if err != nil {
+			s.writeStoreError(w, r, err)
+			return
 		}
-		if sinceSeq >= res.ServerSeq {
+		if upToDate() {
 			timer := time.NewTimer(waitDur)
 			defer timer.Stop()
 
@@ -514,13 +544,19 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 				case <-timer.C:
 					break waitLoop
 				case ev := <-ch:
-					if ev.Type == "progress_updated" && ev.ServerSeq > sinceSeq {
-						if res2, err2 := s.store.PullWithOptions(r.Context(), dev, sinceSeq, limit); err2 == nil {
-							res = res2
-						}
+					if (ev.Type == "progress_updated" && ev.ServerSeq > sinceSeq) || ev.Type == "devices_changed" || ev.Type == "pair_consumed" || ev.Type == "group_changed" {
 						break waitLoop
 					}
 				}
+			}
+			dev, ok = s.authenticateRequest(w, r)
+			if !ok {
+				return
+			}
+			res, err = s.store.PullWithOptions(r.Context(), dev, sinceSeq, limit)
+			if err != nil {
+				s.writeStoreError(w, r, err)
+				return
 			}
 		}
 	}
@@ -897,6 +933,16 @@ func (s *Server) writeStoreError(w http.ResponseWriter, r *http.Request, err err
 		s.writeError(w, r, http.StatusNotFound, "CODE_NOT_FOUND", "pairing code not found", 0)
 	case errors.Is(err, store.ErrCodeUsed):
 		s.writeError(w, r, http.StatusConflict, "CODE_USED", "pairing code has already been used", 0)
+	case errors.Is(err, store.ErrInvalidPairAttempt):
+		s.writeError(w, r, http.StatusBadRequest, "INVALID_PAIR_ATTEMPT", "invalid pairing attempt proof", 0)
+	case errors.Is(err, store.ErrPairAttemptMismatch):
+		s.writeError(w, r, http.StatusConflict, "PAIR_ATTEMPT_MISMATCH", "pairing attempt does not match original request", 0)
+	case errors.Is(err, store.ErrPairAttemptExpired):
+		s.writeError(w, r, http.StatusGone, "PAIR_ATTEMPT_EXPIRED", "pairing attempt recovery expired", 0)
+	case errors.Is(err, store.ErrPairAttemptChanged):
+		s.writeError(w, r, http.StatusConflict, "PAIR_ATTEMPT_CHANGED", "pairing membership changed", 0)
+	case errors.Is(err, store.ErrMergeConfirmationRequired):
+		s.writeError(w, r, http.StatusConflict, "MERGE_CONFIRMATION_REQUIRED", "inspect pairing code and confirm current device membership", 0)
 	case errors.Is(err, store.ErrGroupFull):
 		s.writeError(w, r, http.StatusConflict, "GROUP_FULL", "sync group has reached the maximum of 10 active devices", 0)
 	case errors.Is(err, store.ErrCodeExpired):

@@ -135,10 +135,10 @@ func TestV2Full335PushBidirectionalSyncGzipAndETag304(t *testing.T) {
 		t.Fatalf("open gzip response: %v", err)
 	}
 	var syncBody struct {
-		GroupID         string `json:"groupId"`
-		ServerSeq       int64  `json:"serverSeq"`
+		GroupID         string   `json:"groupId"`
+		ServerSeq       int64    `json:"serverSeq"`
 		AcceptedLessons []string `json:"acceptedLessons"`
-		Lessons         []any  `json:"lessons"`
+		Lessons         []any    `json:"lessons"`
 	}
 	if err := json.NewDecoder(gzr).Decode(&syncBody); err != nil {
 		t.Fatalf("decode gzip sync response: %v", err)
@@ -308,5 +308,103 @@ func TestV2RealtimeSSELongPollAndHandoff(t *testing.T) {
 	_ = getHoResp.Body.Close()
 	if hoOut.Handoff.LessonID != "0042" || hoOut.Handoff.PositionMs != 98765 || !hoOut.Handoff.IsPlaying {
 		t.Fatalf("unexpected handoff payload: %+v", hoOut.Handoff)
+	}
+}
+
+func TestLongPollWakesForDeviceChangesWithoutProgress(t *testing.T) {
+	_, _, ts := newFileBackedTestServer(t)
+	created, err := http.Post(ts.URL+"/api/sync/v1/pair/create", "application/json",
+		strings.NewReader(`{"deviceName":"iPhone","platform":"ios"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first struct {
+		Token string `json:"deviceToken"`
+		Code  string `json:"code"`
+	}
+	if err := json.NewDecoder(created.Body).Decode(&first); err != nil {
+		t.Fatal(err)
+	}
+	_ = created.Body.Close()
+	joined, err := http.Post(ts.URL+"/api/sync/v1/pair/claim", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"code":%q,"deviceName":"Android","platform":"android"}`, first.Code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second struct {
+		Token string `json:"deviceToken"`
+	}
+	if err := json.NewDecoder(joined.Body).Decode(&second); err != nil {
+		t.Fatal(err)
+	}
+	_ = joined.Body.Close()
+
+	read := func(url string) (*http.Response, error) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Header.Set("Authorization", "Bearer "+second.Token)
+		return http.DefaultClient.Do(req)
+	}
+	initial, err := read(ts.URL + "/api/sync/v1/sync/pull?since_seq=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before struct {
+		Seq int64 `json:"serverSeq"`
+		Rev int64 `json:"devicesRev"`
+	}
+	if err := json.NewDecoder(initial.Body).Decode(&before); err != nil {
+		t.Fatal(err)
+	}
+	_ = initial.Body.Close()
+	if before.Rev == 0 {
+		t.Fatal("expected an initialized devices revision")
+	}
+
+	done := make(chan int64, 1)
+	go func() {
+		resp, err := read(fmt.Sprintf("%s/api/sync/v1/sync/pull?since_seq=%d&since_devices_rev=%d&wait=3", ts.URL, before.Seq, before.Rev))
+		if err != nil {
+			done <- -1
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var result struct {
+			Rev int64 `json:"devicesRev"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&result) != nil {
+			done <- -1
+			return
+		}
+		done <- result.Rev
+	}()
+	time.Sleep(100 * time.Millisecond)
+	rename, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/sync/v1/devices/me", strings.NewReader(`{"deviceName":"iPhone updated"}`))
+	rename.Header.Set("Authorization", "Bearer "+first.Token)
+	rename.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(rename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename status = %d", resp.StatusCode)
+	}
+	select {
+	case rev := <-done:
+		if rev <= before.Rev {
+			t.Fatalf("expected revision greater than %d, got %d", before.Rev, rev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("device change did not wake long-poll")
+	}
+	// A client that missed an event catches up immediately with its old revision.
+	start := time.Now()
+	stale, err := read(fmt.Sprintf("%s/api/sync/v1/sync/pull?since_seq=%d&since_devices_rev=%d&wait=3", ts.URL, before.Seq, before.Rev))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = stale.Body.Close()
+	if time.Since(start) > time.Second {
+		t.Fatal("stale device revision waited for timeout")
 	}
 }

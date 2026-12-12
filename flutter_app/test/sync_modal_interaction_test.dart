@@ -1,0 +1,659 @@
+import 'dart:async';
+
+import 'package:englishpod_trancy/main.dart';
+import 'package:englishpod_trancy/services/sync/sync_engine.dart';
+import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
+import 'package:englishpod_trancy/services/sync/sync_models.dart';
+import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
+import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
+import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
+import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
+import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'sync_engine_test.dart' show FakeSyncApiClient;
+import 'tesla_contract_test.dart' show make;
+
+Finder capsuleLabel(String text) => find.byWidgetPredicate(
+    (widget) => widget is StaggeredCapsuleLabel && widget.label == text);
+
+Future<SyncEngine> openSync(
+  WidgetTester tester, {
+  Size size = const Size(440, 744),
+  String platform = 'harmonyos',
+  SyncApiClient? api,
+  QrScannerCallback? scanner,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final player = make();
+  final engine = SyncEngine(
+    apiClient: api ?? FakeSyncApiClient(),
+    kvStore: InMemorySyncKeyValueStore(),
+    bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+    baseUrl: 'https://sync.example.test/api/sync/v1',
+    platform: platform,
+    defaultDeviceName: 'Test device',
+    pollInterval: const Duration(days: 1),
+    heartbeatInterval: const Duration(days: 1),
+  );
+  await engine.initialize();
+  await tester.pumpWidget(MaterialApp(
+      home: ImmersivePlayerScreen(
+    webPlayer: player,
+    initialPreference: AppThemePreference.dark,
+    syncEngine: engine,
+    qrScanner: scanner ?? (_) async => null,
+  )));
+  await tester.pump(const Duration(seconds: 3));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
+  await pumpSheet(tester);
+  return engine;
+}
+
+class _DelayedApi extends FakeSyncApiClient {
+  final gate = Completer<void>();
+  @override
+  Future<SyncClaimResult> claimPairingTicket({String? bearerToken, required String code,
+      required String deviceName, required String platform}) async {
+    await gate.future;
+    return super.claimPairingTicket(bearerToken: bearerToken, code: code,
+      deviceName: deviceName, platform: platform);
+  }
+}
+
+class _MergeApi extends FakeSyncApiClient implements SyncPairingConsentApi {
+  int inspectCalls = 0;
+  @override
+  Future<SyncPairInspection> inspectPairingCode({String? bearerToken, required String code}) async {
+    inspectCalls++;
+    return const SyncPairInspection(kind: SyncPairKind.mergeRequired, expiresAtMs: 1795400300000, confirmation: 'consent');
+  }
+  @override
+  Future<SyncPairingTicket> createRecoverablePairingTicket({String? bearerToken, required String deviceName, required String platform, String? attemptKey}) =>
+      createPairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({String? bearerToken, required String code,
+      required String deviceName, required String platform, String? confirmation, String? attemptKey}) {
+    if (confirmation != 'consent' || attemptKey == null) throw StateError('Missing merge consent');
+    return claimPairingTicket(bearerToken: bearerToken, code: code, deviceName: deviceName, platform: platform);
+  }
+}
+
+Future<void> pumpSheet(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 650));
+  await tester.pump();
+}
+
+Future<void> systemBack(WidgetTester tester) async {
+  final result = tester.binding.handlePopRoute();
+  await pumpSheet(tester);
+  await result;
+}
+
+void main() {
+  testWidgets('a revoked device can enter a code and pair again', (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
+    await engine.generatePairingCode();
+    api.nextError = const SyncApiException(statusCode: 401, code: 'DEVICE_REVOKED', message: 'revoked');
+    await engine.syncNow(forcePull: true);
+    expect(engine.status, SyncStatus.revoked);
+    expect(engine.isLinked, isFalse);
+    api.nextError = null;
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(engine.status, SyncStatus.unlinked);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    expect(tester.widget<TextField>(field).readOnly, isFalse);
+    await tester.enterText(field, 'K7M9P2XR');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('scanner fills the code while connecting then opens devices directly', (tester) async {
+    final api = _DelayedApi();
+    final engine = await openSync(tester, api: api,
+      scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field'))).controller!.text.replaceAll('-', ''), 'K7M9P2XR');
+    expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
+    expect(capsuleLabel('Connecting…'), findsOneWidget);
+    api.gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Devices (2)'), findsOneWidget);
+    expect(find.text('Connected · Done'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('invalid code clears all on delete, while HTTP failure deletes one character', (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final field=find.byKey(const ValueKey('sync_code_text_field'));
+    final firstCell = find.byKey(const ValueKey('sync_code_opacity_0'));
+    await tester.enterText(field, 'K7M9P2XR');
+    await tester.pump();
+    final settledCell = tester.getCenter(firstCell);
+    final inputBounds = tester.getRect(field);
+    api.nextError=const SyncApiException(statusCode:404,code:'CODE_NOT_FOUND',message:'invalid');
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:35));
+    expect(tester.getCenter(firstCell).dx, greaterThan(settledCell.dx + 1));
+    expect(tester.getRect(field), inputBounds, reason: 'shake the boxes without moving the focused input');
+    await tester.pump(const Duration(milliseconds:350));
+    expect(capsuleLabel('Invalid pairing code'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    await tester.enterText(field, 'K7M9P2XR');
+    await tester.pump();
+    api.nextError=const SyncApiException(statusCode:404,code:'HTTP_404',message:'request failed');
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    expect(capsuleLabel('Sync request failed (404)'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text.replaceAll('-', ''), 'K7M9P2X');
+    await tester.enterText(field, 'K7M9P2XR');
+    await tester.pump();
+    api.nextError=const SyncApiException(statusCode:410,code:'CODE_USED',message:'used');
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds:350));
+    expect(capsuleLabel('Code already used'), findsOneWidget);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('Harmony connection animates the entered characters and uses the player loader', (tester) async {
+    final api = _DelayedApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
+    final first = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_0'))).opacity;
+    final later = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_3'))).opacity;
+    expect(first, isNot(equals(later)));
+    api.gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Connected · Done'), findsNothing);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('peer removal confirms in the row before folding and closing the gap',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(
+        find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await pumpSheet(tester);
+
+    api.serverDevices = [
+      ...engine.devices,
+      SyncDeviceSummary(
+        deviceId: 'dev-c',
+        deviceName: 'Pixel 9',
+        platform: 'android',
+        createdAtMs: api.serverTimeMs - 30000,
+        lastSeenAtMs: api.serverTimeMs - 20000,
+        isCurrent: false,
+      ),
+    ];
+    await engine.refreshDevices();
+    await tester.pumpAndSettle();
+
+    final peerAction = find.byKey(const ValueKey('sync_revoke_dev-a'));
+    final selfAction = find.byKey(const ValueKey('sync_leave_group_btn'));
+    final sibling = find.text('Pixel 9');
+    final departing = find.byWidgetPredicate((widget) =>
+        widget is DeviceRowMotion &&
+        widget.key == const ValueKey('dev-a') &&
+        widget.onFolded != null);
+    final peerRow = find.byKey(const ValueKey('dev-a'));
+    final confirm = find.byKey(const ValueKey('sync_confirm_revoke_btn'));
+    final cancel = find.byKey(const ValueKey('sync_cancel_revoke_btn'));
+    final siblingTop = tester.getTopLeft(sibling).dy;
+    final rowHeight = tester.getSize(peerRow).height;
+    final trashCenter = tester.getCenter(peerAction);
+    DeviceTrashIcon trashIn(Finder container) => tester.widget<DeviceTrashIcon>(
+        find.descendant(of: container, matching: find.byType(DeviceTrashIcon)));
+
+    expect(trashIn(peerAction).lidProgress, 0);
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(find.text('Devices (3)'), findsOneWidget);
+
+    await tester.tap(peerAction);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.revokeCalls, 0);
+    expect(trashIn(peerRow).lidProgress, greaterThan(0));
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    await tester.pumpAndSettle();
+    expect(trashIn(confirm).semanticLabel, 'Confirm removal');
+    expect(trashIn(confirm).lidProgress, closeTo(1, .01));
+    expect(find.byType(AlertDialog), findsNothing);
+    final cancelCenter = tester.getCenter(cancel);
+    final confirmCenter = tester.getCenter(confirm);
+    expect(cancelCenter.dy, closeTo(confirmCenter.dy, 1));
+    expect(cancelCenter.dx, lessThan(confirmCenter.dx));
+    expect(confirmCenter.dx, closeTo(trashCenter.dx, 1));
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+
+    await tester.tap(selfAction);
+    await tester.pumpAndSettle();
+    expect(api.revokeCalls, 0);
+    expect(confirm, findsOneWidget);
+    expect(trashIn(confirm).semanticLabel, 'Confirm disconnect');
+    expect(trashIn(confirm).lidProgress, closeTo(1, .01));
+    expect(trashIn(peerAction).lidProgress, 0);
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+
+    await tester.tap(cancel);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final closingLid = trashIn(find.byKey(const ValueKey('dev-b'))).lidProgress;
+    expect(closingLid, allOf(greaterThan(0), lessThan(1)));
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    await tester.pumpAndSettle();
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(confirm, findsNothing);
+    expect(api.revokeCalls, 0);
+
+    await tester.tap(peerAction);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(trashIn(peerRow).lidProgress, allOf(greaterThan(0), lessThan(1)));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(api.revokeCalls, 1);
+    expect(departing, findsOneWidget);
+    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(find.text('Devices (3)'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Device removed.'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+    expect(departing, findsNothing);
+    expect(find.text('iPhone 17'), findsNothing);
+    expect(find.text('Remove iPhone 17?'), findsNothing);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(find.text('Device removed.'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('scanner permission failure is shown in Connect without a nested dialog', (tester) async {
+    final engine = await openSync(tester,
+      scanner: (_) async => throw const SyncQrScanException('Camera access denied'));
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: find.byKey(const ValueKey('sync_submit_claim_btn')),
+        matching: capsuleLabel('Camera access denied')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('merge confirmation stays in the sheet and cancel preserves the code', (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    await tester.enterText(input, 'K7M9P2XR');
+    await tester.pump();
+    final bounds = tester.getRect(surface);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('sync_merge_confirmation')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.getRect(surface), bounds);
+    expect(api.claimCalls, 0);
+    await systemBack(tester);
+    expect(find.byKey(const ValueKey('sync_merge_confirmation')), findsNothing);
+    expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+    expect(api.claimCalls, 0);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.claimCalls, 1);
+    expect(find.text('Connected · Done'), findsNothing);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('a missing inspect route reports service unavailability and retains the pairing code', (tester) async {
+    final calls = <String>[];
+    final api = HttpSyncApiClient(
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      client: MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        return http.Response('404 page not found\n', 404);
+      }),
+    );
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final button = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    await tester.enterText(input, 'K7M9P2XR');
+    await tester.pump();
+    final bounds = tester.getRect(input);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: button, matching: capsuleLabel('Pairing temporarily unavailable')), findsOneWidget);
+    expect(capsuleLabel('Invalid pairing code'), findsNothing);
+    expect(calls, ['POST /api/sync/v1/pair/inspect']);
+    expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+    expect(tester.getRect(input), bounds);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('unknown connection checks the original attempt without another inspection', (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.pump();
+    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: connect, matching: capsuleLabel('Connection unknown · Check')), findsOneWidget);
+    expect(api.inspectCalls, 1);
+    expect(api.claimCalls, 1);
+    api.nextError = null;
+    await tester.tap(connect);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(api.inspectCalls, 1, reason: 'recovery must reuse the existing attempt');
+    expect(api.claimCalls, 2);
+    expect(find.text('Connected · Done'), findsNothing);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'system back returns from both pairing pages while the scrim closes the sheet',
+      (tester) async {
+    final engine = await openSync(tester);
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final home = find.byKey(const ValueKey('sync_generate_code_btn'));
+    await tester.tap(home);
+    await pumpSheet(tester);
+    expect(find.text('Pairing code'), findsOneWidget);
+    await systemBack(tester);
+    expect(surface, findsOneWidget);
+    expect(home, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    await systemBack(tester);
+    expect(surface, findsOneWidget);
+    expect(home, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tapAt(const Offset(12, 40));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('Connect and clipboard feedback use matching transitions',
+      (tester) async {
+    final engine = await openSync(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final keys = [
+      const ValueKey('sync_modal_surface'),
+      const ValueKey('sync_code_text_field'),
+      const ValueKey('sync_paste_code_btn'),
+      const ValueKey('sync_code_keypad'),
+      const ValueKey('sync_submit_claim_btn'),
+    ];
+    final before = [for (final key in keys) tester.getRect(find.byKey(key))];
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': ''};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+    final connectLabel = capsuleLabel('Connect');
+    final errorLabel = capsuleLabel('Clipboard is empty');
+    double visibilityOf(Finder label) =>
+        tester.widget<StaggeredCapsuleLabel>(label).visibility!.value;
+
+    void expectControlsInPlace() {
+      for (var i = 0; i < keys.length; i++) {
+        expect(tester.getRect(find.byKey(keys[i])), before[i],
+            reason: 'feedback must not move ${keys[i]}');
+      }
+    }
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final entering = visibilityOf(errorLabel);
+    final exiting = visibilityOf(connectLabel);
+    expect(entering, allOf(greaterThan(0), lessThan(1)));
+    expect(exiting, allOf(greaterThan(0), lessThan(1)));
+    expectControlsInPlace();
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(visibilityOf(connectLabel), closeTo(entering, .001));
+    expect(visibilityOf(errorLabel), closeTo(exiting, .001));
+    expectControlsInPlace();
+    await tester.pump(const Duration(milliseconds: 270));
+    expect(errorLabel, findsNothing);
+    expect(connectLabel, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('invalid clipboard and typed characters use the connect feedback without moving controls', (tester) async {
+    final engine = await openSync(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+    final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
+    final bounds = [tester.getRect(input), tester.getRect(paste), tester.getRect(connect)];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': 'INVALID-000'};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(paste);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.descendant(of: connect, matching: capsuleLabel('Invalid pairing code')), findsOneWidget);
+    expect(tester.getRect(input), bounds[0]);
+    expect(tester.getRect(paste), bounds[1]);
+    expect(tester.getRect(connect), bounds[2]);
+    await tester.enterText(input, 'K0');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.widget<TextField>(input).controller!.text, 'K');
+    expect(find.descendant(of: connect, matching: capsuleLabel('Invalid pairing code')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('entry content shares a center and predictable spacing',
+      (tester) async {
+    final engine = await openSync(tester);
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final title =
+        find.descendant(of: surface, matching: find.text('Progress Sync'));
+    final summary =
+        find.descendant(of: surface, matching: find.textContaining(' Done'));
+    expect(
+        tester.getTopLeft(title).dx, closeTo(tester.getTopLeft(summary).dx, 1));
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final hint = find.text('Find it on your other device.');
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+    final keypad = find.byKey(const ValueKey('sync_code_keypad'));
+    final center = tester.getCenter(input).dx;
+    for (final finder in [hint, paste, keypad]) {
+      expect(tester.getCenter(finder).dx, closeTo(center, 1));
+    }
+    expect(tester.getTopLeft(input).dy - tester.getBottomLeft(hint).dy,
+        closeTo(10, 1));
+    expect(tester.getTopLeft(paste).dy - tester.getBottomLeft(input).dy,
+        closeTo(8, 1));
+    expect(tester.getTopLeft(keypad).dy - tester.getBottomLeft(paste).dy,
+        closeTo(12, 1));
+    final scan = tester
+        .widget<TextButton>(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    expect(scan.style!.overlayColor!.resolve({WidgetState.pressed}),
+        Colors.transparent);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('downward drags dismiss from the QR and keypad content areas',
+      (tester) async {
+    final engine = await openSync(tester);
+    final pill = find.byKey(const ValueKey('top_right_progress_sync_pill'));
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final qr = find.byKey(const ValueKey('sync_pairing_qr_widget'));
+    expect(qr, findsOneWidget);
+    await tester.dragFrom(tester.getCenter(qr), const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    await tester.tap(pill);
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.dragFrom(
+        tester.getCenter(find.byKey(const ValueKey('sync_key_2'))),
+        const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'small sheets still scroll upward and ignore horizontal or short drags',
+      (tester) async {
+    final engine = await openSync(tester, size: const Size(320, 568));
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final showcase = find.byKey(const ValueKey('sync_showcase'));
+    final enter = find.byKey(const ValueKey('sync_enter_code_btn'));
+    final beforeY = tester.getTopLeft(enter).dy;
+    await tester.dragFrom(tester.getCenter(showcase), const Offset(0, -180));
+    await pumpSheet(tester);
+    expect(tester.getTopLeft(enter).dy, lessThan(beforeY));
+    await tester.dragFrom(tester.getCenter(showcase), const Offset(80, 4));
+    await pumpSheet(tester);
+    expect(surface, findsOneWidget);
+    await tester.dragFrom(
+        tester.getTopLeft(surface) + const Offset(50, 20), const Offset(0, 30));
+    await pumpSheet(tester);
+    expect(surface, findsOneWidget);
+    await tester.ensureVisible(enter);
+    await tester.tap(enter);
+    await pumpSheet(tester);
+    await tester.dragFrom(
+        tester.getCenter(find.byKey(const ValueKey('sync_key_2'))),
+        const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('web dialog preserves subview back and outside dismissal',
+      (tester) async {
+    final engine =
+        await openSync(tester, size: const Size(1180, 800), platform: 'web');
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await systemBack(tester);
+    expect(surface, findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('sync_generate_code_btn')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    await tester.tapAt(const Offset(12, 40));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+}

@@ -31,6 +31,7 @@ print(f"Targeting connected iOS device: {device_id}", flush=True)
 # Run Flutter integration test with dedicated native regression driver
 process = subprocess.Popen([
     'flutter', 'drive', '--no-pub',
+    '--dart-define=EP_NATIVE_SYNTHETIC_WAV=true',
     '--driver=test_driver/native_regression.dart',
     '--target=integration_test/native_regression_test.dart',
     '-d', device_id,

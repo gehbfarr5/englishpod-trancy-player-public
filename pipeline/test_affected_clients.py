@@ -16,6 +16,9 @@ class AffectedClientsTests(unittest.TestCase):
             {"ios": True, "android": True, "web": True, "miniprogram": False},
         )
 
+    def test_simulator_launcher_changes_trigger_native_checks(self):
+        self.assertTrue(affected_clients([".github/scripts/run-ios-simulator.py"])["ios"])
+
     def test_shared_native_fixture_change_runs_all_flutter_clients(self):
         self.assertEqual(
             affected_clients(["pipeline/prepare_native_test_assets.py"]),

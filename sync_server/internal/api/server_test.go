@@ -97,6 +97,27 @@ func decodeMap(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return out
 }
 
+func TestUnknownPairingCodeHasStructuredResponse(t *testing.T) {
+	env := newTestEnv(t, "")
+	for _, endpoint := range []string{"inspect", "claim"} {
+		t.Run(endpoint, func(t *testing.T) {
+			response := env.do(t, http.MethodPost, "/api/sync/v1/pair/"+endpoint, "", "203.0.113.10", map[string]any{
+				"code":       "K7M9P2XR",
+				"deviceName": "Test device",
+				"platform":   "harmonyos",
+			}, nil)
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("expected 404 for nonexistent code, got %d: %s", response.Code, response.Body.String())
+			}
+			data := decodeMap(t, response)
+			failure, ok := data["error"].(map[string]any)
+			if !ok || failure["code"] != "CODE_NOT_FOUND" {
+				t.Fatalf("expected structured CODE_NOT_FOUND, got %v", data["error"])
+			}
+		})
+	}
+}
+
 func TestEndToEndPairingSyncAndRevokeHTTP(t *testing.T) {
 	env := newTestEnv(t, "")
 
@@ -341,9 +362,19 @@ func TestPlanASmartGroupMergeHTTP(t *testing.T) {
 	}, nil))
 	codePad := r3["code"].(string)
 
+	// Unconfirmed legacy client must not merge. Inspect must leave the code pending.
+	unconfirmed := env.do(t, http.MethodPost, "/api/sync/v1/pair/claim", tokenH, "203.0.113.30", map[string]any{"code":codePad,"deviceName":"HUAWEI Pura X View","platform":"harmonyos"}, nil)
+	if unconfirmed.Code != http.StatusConflict { t.Fatalf("unconfirmed merge: %d %s", unconfirmed.Code, unconfirmed.Body.String()) }
+	preflight := env.do(t, http.MethodPost, "/api/sync/v1/pair/inspect", tokenH, "203.0.113.30", map[string]any{"code":codePad}, nil)
+	if preflight.Code != http.StatusOK { t.Fatalf("inspect: %d %s", preflight.Code, preflight.Body.String()) }
+	preview := decodeMap(t, preflight)
+	if preview["kind"] != "MERGE_REQUIRED" { t.Fatalf("unexpected inspect: %+v", preview) }
+	oldGroupEvents, unsubscribe := env.srv.broker.Subscribe(r1["groupId"].(string), "observer")
+	defer unsubscribe()
 	// HarmonyOS scans iPad's QR with Bearer tokenH -> smart merge into 3-device group.
 	recMerge := env.do(t, http.MethodPost, "/api/sync/v1/pair/claim", tokenH, "203.0.113.30", map[string]any{
 		"code":       codePad,
+		"confirmation": preview["confirmation"],
 		"deviceName": "HUAWEI Pura X View",
 		"platform":   "harmonyos",
 	}, nil)
@@ -357,6 +388,12 @@ func TestPlanASmartGroupMergeHTTP(t *testing.T) {
 	devices := mergeData["devices"].([]any)
 	if len(devices) != 3 {
 		t.Fatalf("expected 3 devices after merge, got %d", len(devices))
+	}
+	select {
+	case event := <-oldGroupEvents:
+		if event.Type != "group_changed" { t.Fatalf("old group event = %q", event.Type) }
+	case <-time.After(time.Second):
+		t.Fatal("old group was not notified of the merge")
 	}
 
 	// iPhone 17 still sees all 3 devices with its original token.

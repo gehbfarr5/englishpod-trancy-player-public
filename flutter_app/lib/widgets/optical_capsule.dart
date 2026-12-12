@@ -1,5 +1,22 @@
 import 'package:flutter/material.dart';
 
+/// A zero-duration AnimatedSize can invalidate layout during performLayout.
+/// In reduced motion, lay out the new label directly.
+Widget capsuleLabelSize({
+  required Duration duration,
+  required Widget child,
+  AlignmentGeometry alignment = Alignment.center,
+  Curve curve = Curves.linear,
+}) {
+  if (duration == Duration.zero) return child;
+  return AnimatedSize(
+    duration: duration,
+    alignment: alignment,
+    curve: curve,
+    child: child,
+  );
+}
+
 /// Leading/trailing adornment type inside a capsule, used to compute
 /// Apple Dynamic Island–style concentric & asymmetric optical padding.
 enum OpticalCapsuleAdornment {

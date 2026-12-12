@@ -119,7 +119,24 @@ class _HttpJsonResult {
   });
 }
 
-class HttpSyncApiClient implements SyncApiClientV2 {
+/// Pairing consent extension, independent of realtime transport capability.
+abstract class SyncPairingConsentApi {
+  Future<SyncPairingTicket> createRecoverablePairingTicket({String? bearerToken, required String deviceName, required String platform, String? attemptKey});
+  Future<SyncPairInspection> inspectPairingCode({
+    String? bearerToken,
+    required String code,
+  });
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
+    String? attemptKey,
+  });
+}
+
+class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
   final String baseUrl;
   http.Client? _client;
   final Duration timeout;
@@ -274,16 +291,17 @@ class HttpSyncApiClient implements SyncApiClientV2 {
     String? bearerToken,
     required String deviceName,
     required String platform,
+  }) => createRecoverablePairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+
+  @override
+  Future<SyncPairingTicket> createRecoverablePairingTicket({
+    String? bearerToken,
+    required String deviceName,
+    required String platform,
+    String? attemptKey,
   }) async {
-    final data = await _request(
-      'POST',
-      _endpoint('/pair/create'),
-      bearerToken: bearerToken,
-      body: {
-        'deviceName': deviceName,
-        'platform': platform,
-      },
-    );
+    final data = await _request('POST', _endpoint('/pair/create'), bearerToken: bearerToken,
+      body: {'deviceName': deviceName, 'platform': platform, if (attemptKey != null) 'attemptKey': attemptKey});
     return SyncPairingTicket.fromJson(data);
   }
 
@@ -321,11 +339,49 @@ class HttpSyncApiClient implements SyncApiClientV2 {
   }
 
   @override
+  Future<SyncPairInspection> inspectPairingCode({
+    String? bearerToken,
+    required String code,
+  }) async {
+    try {
+      final data = await _request(
+        'POST',
+        _endpoint('/pair/inspect'),
+        bearerToken: bearerToken,
+        body: {'code': code},
+      );
+      return SyncPairInspection.fromJson(data);
+    } on SyncApiException catch (error) {
+      // An older server may not expose this consent route. A genuine invalid
+      // code has a structured CODE_NOT_FOUND response, also with status 404.
+      if (error.code == 'HTTP_404' || error.code == 'HTTP_405') {
+        throw SyncApiException(
+          statusCode: error.statusCode,
+          code: 'PAIRING_UNAVAILABLE',
+          message: 'Pairing temporarily unavailable',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  @override
   Future<SyncClaimResult> claimPairingTicket({
     String? bearerToken,
     required String code,
     required String deviceName,
     required String platform,
+  }) => claimInspectedPairingTicket(
+      bearerToken: bearerToken, code: code, deviceName: deviceName, platform: platform);
+
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
+    String? attemptKey,
   }) async {
     final data = await _request(
       'POST',
@@ -335,6 +391,8 @@ class HttpSyncApiClient implements SyncApiClientV2 {
         'code': code,
         'deviceName': deviceName,
         'platform': platform,
+        if (confirmation != null) 'confirmation': confirmation,
+        if (attemptKey != null) 'attemptKey': attemptKey,
       },
     );
     return SyncClaimResult.fromJson(data);

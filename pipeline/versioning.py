@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
@@ -62,6 +63,29 @@ def next_semver(version, part):
     if part == "patch":
         return f"{major}.{minor}.{patch + 1}"
     raise ValueError("unsupported semver part")
+
+
+def check_release_newer(current, baseline, platform="all"):
+    """Reject a release that reuses or rolls back a selected platform version."""
+    if platform in ("mobile", "all"):
+        actual, previous = current["mobile"], baseline["mobile"]
+        if (type(actual["build"]) is not int or type(previous["build"]) is not int
+                or actual["build"] <= previous["build"]
+                or parse_semver(actual["version"]) <= parse_semver(previous["version"])):
+            raise ValueError("mobile release version/build is not newer than the baseline")
+    if platform in ("miniprogram", "all"):
+        if parse_semver(current["miniprogram"]["version"]) <= parse_semver(baseline["miniprogram"]["version"]):
+            raise ValueError("Mini Program release version is not newer than the baseline")
+
+
+def read_git_baseline(root, ref):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", ref):
+        raise ValueError("invalid Git baseline reference")
+    result = subprocess.run(["git", "show", f"{ref}:release/versions.json"],
+                            cwd=root, check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ValueError("cannot read version manifest from Git baseline")
+    return json.loads(result.stdout)
 
 
 def bump(root, platform, part):
@@ -139,9 +163,18 @@ def main():
     run = sub.add_parser("bump")
     run.add_argument("--platform", choices=["mobile", "miniprogram"], required=True)
     run.add_argument("--part", choices=["build", "patch", "minor", "major"], required=True)
+    release = sub.add_parser("check-release")
+    release.add_argument("--base-ref", required=True, help="Git ref for the previous release baseline")
+    release.add_argument("--platform", choices=["mobile", "miniprogram", "all"], default="all")
     args = parser.parse_args()
     try:
-        data = check() if args.command == "check" else bump(ROOT, args.platform, args.part)
+        if args.command == "check":
+            data = check()
+        elif args.command == "check-release":
+            data = check()
+            check_release_newer(data, read_git_baseline(ROOT, args.base_ref), args.platform)
+        else:
+            data = bump(ROOT, args.platform, args.part)
     except (KeyError, TypeError, OSError, ValueError, json.JSONDecodeError) as exc:
         parser.exit(1, "Version validation failed: " + str(exc) + "\n")
     print("PASS: source version manifest consistent: mobile "

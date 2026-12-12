@@ -1,0 +1,48 @@
+/* Transitions.dev Panel reveal: https://transitions.dev/transitions/panel-reveal/ */
+.ep-panel-overlay {
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 350ms;
+}
+
+.ep-panel-overlay.is-visible {
+  pointer-events: auto;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.ep-panel-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 350ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.ep-panel-reveal {
+  opacity: 0;
+  transform: translate3d(0, 93.5px, 0);
+  filter: blur(2px);
+  transition: transform 350ms cubic-bezier(.22, 1, .36, 1),
+    opacity 350ms cubic-bezier(.22, 1, .36, 1),
+    filter 350ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform, opacity, filter;
+}
+
+.ep-panel-overlay.is-visible .ep-panel-reveal,
+.ep-panel-overlay.is-visible .ep-panel-scrim {
+  opacity: 1;
+  transition-duration: 400ms;
+}
+
+.ep-panel-overlay.is-visible .ep-panel-reveal {
+  transform: translate3d(0, 0, 0);
+  filter: blur(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-panel-overlay, .ep-panel-scrim, .ep-panel-reveal {
+    transition: none !important;
+  }
+}

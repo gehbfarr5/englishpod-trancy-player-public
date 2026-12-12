@@ -7,8 +7,130 @@ import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/models/lesson_models.dart';
 import 'tesla_contract_test.dart' show make, detail, FakeAudio;
 import 'package:englishpod_trancy/services/web_contract_player.dart';
+import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 
 void main() {
+  testWidgets('play, pause, loading and replay keep their content centered', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    Completer<double>? gate;
+    final player = make(factory: () => FakeAudio()..loading = gate);
+    await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
+      webPlayer: player, initialPreference: AppThemePreference.light,
+    )));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('START LISTENING').first);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'opening the player');
+    final hero = find.byKey(const ValueKey('web_audio_hero'));
+    final content = find.byKey(const ValueKey('hero_idle_content'));
+    void expectCentered(String label) {
+      expect(find.descendant(of: hero, matching: find.text(label)), findsOneWidget);
+      expect(tester.getRect(content).center.dx, closeTo(tester.getRect(hero).center.dx, 1));
+    }
+    await player.setPlaying(false);
+    await tester.pumpAndSettle();
+    expectCentered('Play');
+    expect(tester.takeException(), isNull, reason: 'play state');
+    await player.setPlaying(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.descendant(of: hero, matching: find.text('Play')), findsOneWidget,
+        reason: 'the old label should fade out instead of changing abruptly');
+    expect(find.descendant(of: hero, matching: find.text('Pause')), findsOneWidget);
+    expect(tester.getRect(content).center.dx, closeTo(tester.getRect(hero).center.dx, 1));
+    await tester.pump(const Duration(milliseconds: 100));
+    final morph = find.descendant(of: hero, matching: find.byType(EpMorphingPlayPauseIcon));
+    final animated = tester.widget<AnimatedBuilder>(find.descendant(of: morph, matching: find.byType(AnimatedBuilder)).first);
+    expect((animated.animation as Animation<double>).value, inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expectCentered('Pause');
+    expect(tester.takeException(), isNull, reason: 'pause state');
+    final gesture = await tester.startGesture(tester.getCenter(hero));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 450));
+    void expectHoldCentered() {
+      final hold = find.byKey(const ValueKey('hero_slot_hold'));
+      final icon = find.descendant(of: hold, matching: find.byKey(const ValueKey('hero_hold_icon')));
+      final text = find.descendant(of: hold, matching: find.byType(Text));
+      final rects = [tester.getRect(icon), for (final e in text.evaluate()) tester.getRect(find.byWidget(e.widget))];
+      final left = rects.map((r) => r.left).reduce((a, b) => a < b ? a : b);
+      final right = rects.map((r) => r.right).reduce((a, b) => a > b ? a : b);
+      expect((left + right) / 2, closeTo(tester.getRect(hero).center.dx, 2));
+    }
+    expectHoldCentered();
+    await tester.pump(const Duration(milliseconds: 430));
+    final holdIcon = find.byKey(const ValueKey('hero_hold_icon'));
+    final beforeComplete = tester.getCenter(holdIcon).dx;
+    await tester.pump(const Duration(milliseconds: 40));
+    expect((tester.getCenter(holdIcon).dx - beforeComplete).abs(), lessThan(3),
+        reason: 'the hold icon must not jump when the label changes to Release');
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump(const Duration(milliseconds: 450));
+    expectHoldCentered();
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    gate = Completer<double>();
+    final loading = player.switchTrack('dg');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expectCentered('Loading');
+    expect(tester.takeException(), isNull, reason: 'loading state');
+    gate.complete(100);
+    await loading;
+    await tester.pumpAndSettle();
+    player.tick(99);
+    await player.naturalEnd();
+    await tester.pumpAndSettle();
+    expectCentered('Replay');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('speed sheet ignores the top inset and scrolls on short screens', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 52, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    final player = make();
+    await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
+      webPlayer: player, initialPreference: AppThemePreference.dark,
+    )));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('START LISTENING').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Speed 1.0x'));
+    await tester.pumpAndSettle();
+    final title = find.text('Playback Speed');
+    final sheet = find.byKey(const ValueKey('playback_speed_sheet'));
+    final lastOption = find.text('1.25x · Fast Review');
+    expect(title, findsOneWidget);
+    expect(tester.getTopLeft(title).dy - tester.getTopLeft(sheet).dy, 30);
+    expect(tester.getBottomLeft(sheet).dy - tester.getBottomLeft(lastOption).dy, 63);
+    expect(tester.getTopLeft(title).dx,
+        closeTo(tester.getTopLeft(find.text('0.9x · Slightly Slower')).dx, 1));
+    expect(find.text('Close'), findsNothing);
+    tester.view.physicalSize = const Size(390, 500);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(lastOption);
+    await tester.pumpAndSettle();
+    expect(lastOption.hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(20, 80));
+    await tester.pumpAndSettle();
+    expect(find.text('Playback Speed'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   for (final dark in [true, false]) {
     testWidgets('Web controls: home-only appearance, delayed loading, cancel intent and errors (${dark ? "dark" : "paper"})', (tester) async {
       tester.view.devicePixelRatio = 1;

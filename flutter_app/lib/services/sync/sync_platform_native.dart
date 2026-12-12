@@ -15,6 +15,8 @@ bool get isHarmonyHost => false;
 
 bool get syncIsWeb => false;
 
+void notifyHarmonySyncModalVisible(bool visible) {}
+
 String detectSyncPlatform({double shortestSide = 0}) {
   if (Platform.isIOS) {
     return shortestSide >= 600 ? 'ipad' : 'ios';
@@ -32,9 +34,29 @@ String defaultSyncDeviceName(String platform) {
     case 'ipad':
       return 'iPad';
     case 'android':
-      return 'Android';
+      return 'Android device';
     default:
       return 'EnglishPod Device';
+  }
+}
+
+/// Optional host adapter: only a user-readable model, never serials or IDs.
+Future<String> resolveSyncDeviceName(String platform) async {
+  final fallback = defaultSyncDeviceName(platform);
+  try {
+    final name = await _qrScannerChannel.invokeMethod<String>('deviceDisplayName');
+    return sanitizeSyncDisplayName(name, fallback);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+Future<bool> detectSyncQrCapability() async {
+  try {
+    return await _qrScannerChannel.invokeMethod<bool>('supportsQrScan') ?? false;
+  } on MissingPluginException {
+    // A camera is not enough: the host must actually implement this channel.
+    return false;
   }
 }
 

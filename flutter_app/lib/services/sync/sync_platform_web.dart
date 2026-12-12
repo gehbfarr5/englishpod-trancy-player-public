@@ -15,11 +15,47 @@ bool get isHarmonyHost {
 
 bool get syncIsWeb => !isHarmonyHost;
 
+void notifyHarmonySyncModalVisible(bool visible) {
+  if (isHarmonyHost) {
+    // Keep modal visibility separate from playback metadata on the host bridge.
+    // ignore: avoid_print
+    print('[EP_SYNC_MODAL]${visible ? 'open' : 'closed'}');
+  }
+}
+
 String detectSyncPlatform({double shortestSide = 0}) =>
     isHarmonyHost ? 'harmonyos' : 'web';
 
-String defaultSyncDeviceName(String platform) =>
-    platform == 'harmonyos' ? '移动设备' : '网页端';
+String defaultSyncDeviceName(String platform) {
+  if (platform == 'harmonyos') {
+    try {
+      final name = Uri.base.queryParameters['epDeviceName'] ??
+          globalContext.getProperty<JSString?>('__epDeviceName'.toJS)?.toDart;
+      return harmonySyncDeviceName(name);
+    } catch (_) {
+      return 'HarmonyOS device';
+    }
+  }
+  try {
+    final nav = globalContext.getProperty<JSObject?>('navigator'.toJS);
+    final ua = nav?.getProperty<JSString?>('userAgent'.toJS)?.toDart ?? '';
+    return browserSyncDeviceName(ua);
+  } catch (_) {
+    return 'Web Browser';
+  }
+}
+
+Future<String> resolveSyncDeviceName(String platform) async => defaultSyncDeviceName(platform);
+
+Future<bool> detectSyncQrCapability() async {
+  if (!isHarmonyHost) return false;
+  try {
+    final supported = globalContext.getProperty<JSBoolean?>('__epCanScanQr'.toJS);
+    return supported?.toDart ?? true; // existing Harmony bridge remains supported
+  } catch (_) {
+    return true;
+  }
+}
 
 ValueNotifier<HostSafeInsets>? _safeInsetsNotifier;
 double _hostTopInset = 0.0;

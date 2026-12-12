@@ -356,6 +356,7 @@ func (s *Store) CreatePairingTicket(
 	deviceName string,
 	platform string,
 	ttl time.Duration,
+	attemptProof ...string,
 ) (*CreatePairResult, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -374,6 +375,11 @@ func (s *Store) CreatePairingTicket(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	proof := ""
+	if len(attemptProof)>0 { proof = attemptProof[0] }
+	attempt,err := newPairAttempt(proof,"create",existing,deviceName,platform)
+	if err != nil { return nil,err }
+	if replay,err := replayPairAttempt[CreatePairResult](ctx,tx,attempt,nowMs); err != nil || replay != nil { return replay,err }
 
 	var (
 		groupID     string
@@ -429,6 +435,15 @@ func (s *Store) CreatePairingTicket(
 		deviceID = existing.DeviceID
 	}
 
+	// Replace only this issuer's outstanding tickets in the same transaction.
+	// Keep consumed tickets intact so existing status/replay semantics are preserved.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE pairing_tickets SET expires_at_ms = ?
+		WHERE created_by = ? AND consumed_at_ms IS NULL AND expires_at_ms > ?`,
+		nowMs, deviceID, nowMs); err != nil {
+		return nil, fmt.Errorf("expire previous pairing tickets: %w", err)
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pairing_tickets (code_hash, group_id, created_by, created_at_ms, expires_at_ms)
 		VALUES (?, ?, ?, ?, ?)`,
@@ -437,11 +452,7 @@ func (s *Store) CreatePairingTicket(
 		return nil, fmt.Errorf("insert pairing_ticket: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	return &CreatePairResult{
+	result := &CreatePairResult{
 		GroupID:     groupID,
 		DeviceID:    deviceID,
 		DeviceToken: deviceToken,
@@ -449,7 +460,10 @@ func (s *Store) CreatePairingTicket(
 		DisplayCode: auth.FormatDisplayCode(code),
 		QRPayload:   auth.BuildQRPayload(code),
 		ExpiresAtMs: expiresAtMs,
-	}, nil
+	}
+	if err := savePairAttempt(ctx,tx,attempt,nowMs,deviceID,groupID,result); err != nil { return nil,err }
+	if err := tx.Commit(); err != nil { return nil,err }
+	return result,nil
 }
 
 // GetPairingStatus checks whether a group's pairing ticket is pending, consumed, or expired.
@@ -521,6 +535,7 @@ func (s *Store) ClaimPairingTicket(
 	deviceName string,
 	platform string,
 	maxDevices int,
+	confirmation ...string,
 ) (*ClaimPairResult, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -533,18 +548,28 @@ func (s *Store) ClaimPairingTicket(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	consent,proof := "",""
+	if len(confirmation)>0 { consent=confirmation[0] }
+	if len(confirmation)>1 { proof=confirmation[1] }
+	attempt,err := newPairAttempt(proof,"claim",existingCaller,normalizedCode,deviceName,platform,consent)
+	if err != nil { return nil,err }
+	if replay,err := replayPairAttempt[ClaimPairResult](ctx,tx,attempt,nowMs); err != nil || replay != nil {
+		if replay != nil { replay.Replayed = true }
+		return replay,err
+	}
 
 	var (
 		ticketGroupID string
 		expiresAtMs   int64
 		consumedAtMs  sql.NullInt64
+		issuerID string
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT group_id, expires_at_ms, consumed_at_ms
+		SELECT group_id, expires_at_ms, consumed_at_ms, created_by
 		FROM pairing_tickets
 		WHERE code_hash = ?`,
 		codeHash,
-	).Scan(&ticketGroupID, &expiresAtMs, &consumedAtMs)
+	).Scan(&ticketGroupID, &expiresAtMs, &consumedAtMs, &issuerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCodeNotFound
 	}
@@ -558,7 +583,9 @@ func (s *Store) ClaimPairingTicket(
 		return nil, ErrCodeExpired
 	}
 
-	// Re-verify existingCaller inside the write transaction; fall back to fresh join if revoked.
+	if err := validatePairIssuer(ctx, tx, ticketGroupID, issuerID); err != nil { return nil, err }
+
+	// Re-verify caller inside the transaction; never silently replace a revoked credential.
 	var caller *AuthenticatedDevice
 	if existingCaller != nil {
 		var (
@@ -569,11 +596,11 @@ func (s *Store) ClaimPairingTicket(
 			SELECT group_id, revoked_at_ms FROM sync_devices WHERE device_id = ?`,
 			existingCaller.DeviceID,
 		).Scan(&curGroupID, &revoked)
-		if err == nil && !revoked.Valid {
-			copied := *existingCaller
-			copied.GroupID = curGroupID
-			caller = &copied
-		}
+		if errors.Is(err, sql.ErrNoRows) || revoked.Valid { return nil, ErrDeviceRevoked }
+		if err != nil { return nil, err }
+		copied := *existingCaller
+		copied.GroupID = curGroupID
+		caller = &copied
 	}
 
 	// Case 1: Caller already belongs to the ticket's group -> idempotent no-op merge.
@@ -597,16 +624,13 @@ func (s *Store) ClaimPairingTicket(
 		if err != nil {
 			return nil, err
 		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
+		result := &ClaimPairResult{
+			GroupID: ticketGroupID, DeviceID: caller.DeviceID, ServerSeq: serverSeq,
+			Devices: devices, AlreadyInGroup: true,
 		}
-		return &ClaimPairResult{
-			GroupID:        ticketGroupID,
-			DeviceID:       caller.DeviceID,
-			ServerSeq:      serverSeq,
-			Devices:        devices,
-			AlreadyInGroup: true,
-		}, nil
+		if err := savePairAttempt(ctx,tx,attempt,nowMs,caller.DeviceID,ticketGroupID,result); err != nil { return nil,err }
+		if err := tx.Commit(); err != nil { return nil,err }
+		return result,nil
 	}
 
 	// Case 2: Plan A Smart Group Merge — caller belongs to another active group.
@@ -628,6 +652,12 @@ func (s *Store) ClaimPairingTicket(
 		}
 		if ticketActiveCount+callerActiveCount > maxDevices {
 			return nil, ErrGroupFull
+		}
+
+		if callerActiveCount > 1 {
+			want, err := pairConfirmation(ctx, tx, codeHash, caller.DeviceID, callerGroupID, ticketGroupID)
+			if err != nil { return nil, err }
+			if consent != want { return nil, ErrMergeConfirmationRequired }
 		}
 
 		// Load both group headers so merged server_seq strictly advances past both groups.
@@ -787,9 +817,9 @@ func (s *Store) ClaimPairingTicket(
 			return nil, err
 		}
 
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
+		result := &ClaimPairResult{GroupID:ticketGroupID,DeviceID:caller.DeviceID,ServerSeq:newSeq,Devices:devices,Merged:true}
+		if err := savePairAttempt(ctx,tx,attempt,nowMs,caller.DeviceID,ticketGroupID,result); err != nil { return nil,err }
+		if err := tx.Commit(); err != nil { return nil,err }
 
 		// Invalidate stale auth/group cache entries for the merged source group and refresh target.
 		s.invalidateAuthByGroup(callerGroupID)
@@ -804,13 +834,7 @@ func (s *Store) ClaimPairingTicket(
 		}
 		s.setGroupMeta(ticketGroupID, newSeq, winLOOut, true)
 
-		return &ClaimPairResult{
-			GroupID:   ticketGroupID,
-			DeviceID:  caller.DeviceID,
-			ServerSeq: newSeq,
-			Devices:   devices,
-			Merged:    true,
-		}, nil
+		return result,nil
 	}
 
 	// Case 3: Unlinked device joining ticketGroupID.
@@ -872,19 +896,14 @@ func (s *Store) ClaimPairingTicket(
 		return nil, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	result := &ClaimPairResult{
+		GroupID: ticketGroupID, DeviceID: newDeviceID, DeviceToken: newToken,
+		ServerSeq: serverSeq, Devices: devices,
 	}
-
+	if err := savePairAttempt(ctx,tx,attempt,nowMs,newDeviceID,ticketGroupID,result); err != nil { return nil,err }
+	if err := tx.Commit(); err != nil { return nil,err }
 	s.bumpGroupDevicesRev(ticketGroupID)
-
-	return &ClaimPairResult{
-		GroupID:     ticketGroupID,
-		DeviceID:    newDeviceID,
-		DeviceToken: newToken,
-		ServerSeq:   serverSeq,
-		Devices:     devices,
-	}, nil
+	return result,nil
 }
 
 // AuthenticateDevice verifies a bearer token using the in-memory auth cache + read-only pool,
@@ -1420,6 +1439,7 @@ func (s *Store) RevokeDevice(ctx context.Context, requester *AuthenticatedDevice
 		}
 	}
 
+	if _,err := tx.ExecContext(ctx,`UPDATE pairing_tickets SET expires_at_ms=? WHERE created_by=? AND consumed_at_ms IS NULL AND expires_at_ms>?`,nowMs,targetDeviceID,nowMs); err != nil { return err }
 	var activeCount int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sync_devices WHERE group_id = ? AND revoked_at_ms IS NULL`,
@@ -1459,6 +1479,7 @@ func (s *Store) Cleanup(ctx context.Context) (CleanupStats, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _,err := tx.ExecContext(ctx, `DELETE FROM pairing_attempts WHERE expires_at_ms < ?`, nowMs-ticketRetentionMs); err != nil { return stats,err }
 	resTickets, err := tx.ExecContext(ctx, `
 		DELETE FROM pairing_tickets WHERE expires_at_ms < ?`,
 		nowMs-ticketRetentionMs,
