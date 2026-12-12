@@ -22,7 +22,10 @@ def stage(root, output, expected_count=335):
         raise ValueError('invalid Web build')
     app = root / 'flutter_app'
     output.mkdir(parents=True)
-    for folder in ('lib', 'test', 'web', 'assets/branding'):
+    # Flutter still resolves the local plugin path for Web. No Android sources
+    # are referenced by the web entry point or copied to its runtime assets.
+    for folder in ('lib', 'test', 'web', 'assets/branding', 'assets/fonts',
+                   'packages/ep_android_qr'):
         source = app / folder
         if source.exists():
             if any(path.is_symlink() for path in source.rglob('*')):

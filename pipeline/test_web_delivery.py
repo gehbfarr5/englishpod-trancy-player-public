@@ -84,6 +84,11 @@ class WebDeliveryTests(unittest.TestCase):
         app = repo / 'flutter_app'
         (app / 'assets/lessons').mkdir(parents=True)
         (app / 'assets/audio/0001').mkdir(parents=True)
+        (app / 'assets/fonts').mkdir()
+        (app / 'assets/fonts/EpCjkFallback.ttf').write_bytes(b'font')
+        plugin = Path('packages/ep_android_qr/pubspec.yaml')
+        (app / plugin).parent.mkdir(parents=True)
+        (app / plugin).write_text('name: ep_android_qr')
         (app / 'assets/audio/0001/dg.mp3').write_bytes(b'not for frontend bundle')
         (repo / 'release').mkdir()
         (repo / 'release/web.json').write_text('{"version":"0.1.0","build":1}')
@@ -93,6 +98,8 @@ class WebDeliveryTests(unittest.TestCase):
         (app / 'assets/lessons/lesson_0001.json').write_text(json.dumps({'LessonId': '0001', 'audio': audio}))
         output = self.root / 'staged'
         stage(repo, output, expected_count=1)
+        self.assertEqual((output / plugin).read_text(), 'name: ep_android_qr')
+        self.assertEqual((output / 'assets/fonts/EpCjkFallback.ttf').read_bytes(), b'font')
         self.assertFalse((output / 'assets/audio').exists())
         self.assertFalse((output / 'assets/lessons').exists())
         self.assertNotIn('assets/audio/', (output / 'pubspec.yaml').read_text())
