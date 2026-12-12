@@ -48,6 +48,7 @@ jobs:
             runner: ubuntu-24.04
           - platform: ios-simulator
             runner: macos-15
+            flutter: '3.47.5'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
@@ -62,6 +63,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: ${{ matrix.flutter || '' }}
           cache: true
       - name: Cache Android Gradle dependencies
         if: matrix.platform == 'android-emulator'
@@ -84,7 +86,13 @@ jobs:
           # This sanitized source tree intentionally omits platform signing projects.
           # Generate disposable, unsigned wrappers only on the hosted test runner.
           flutter create --no-pub --platforms=android,ios --project-name=englishpod_trancy --org=example.com .
-          flutter pub get
+          if [ "$RUNNER_OS" = macOS ]; then
+            # The template may regenerate the lockfile. Use the IPA's versions.
+            git show HEAD:flutter_app/pubspec.lock > pubspec.lock
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
           cp pubspec.lock "$NATIVE_REPORT_DIR/pubspec.lock"
       - name: Enable Android acceleration
         if: matrix.platform == 'android-emulator'
@@ -112,7 +120,8 @@ jobs:
           python3 pipeline/select_ios_simulator.py
       - name: Run iOS Simulator checks (synthetic audio only)
         if: matrix.platform == 'ios-simulator'
-        run: bash .github/scripts/run-native-regression.sh
+        working-directory: flutter_app
+        run: python3 ../.github/scripts/run-ios-simulator.py
       - name: Finalize explicit PASS/FAIL/ERROR evidence
         if: always()
         env:

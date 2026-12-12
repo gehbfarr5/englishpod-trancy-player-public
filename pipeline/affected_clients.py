@@ -16,6 +16,7 @@ ALL_CLIENTS_ON_CHANGE = {
     "pipeline/test_affected_clients.py",
 }
 FLUTTER_SHARED_PATHS = {
+    ".github/scripts/run-ios-simulator.py",
     ".github/scripts/run-native-regression.sh",
     ".github/scripts/run-ios-device-regression.sh",
     ".github/workflows/ios-device-regression.yml",
