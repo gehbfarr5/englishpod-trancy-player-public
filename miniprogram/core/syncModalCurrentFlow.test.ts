@@ -126,6 +126,103 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       assert.equal(modal.data.errorMessage,'');
     });
     modal.resetPageMotion();
+
+    // WeChat data observers run for every field written by setData, even
+    // when the field's value did not change during a live sync refresh.
+    const scanModal=(source:'code'|'qr')=>{
+      const view:any={...definition.methods,
+        data:{...definition.data,canScan:true,visible:true,subView:source},
+        setData(patch:Record<string,unknown>,done?:()=>void){
+          Object.assign(this.data,patch);
+          if('subView' in patch)definition.observers.subView.call(this,patch.subView);
+          done?.();
+        },
+        triggerEvent(){},
+      };
+      const scans:WechatMiniprogram.ScanCodeOption[]=[];
+      (globals.wx as any).scanCode=(options:WechatMiniprogram.ScanCodeOption)=>scans.push(options);
+      return {view,scans};
+    };
+    const validQr={result:'epsync://v1/pair?c=K7M9P2XR'} as WechatMiniprogram.ScanCodeSuccessCallbackResult;
+    for(const source of ['qr','code'] as const){
+      await t.test('scan from '+source+' survives same-page snapshots and connects once',async()=>{
+        const {view,scans}=scanModal(source);
+        const submitted:string[]=[];
+        service.claimPairingCode=async(code:string)=>{
+          submitted.push(code);
+          view.applySnapshot(snapshot);
+          return true;
+        };
+        service.getSnapshot=()=>snapshot;
+        view.onScanQr();
+        definition.pageLifetimes.hide.call(view);
+        view.applySnapshot(unlinked);
+        definition.pageLifetimes.show.call(view);
+        view.onScanQr();
+        assert.equal(scans.length,1);
+        assert.deepEqual(scans[0].scanType,['qrCode']);
+        scans[0].success!(validQr);
+        assert.equal(view.data.subView,'code');
+        assert.equal(view.data.busy,true);
+        assert.equal(view.data.codeInput,'K7M9-P2XR');
+        assert.equal(view.data.codeCells.map((cell:{char:string})=>cell.char).join(''),'K7M9P2XR');
+        await new Promise(resolve=>setImmediate(resolve));
+        scans[0].success!(validQr);
+        assert.deepEqual(submitted,['K7M9P2XR']);
+        assert.equal(view.data.subView,'home');
+        assert.equal(view.data.hasLinkedPeers,true);
+        assert.equal(view.data.errorMessage,'');
+        view.handleCloseCleanup();
+      });
+
+      await t.test('invalid QR, denied access and unavailable camera use Connect from '+source,()=>{
+        for(const [reason,expected] of [
+          ['invalid','Invalid pairing QR code'],
+          ['scanCode:fail auth deny','Camera access denied'],
+          ['scanCode:fail permission denied','Camera access denied'],
+          ['scanCode:fail not supported','Camera unavailable'],
+        ]){
+          const {view,scans}=scanModal(source);
+          try{
+            view.onScanQr();
+            if(reason==='invalid')scans[0].success!({...validQr,result:'not a pairing code'});
+            else scans[0].fail!({errMsg:reason});
+            assert.equal(view.data.subView,'code');
+            assert.equal(view.data.errorMessage,'');
+            assert.equal(view.data.connectFeedback,expected);
+            assert.equal(view.data.busy,false);
+          }finally{view.handleCloseCleanup();}
+        }
+      });
+    }
+
+    await t.test('scan cancellation, navigation and closing discard late callbacks and preserve paste',()=>{
+      const {view,scans}=scanModal('code');
+      let calls=0;
+      service.claimPairingCode=async()=>{calls++;return true;};
+      const wx=globals.wx as any;
+      wx.getClipboardData=(options:any)=>options.success({data:'k7m9-p2xr'});
+      wx.hideToast=()=>{};
+      view.onPasteCode();
+      assert.equal(view.data.codeInput,'K7M9-P2XR');
+      view.onScanQr();
+      scans[0].fail!({errMsg:'scanCode:fail cancel'});
+      scans[0].success!(validQr);
+      assert.equal(view.data.codeInput,'K7M9-P2XR');
+      assert.equal(view.data.codeReady,true);
+      assert.equal(view.data.connectFeedback,'');
+      assert.equal(calls,0);
+      view.onScanQr();
+      view.onCancelSubView();
+      view.onShowCodeInput();
+      view.onScanQr();
+      scans[1].success!(validQr);
+      view.onClose();
+      scans[2].success!(validQr);
+      assert.equal(calls,0);
+      assert.equal(view.data.codeInput,'');
+      view.handleCloseCleanup();
+    });
   } finally {
     Object.assign(service,original);
     globals.Component=oldComponent;globals.wx=oldWx;

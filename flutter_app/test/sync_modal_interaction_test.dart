@@ -9,6 +9,7 @@ import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
+import 'package:englishpod_trancy/widgets/sync/sync_showcase.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -144,6 +145,31 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('Connected · Done'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('current Harmony device keeps its mark with a legacy Web record',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api,
+        scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    await pumpSheet(tester);
+    api.serverDevices = [
+      for (final device in engine.devices)
+        SyncDeviceSummary.fromJson({...device.toJson(), 'platform': 'web'}),
+    ];
+    await engine.refreshDevices();
+    await tester.pumpAndSettle();
+    final self = find.byKey(const ValueKey('sync_device_mark_dev-b'));
+    final peer = find.byKey(const ValueKey('sync_device_mark_dev-a'));
+    expect(tester.widget<SyncPlatformMark>(self).platform, 'harmonyos');
+    expect(tester.getSize(self), const Size.square(22));
+    expect(tester.widget<SyncPlatformMark>(peer).platform, 'web');
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });

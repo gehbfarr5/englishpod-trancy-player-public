@@ -1,0 +1,15 @@
+name: ep_android_qr
+description: Offline QR capture for the EnglishPod pairing channel on Android.
+publish_to: none
+version: 1.0.0
+environment:
+  sdk: ^3.5.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.englishpod.qr
+        pluginClass: PairingScannerPlugin

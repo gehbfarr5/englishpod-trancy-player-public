@@ -61,8 +61,7 @@ interface ModalRuntime {
   capsuleStartedAt?:number;
   pairFlowGeneration:number;
   pairCelebrated:boolean;
-  scanGeneration:number;
-  scanActive:boolean;
+  scan?: { source: 'qr' | 'code' };
   showcaseEpoch?:number;
   showcaseTimer?:ReturnType<typeof setTimeout>;
   showcaseElapsed?:number;
@@ -89,7 +88,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartX: null, touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false };
+    rt = { lastDrawnQrPayload: '', touchStartX: null, touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -224,14 +223,16 @@ Component({
   observers: {
     'visible, showcaseForeground, subView, hasLinkedPeers'(){this.reconcileShowcase();},
     subView(next: ModalSubView) {
-      const scan=getModalRuntime(this);scan.scanGeneration++;scan.scanActive=false;
+      // applySnapshot also writes subView when it has not changed. A sync
+      // refresh while the system scanner is open must not cancel its result.
+      const rt = getModalRuntime(this);
+      if (rt.scan && rt.scan.source !== next) rt.scan = undefined;
       if (next !== 'qr') {this.resetCopyFeedback();this.resetQrMorph();}
       if (next !== 'code') this.resetInputMorph();
       if (next !== 'home') {
         this.resetRowMotion();
         if(this.data.confirmRemovalId)this.setData({confirmRemovalId:''});
         this.resetDeviceMenu();
-        const rt = getModalRuntime(this);
         rt.manualGeneration++;
         if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
         rt.feedbackTimer = undefined;
@@ -391,7 +392,7 @@ Component({
       const rt = getModalRuntime(this);
       rt.manualGeneration++;
       rt.pairFlowGeneration++;
-      rt.scanGeneration++;rt.scanActive=false;
+      rt.scan=undefined;
       rt.mergeDecision?.(false);rt.mergeDecision=undefined;
       if(rt.codeNoticeTimer!==undefined)clearTimeout(rt.codeNoticeTimer);
       if(rt.codeClearTimer!==undefined)clearTimeout(rt.codeClearTimer);
@@ -569,7 +570,7 @@ Component({
       if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
       const rt=getModalRuntime(this);
       rt.mergeDecision?.(false);rt.mergeDecision=undefined;
-      rt.scanGeneration++;rt.scanActive=false;
+      rt.scan=undefined;
       this.resetCapsuleFlight();
       this.triggerEvent('close');
     },
@@ -642,39 +643,40 @@ Component({
     // -------------------------------------------------------------- 扫码/展码/输码
 
     onScanQr(): void {
-      const rt=getModalRuntime(this);
-      if(this.data.busy||rt.scanActive||!this.data.visible||!this.data.canScan)return;
-      const generation=++rt.scanGeneration,source=this.data.subView;
-      rt.scanActive=true;
-      const current=()=>generation===rt.scanGeneration&&this.data.visible&&this.data.subView===source&&this.data.capsuleStage!=='closing';
+      const rt = getModalRuntime(this);
+      const source = this.data.subView;
+      if (rt.scan || this.data.busy || this.data.codeClearing || !this.data.visible ||
+          !this.data.canScan || (source !== 'qr' && source !== 'code')) return;
+      const scan = rt.scan = { source };
+      const consume = () => {
+        if (rt.scan !== scan) return false;
+        rt.scan = undefined;
+        return this.data.visible && this.data.subView === source &&
+          this.data.capsuleStage !== 'closing' && !this.data.busy;
+      };
+      const feedback = (message: string, invalid = false) => {
+        if (source === 'qr') this.onShowCodeInput();
+        this.showCodeFeedback(message, invalid);
+      };
       wx.scanCode({
         onlyFromCamera: false,
         scanType: ['qrCode'],
         success: (res) => {
-          if(!current())return;
-          rt.scanActive=false;
+          if (!consume()) return;
           const code = normalizePairingCode(res.result || '');
           if (!code) {
-            this.setData({ errorMessage: 'Invalid pairing QR code.' });
+            feedback('Invalid pairing QR code', true);
             return;
           }
-          this.setPanelData({subView:'code',pageDirection:'forward',codeInput:formatCodeInput(code),
-            codeCells:buildCodeCells(code),codeReady:true,codeFocus:false,errorMessage:''},()=>{
-              void this.performPlanAClaim(code);
-            });
+          // The common claim path fills the cells and locks input in one update.
+          void this.performPlanAClaim(code);
         },
         fail: (err) => {
-          if(!current())return;
-          rt.scanActive=false;
-          const msg = typeof err?.errMsg === 'string' ? err.errMsg : '';
-          if (msg.includes('cancel')) return;
-          if (msg.includes('auth deny') || msg.includes('authorize')) {
-            if(source==='code')this.setData({errorMessage:'Camera access denied. Enter the pairing code instead.',codeFocus:true});
-            else this.onShowCodeInput(undefined,'Camera access denied. Enter the pairing code instead.');
-            return;
-          }
-          if(source==='code')this.setData({errorMessage:'Camera unavailable. Enter the pairing code instead.',codeFocus:true});
-          else this.onShowCodeInput(undefined,'Camera unavailable. Enter the pairing code instead.');
+          if (!consume()) return;
+          const message = err.errMsg || '';
+          if (/cancel/i.test(message)) return;
+          const denied = /auth(?:orize)?\s*den(?:y|ied)|authorize|permission denied|no permission/i.test(message);
+          feedback(denied ? 'Camera access denied' : 'Camera unavailable');
         },
       });
     },
@@ -777,7 +779,7 @@ Component({
       if(this.data.inputMorph)this.setData({inputMorph:false,inputTransform:'none'});
     },
 
-    onShowCodeInput(event?:WechatMiniprogram.TouchEvent,notice=''): void {
+    onShowCodeInput(): void {
       if(this.data.busy||!this.data.visible||this.data.subView==='code')return;
       this.resetInputMorph();
       const rt=getModalRuntime(this),generation=rt.inputGeneration;
@@ -786,7 +788,7 @@ Component({
         syncService.clearError();
         this.setPanelData({subView:'code',pageDirection:'forward',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
           codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,
-          codeFocus:!source,errorMessage:notice,inputMorph:Boolean(source),inputTransform:'none'},()=>{
+          codeFocus:!source,errorMessage:'',inputMorph:Boolean(source),inputTransform:'none'},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-input-target').boundingClientRect(raw=>{
             if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code')return;

@@ -10,6 +10,33 @@ void main() {
     expect(['web','ios','ipad','android','harmonyos','wechat'].map(syncPlatformIcon),
       ['web','apple','apple','android','harmonyos','miniprogram']);
   });
+  test('Harmony mark recognizes legacy host identifiers', () {
+    for (final id in ['HarmonyOS', 'hmos', 'ohos', ' harmony ']) {
+      expect(syncPlatformIcon(id), 'harmonyos');
+    }
+    expect(syncPlatformIcon('web'), 'web');
+  });
+
+  test('native QR channel distinguishes cancellation, denial and payload', () async {
+    const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'scanQrCode');
+      return 'epsync://v1/pair?c=K7M9P2XR';
+    });
+    final read = await native.invokePlatformQrScanner();
+    expect(read.status, QrScanStatus.success);
+    expect(read.payload, 'epsync://v1/pair?c=K7M9P2XR');
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    expect((await native.invokePlatformQrScanner()).status, QrScanStatus.cancelled);
+    messenger.setMockMethodCallHandler(channel,
+        (call) async => throw PlatformException(code: 'CAMERA_PERMISSION_DENIED'));
+    expect((await native.invokePlatformQrScanner()).status, QrScanStatus.permissionDenied);
+    messenger.setMockMethodCallHandler(channel, null);
+    expect((await native.invokePlatformQrScanner()).status, QrScanStatus.unavailable);
+  });
+
   test('browser identity is coarse and unknown model falls back', () {
     expect(browserSyncDeviceName('Mozilla Macintosh Safari/123'), 'Safari on Mac');
     expect(browserSyncDeviceName('Mozilla Tesla Chrome/123 Safari/123'), 'Chrome on Tesla');

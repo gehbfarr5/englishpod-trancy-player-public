@@ -40,14 +40,15 @@ class _PlatformPainter extends CustomPainter{
       c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2,2,20,20),const Radius.circular(5)),p);
       // Original HMOS mark from the Progress Sync preview, 24 × 24 viewBox.
       // M5 7v6m0-3h5m0-3v6m3 0V7l3 3 3-3v6M5 17h5m3 0q6-3 6 1
+      // Absolute coordinates keep every subpath inside the 24px viewBox.
       final hmos = Path()
-        ..moveTo(5, 7)..relativeLineTo(0, 6)
-        ..relativeMoveTo(0, -3)..relativeLineTo(5, 0)
-        ..relativeMoveTo(0, -3)..relativeLineTo(0, 6)
-        ..relativeMoveTo(3, 0)..lineTo(13, 7)
-        ..relativeLineTo(3, 3)..relativeLineTo(3, -3)..relativeLineTo(0, 6)
-        ..moveTo(5, 17)..relativeLineTo(5, 0)
-        ..relativeMoveTo(3, 0)..relativeQuadraticBezierTo(6, -3, 6, 1);
+        ..moveTo(5, 7)..lineTo(5, 13)
+        ..moveTo(5, 10)..lineTo(10, 10)
+        ..moveTo(10, 7)..lineTo(10, 13)
+        ..moveTo(13, 13)..lineTo(13, 7)
+        ..lineTo(16, 10)..lineTo(19, 7)..lineTo(19, 13)
+        ..moveTo(5, 17)..lineTo(10, 17)
+        ..moveTo(13, 17)..quadraticBezierTo(19, 14, 19, 18);
       c.drawPath(hmos, p);
     }else{
       c.drawCircle(const Offset(12,12),9,p);

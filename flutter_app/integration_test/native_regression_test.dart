@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -84,6 +85,12 @@ void main() {
       await prefs.remove('ep_last_lesson_id');
       await prefs.setString('user_theme_preference', 'dark');
       await app.main();
+      if (Platform.isAndroid) {
+        // A host with no camera may return false. A missing scanner plugin
+        // must fail this build instead of silently hiding Scan on all phones.
+        const scanner = MethodChannel('com.englishpod.trancy/qr_scanner');
+        expect(await scanner.invokeMethod<bool>('supportsQrScan'), isA<bool>());
+      }
       final card = find.byKey(const ValueKey('course_card_0001')).hitTestable();
       await until(tester, () => card.evaluate().isNotEmpty);
       expect(find.text('Native regression fixture'), findsWidgets);

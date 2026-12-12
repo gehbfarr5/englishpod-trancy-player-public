@@ -4,6 +4,9 @@ import 'dart:ui' show ImageFilter, PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+
+import '../../services/sync/pairing_clipboard.dart';
 
 import '../../services/sync/sync_engine.dart';
 import '../../services/sync/sync_models.dart';
@@ -159,6 +162,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   int _departingIndex=0;
   bool _departureStarted=false;
   int _pasteEpoch=0;
+  final _pasteAnchor = GlobalKey();
+  bool _nativePasteEnabled = false;
   bool _pasteConfirmed = false;
   Timer? _pasteFeedbackTimer;
   Timer? _pasteFillTimer;
@@ -193,6 +198,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     super.initState();
     if(widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome)_mode=_ModalViewMode.result;
     widget.engine.addListener(_onEngineChanged);
+    if (PairingClipboard.host != null) {
+      WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
+    }
     if (widget.engine.isLinked && widget.engine.isConfigured) {
       unawaited(widget.engine.refreshDevices().catchError((_) {}));
     }
@@ -200,6 +208,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   @override
   void dispose() {
+    PairingClipboard.host?.hidePaste();
     _pairFlowEpoch++;
     final decision = _mergeDecision;
     _mergeDecision = null;
@@ -432,6 +441,63 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       return;
     }
     if(!mounted||epoch!=_pasteEpoch||_mode!=_ModalViewMode.enterCode||_busy)return;
+    _fillPaste(raw, epoch);
+  }
+
+  // Observe frames produced by scrolling and sheet motion without scheduling
+  // extra frames. The system control must never float over a different page.
+  void _positionNativePaste(Duration _) {
+    if (!mounted) return;
+    final bridge = PairingClipboard.host!;
+    WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
+    final anchor = _pasteAnchor.currentContext;
+    final box = anchor?.findRenderObject();
+    final route = ModalRoute.of(context);
+    if (_mode != _ModalViewMode.enterCode || !_nativePasteEnabled ||
+        _busy || _sheetDragging || _scanActive || _pasteConfirmed ||
+        route?.isCurrent != true || route?.animation?.isCompleted != true ||
+        box is! RenderBox || !box.attached || !box.hasSize) {
+      bridge.hidePaste();
+      return;
+    }
+    final view = View.of(context);
+    final screen = view.physicalSize / view.devicePixelRatio;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    Rect visible = Offset.zero & screen;
+    final RenderObject? viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport is RenderBox && viewport.hasSize) {
+      visible = visible.intersect(viewport.localToGlobal(Offset.zero) & viewport.size);
+    }
+    if (!rect.isFinite || rect.isEmpty || !visible.contains(rect.topLeft) ||
+        !visible.contains(rect.bottomRight)) {
+      bridge.hidePaste();
+      return;
+    }
+    bridge.showPaste(Rect.fromLTWH(rect.left / screen.width, rect.top / screen.height,
+        rect.width / screen.width, rect.height / screen.height), widget.tokens.isDark,
+        _onNativePaste);
+  }
+
+  void _onNativePaste(String status, String payload) {
+    if (!mounted || _mode != _ModalViewMode.enterCode || !_nativePasteEnabled ||
+        _busy || _scanActive || ModalRoute.of(context)?.isCurrent != true) { return; }
+    final epoch = ++_pasteEpoch;
+    _pasteFillTimer?.cancel();
+    if (status == 'pasted') {
+      _fillPaste(payload, epoch);
+    } else if (status == 'invalid') {
+      setState(() { _codeInputInvalid = true; _codeErrorRevision++; });
+      _showTransientNotice('Invalid pairing code');
+    } else {
+      _showTransientNotice(switch (status) {
+        'empty' => 'Clipboard is empty',
+        'denied' => 'Clipboard access denied',
+        _ => 'Clipboard unavailable.',
+      });
+    }
+  }
+
+  void _fillPaste(String? raw, int epoch) {
     final code=raw==null?null:normalizePairingCode(raw);
     if(code==null){
       if(raw != null && raw.trim().isNotEmpty) {
@@ -661,7 +727,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if(widget.engine.isLinked&&phase!=PairFeedback.unknown&&phase!=PairFeedback.connecting&&devices.isNotEmpty)...[
         const SizedBox(height:12),
         for(final dev in devices.take(2))Padding(padding:const EdgeInsets.only(bottom:5),child:Row(children:[
-          SyncPlatformMark(dev.platform,color:t.accent),const SizedBox(width:8),
+          SyncPlatformMark(_markPlatform(dev),color:t.accent),const SizedBox(width:8),
           Expanded(child:Text(dev.deviceName,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:12))),
           if(dev.isCurrent)Text('This device',style:TextStyle(color:t.textMuted,fontSize:10)),
         ])),
@@ -1286,7 +1352,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               onCopy:()async{
                 final current=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
                 if(display==null||current==null||current.displayCode!=display.displayCode)return false;
-                await Clipboard.setData(ClipboardData(text:current.displayCode));
+                await PairingClipboard.copy(current.displayCode);
                 return mounted&&_mode==_ModalViewMode.showCode&&widget.engine.activeTicket?.code==display.code&&
                   widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
               },
@@ -1303,6 +1369,16 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   // ---------------------------------------------------------------------------
+  // Older Harmony installations may have a cached Web identity. Resolve only
+  // the current row from the host, never infer peer platforms from their names.
+  String _markPlatform(SyncDeviceSummary device) {
+    final current = device.isCurrent || (device.deviceId.isNotEmpty &&
+        device.deviceId == widget.engine.deviceId);
+    if (current && (isHarmonyHost ||
+        syncPlatformIcon(widget.engine.platform) == 'harmonyos')) { return 'harmonyos'; }
+    return device.platform;
+  }
+
   // View 3: Enter 8-Char Code (segmented boxes inspired by WeChat Input)
   // ---------------------------------------------------------------------------
   Widget _buildEnterCodeBody(SyncPaletteTokens t) {
@@ -1314,6 +1390,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final pending = phase == PairFeedback.pending;
     final disconnected = phase == PairFeedback.disconnected;
     final inputLocked = _busy || recovery || pending || disconnected;
+    final nativePaste = PairingClipboard.host != null;
+    _nativePasteEnabled = nativePaste && !inputLocked;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1426,11 +1504,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ],
           ),
         ),
-        const SizedBox(height: 8),
-        SizedBox(height: 30, child: Center(child: InkWell(
+        SizedBox(height: nativePaste ? 5 : 8),
+        SizedBox(height: nativePaste ? 36 : 30, child: Center(child:
+          nativePaste && !_pasteConfirmed
+              ? SizedBox(key: _pasteAnchor, width: 116, height: 36)
+              : InkWell(
           key: const ValueKey('sync_paste_code_btn'),
           borderRadius: BorderRadius.circular(999),
-          onTap: inputLocked ? null : _pastePairingCode,
+          onTap: inputLocked || nativePaste ? null : _pastePairingCode,
           child: Container(
             height: 30,
             width: 95,
@@ -1459,7 +1540,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             )),
           ),
         ))),
-        const SizedBox(height: 12),
+        SizedBox(height: nativePaste ? 9 : 12),
         SizedBox(height: 168, child: AnimatedSwitcher(
           duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
           child: confirming ? Center(key: const ValueKey('sync_merge_confirmation'), child: Column(
@@ -1687,8 +1768,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         ),
                         child: Center(
                           child: SyncPlatformMark(
-                            dev.platform,
-                            size: 17,
+                            _markPlatform(dev),
+                            key: ValueKey('sync_device_mark_${dev.deviceId}'),
+                            size: syncPlatformIcon(_markPlatform(dev)) == 'harmonyos' ? 22 : 17,
                             color: dev.isCurrent ? t.accent : t.textSecondary,
                           ),
                         ),

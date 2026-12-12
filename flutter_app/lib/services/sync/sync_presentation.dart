@@ -15,10 +15,10 @@ String manualSyncStatusLabel(SyncFreshness freshness, {required bool manualActiv
   SyncFreshness.unknown => manualActive ? 'Checking…' : 'Not checked yet',
 };
 
-String syncPlatformIcon(String platform) => switch (platform) {
+String syncPlatformIcon(String platform) => switch (platform.trim().toLowerCase()) {
   'ios' || 'ipad' => 'apple',
   'android' => 'android',
-  'harmonyos' => 'harmonyos',
+  'harmonyos' || 'ohos' || 'hmos' || 'harmony' => 'harmonyos',
   'wechat' => 'miniprogram',
   _ => 'web',
 };
