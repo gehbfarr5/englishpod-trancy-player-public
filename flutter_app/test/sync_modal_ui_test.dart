@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:englishpod_trancy/main.dart';
+import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
 import 'package:englishpod_trancy/services/sync/sync_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
 import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
+import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -447,22 +449,33 @@ void main() {
     api.serverDevices = engine.devices.toList();
     expect(find.byKey(const ValueKey('sync_now_btn')), findsNothing);
 
-    // The visible delete control opens an inline confirmation.
-    await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
+    final removePeer = find.byKey(const ValueKey('sync_revoke_dev-a'));
+    final confirmRemove =
+        find.byKey(const ValueKey('sync_confirm_revoke_btn'));
+    api.nextError = const SyncApiException(
+        statusCode: 503, code: 'NETWORK_ERROR', message: 'offline');
+    await tester.tap(removePeer);
     await tester.pumpAndSettle();
-    expect(api.revokeCalls,0);
-    await tester.ensureVisible(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
-    await tester.tap(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
-    await tester.pumpAndSettle();
-    expect(api.revokeCalls,0);
-    await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
-    await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
+    expect(api.revokeCalls, 0);
+    await tester.tap(confirmRemove);
     await tester.pumpAndSettle();
     expect(api.revokeCalls, 1);
+    expect(removePeer, findsOneWidget);
+    expect(find.text('Devices (2)'), findsOneWidget);
 
-    // Re-add peer to test self-menu leave group flow.
+    // With reduced motion the successful removal does not leave a folding row.
+    api.nextError = null;
+    await tester.tap(removePeer);
+    await tester.pumpAndSettle();
+    await tester.tap(confirmRemove);
+    await tester.pumpAndSettle();
+    expect(api.revokeCalls, 2);
+    expect(removePeer, findsNothing);
+    expect(find.byWidgetPredicate((widget) =>
+        widget is DeviceRowMotion && widget.onFolded != null), findsNothing);
+    expect(find.text('Device removed.'), findsNothing);
+
+    // Re-add a peer to exercise disconnecting this device.
     api.serverDevices = [
       SyncDeviceSummary(
         deviceId: 'dev-a',
@@ -486,9 +499,23 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('sync_leave_group_btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Disconnect').last);
+    expect(api.revokeCalls, 2);
+    expect(engine.isLinked, isTrue);
+    final disconnectIcon = tester.widget<DeviceTrashIcon>(
+      find.descendant(of: confirmRemove, matching: find.byType(DeviceTrashIcon)),
+    );
+    expect(disconnectIcon.semanticLabel, 'Confirm disconnect');
+    expect(disconnectIcon.lidProgress, closeTo(1, .01));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(confirmRemove);
     await tester.pumpAndSettle();
+    expect(api.revokeCalls, 3);
     expect(engine.isLinked, isFalse);
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_leave_group_btn')), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Device disconnected. Local progress is preserved.'),
+        findsNothing);
 
     engine.dispose();
   });

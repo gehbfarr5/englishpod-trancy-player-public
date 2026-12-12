@@ -1456,7 +1456,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
                     ),
         ),
         const SizedBox(width: 8),
-        AnimatedSize(
+        capsuleLabelSize(
           duration: duration,
           curve: _M3Motion.easeSmoothOut,
           alignment: Alignment.centerLeft,
@@ -9758,89 +9758,119 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     showEpBottomPanel<void>(
       context: context,
       builder: (sheetContext) {
-        return Material(color:p.surface1,
-          borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
+        return Material(
+          key: const ValueKey('playback_speed_sheet'),
+          color: p.surface1,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          clipBehavior: Clip.antiAlias,
           child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: p.border,
-                    borderRadius: BorderRadius.circular(9999),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: p.border,
+                      borderRadius: BorderRadius.circular(9999),
+                    ),
                   ),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 14),
-                    child: Text(
-                      'Playback Speed',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: p.textPrimary,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 14),
+                      child: Text(
+                        'Playback Speed',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: p.textPrimary,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                ..._speedOptions.map((opt) {
-                  final isSelected = (opt.$1 - _currentSpeed).abs() < 0.01;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: _M3TactileScale(
-                      pressedScale: 0.97,
-                      feedback: _TactileFeedback.none,
-                      onTap: () {
-                        _setPlaybackSpeed(opt.$1);
-                        Navigator.pop(sheetContext);
-                      },
-                      child: AnimatedContainer(
-                        duration: _M3Motion.durFast,
-                        curve: _M3Motion.easeSmoothOut,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 13),
-                        decoration: BoxDecoration(
-                          color: isSelected ? p.accentSoft : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                opt.$2,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  color: isSelected ? p.accent : p.textPrimary,
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ScrollConfiguration(
+                      // Keep downward drag dismissal when the list fits, even
+                      // with the app's always-scrollable player behavior.
+                      behavior: ScrollConfiguration.of(sheetContext).copyWith(
+                        physics: const ClampingScrollPhysics(),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: _speedOptions.map((opt) {
+                            final isSelected =
+                                (opt.$1 - _currentSpeed).abs() < 0.01;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: _M3TactileScale(
+                                pressedScale: 0.97,
+                                feedback: _TactileFeedback.none,
+                                onTap: () {
+                                  _setPlaybackSpeed(opt.$1);
+                                  Navigator.pop(sheetContext);
+                                },
+                                child: AnimatedContainer(
+                                  duration: _M3Motion.durFast,
+                                  curve: _M3Motion.easeSmoothOut,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 13,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? p.accentSoft
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          opt.$2,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: isSelected
+                                                ? p.accent
+                                                : p.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isSelected)
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 20,
+                                          color: p.accent,
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (isSelected)
-                              Icon(Icons.check_rounded,
-                                  size: 20, color: p.accent),
-                          ],
+                            );
+                          }).toList(),
                         ),
                       ),
                     ),
-                  );
-                }),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ));
+        );
       },
     );
   }
+
 }
 
 class _ThemeRevealPainter extends CustomPainter {

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 /// A shimmering placeholder that occupies the same geometry as loaded content.
@@ -99,12 +97,18 @@ class _SyncSkeletonState extends State<SyncSkeleton>
       );
 }
 
-/// Rounded QR and label placeholders sharing one theme-colored sheen.
+/// One viewport-aligned highlight across the QR and its two label placeholders.
 class SyncQrSkeleton extends StatefulWidget {
-  const SyncQrSkeleton({super.key, required this.size, required this.color, required this.accent});
+  const SyncQrSkeleton({
+    super.key,
+    required this.size,
+    required this.color,
+    required this.isDark,
+  });
+
   final double size;
   final Color color;
-  final Color accent;
+  final bool isDark;
 
   @override
   State<SyncQrSkeleton> createState() => _SyncQrSkeletonState();
@@ -112,8 +116,11 @@ class SyncQrSkeleton extends StatefulWidget {
 
 class _SyncQrSkeletonState extends State<SyncQrSkeleton>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final _paintKey = GlobalKey();
   late final AnimationController _motion = AnimationController(
-    vsync: this, duration: const Duration(milliseconds: 1500));
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
   bool _foreground = true;
 
   @override
@@ -126,7 +133,9 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
 
   void _updateMotion() {
     // ignore: deprecated_member_use
-    if (!_foreground || !TickerMode.of(context) || MediaQuery.disableAnimationsOf(context)) {
+    if (!_foreground ||
+        !TickerMode.of(context) ||
+        MediaQuery.disableAnimationsOf(context)) {
       _motion.stop();
       _motion.value = 0;
     } else if (!_motion.isAnimating) {
@@ -135,12 +144,17 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
   }
 
   @override
-  void didChangeDependencies() { super.didChangeDependencies(); _updateMotion(); }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updateMotion();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (mounted) _updateMotion();
   }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -148,51 +162,91 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
     super.dispose();
   }
 
+  double _viewportLeft() {
+    final box = _paintKey.currentContext!.findRenderObject()! as RenderBox;
+    return box.localToGlobal(Offset.zero).dx;
+  }
+
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
         child: SizedBox(
           width: widget.size,
           height: widget.size + 62,
-          child: CustomPaint(painter: _QrSkeletonPainter(
-            color: widget.color, accent: widget.accent, motion: _motion,
-            reduced: MediaQuery.disableAnimationsOf(context))),
+          child: RepaintBoundary(
+            child: CustomPaint(
+              key: _paintKey,
+              painter: _QrSkeletonPainter(
+                color: widget.color,
+                highlight: widget.isDark
+                    ? const Color(0x0FFFFFFF)
+                    : const Color(0xB3FFFFFF),
+                motion: _motion,
+                viewportWidth: MediaQuery.sizeOf(context).width,
+                viewportLeft: _viewportLeft,
+                reduced: MediaQuery.disableAnimationsOf(context),
+              ),
+            ),
+          ),
         ),
       );
 }
 
 class _QrSkeletonPainter extends CustomPainter {
-  _QrSkeletonPainter({required this.color, required this.accent, required this.motion, required this.reduced})
-      : super(repaint: motion);
+  _QrSkeletonPainter({
+    required this.color,
+    required this.highlight,
+    required this.motion,
+    required this.viewportWidth,
+    required this.viewportLeft,
+    required this.reduced,
+  }) : super(repaint: motion);
+
   final Color color;
-  final Color accent;
+  final Color highlight;
   final Animation<double> motion;
+  final double viewportWidth;
+  final double Function() viewportLeft;
   final bool reduced;
 
   @override
   void paint(Canvas canvas, Size size) {
     final q = size.width;
+    final expiryWidth = 82.0.clamp(0.0, q);
+    final codeWidth = 126.0.clamp(0.0, q);
     final shapes = Path()
       ..addRRect(RRect.fromRectAndRadius(
           Rect.fromLTWH(0, 0, q, q), const Radius.circular(14)))
       ..addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH((q - 82) / 2, q + 12, 82, 10),
+          Rect.fromLTWH((q - expiryWidth) / 2, q + 12, expiryWidth, 10),
           const Radius.circular(5)))
       ..addRRect(RRect.fromRectAndRadius(
-          Rect.fromLTWH((q - 126) / 2, q + 37, 126, 20),
+          Rect.fromLTWH((q - codeWidth) / 2, q + 37, codeWidth, 20),
           const Radius.circular(10)));
     canvas.drawPath(shapes, Paint()..color = color);
-    if (reduced) return;
-    final phase = motion.value;
-    final center = Offset(q * (-.35 + phase * 1.7), size.height * (.42 + .08 * math.sin(phase * math.pi * 2)));
-    final glow = RadialGradient(colors: [accent.withValues(alpha: .23), accent.withValues(alpha: .08), Colors.transparent],
-      stops: const [0, .45, 1]).createShader(Rect.fromCenter(center: center, width: q * 1.35, height: size.height * 1.6));
-    canvas.save();
-    canvas.clipPath(shapes);
-    canvas.drawRect(Offset.zero & size, Paint()..shader = glow);
-    canvas.restore();
+    if (reduced || viewportWidth <= 0) return;
+
+    // Keep the X-style 30vw strip and sweep it from left to right.
+    final phase = Curves.easeInOut.transform(motion.value);
+    final width = viewportWidth * .3;
+    final left = viewportWidth * (-.65 + 2 * phase) - viewportLeft();
+    if (left >= q || left + width <= 0) return;
+
+    final gradient = LinearGradient(
+      colors: [
+        highlight.withValues(alpha: 0),
+        highlight,
+        highlight.withValues(alpha: 0)
+      ],
+    );
+    final strip = Rect.fromLTWH(left, 0, width, size.height);
+    canvas.drawPath(shapes, Paint()..shader = gradient.createShader(strip));
   }
 
   @override
   bool shouldRepaint(covariant _QrSkeletonPainter old) =>
-      old.color != color || old.accent != accent || old.motion != motion || old.reduced != reduced;
+      old.color != color ||
+      old.highlight != highlight ||
+      old.motion != motion ||
+      old.viewportWidth != viewportWidth ||
+      old.reduced != reduced;
 }

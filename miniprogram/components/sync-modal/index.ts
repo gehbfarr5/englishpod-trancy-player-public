@@ -35,6 +35,7 @@ type ModalSubView = 'home' | 'qr' | 'code' | 'result';
 type ModalPage = Exclude<ModalSubView, 'home'> | 'intro' | 'devices';
 
 const PAGE_TRANSITION_MS = 250;
+const DEVICE_FOLD_MS = 240;
 
 function pageFor(subView: ModalSubView, hasLinkedPeers: boolean): ModalPage {
   if (subView !== 'home') return subView;
@@ -79,9 +80,8 @@ interface ModalRuntime {
   codeNoticeTimer?: ReturnType<typeof setTimeout>;
   codeClearTimer?: ReturnType<typeof setTimeout>;
   removalTimer?: ReturnType<typeof setTimeout>;
+  removalToken?: object;
   mergeDecision?: (confirmed:boolean)=>void;
-  removingId?:string;
-  deferredRemovalSnapshot?:SyncEngineSnapshot;
 }
 
 const runtimeByInstance = new WeakMap<object, ModalRuntime>();
@@ -215,7 +215,6 @@ Component({
     menuMounted:false, menuExpanded:false, menuDeviceId:'', menuName:'', menuIsSelf:false,
     menuLeft:0,menuTop:0,menuWidth:210,menuHeight:142,menuStartTransform:'none',
     errorMessage: '',
-    revokedNotice: false,
     renaming: false,
     renameInput: '',
     dragOffsetPx: 0,
@@ -398,7 +397,7 @@ Component({
       if(rt.codeClearTimer!==undefined)clearTimeout(rt.codeClearTimer);
       if(rt.removalTimer!==undefined)clearTimeout(rt.removalTimer);
       rt.codeNoticeTimer=undefined;rt.codeClearTimer=undefined;rt.removalTimer=undefined;
-      rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;
+      rt.removalToken=undefined;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
       this.clearCountdownTimer();
@@ -417,13 +416,11 @@ Component({
       return manualSyncStatusLabel(p.freshness, label, this.data.manualFeedback === 'running');
     },
 
-    applySnapshot(snap: SyncEngineSnapshot): void {
+    applySnapshot(snap: SyncEngineSnapshot, finishingRemoval = false): void {
+      // Service events may precede the request result. Retain the row until
+      // the result is known, then read the newest snapshot after folding.
+      if(getModalRuntime(this).removalToken)return;
       const devices = toDeviceViewModels(projectSyncPresentation(snap,false).devices);
-      const rt=getModalRuntime(this);
-      if(rt.removingId&&!devices.some(d=>d.deviceId===rt.removingId)){
-        rt.deferredRemovalSnapshot=snap;
-        return;
-      }
       const hasLinkedPeers = snap.hasLinkedPeers;
       let nextSubView: ModalSubView = this.data.subView;
       let acknowledgeCompletion=false;
@@ -448,8 +445,7 @@ Component({
         deviceName: snap.deviceName || 'WeChat Mini Program',
         deviceCount: devices.length,
         devices,
-        errorMessage: nextSubView==='code'?'':snap.errorMessage,
-        revokedNotice: snap.revokedNotice,
+        errorMessage: nextSubView==='code'||snap.revokedNotice?'':snap.errorMessage,
         ticketExpired,
       };
 
@@ -475,7 +471,8 @@ Component({
       if(this.data.menuMounted&&!devices.some(d=>d.deviceId===this.data.menuDeviceId&&d.isCurrent===this.data.menuIsSelf))this.resetDeviceMenu();
       if(this.data.confirmRemovalId&&!devices.some(d=>d.deviceId===this.data.confirmRemovalId))patch.confirmRemovalId='';
       const changed=devices.map(d=>d.deviceId).join('|')!==this.data.devices.map(d=>d.deviceId).join('|');
-      if(changed&&hasLinkedPeers&&this.data.hasLinkedPeers&&this.data.subView==='home'&&nextSubView==='home')this.animateDeviceRows(patch,devices);
+      if (finishingRemoval) Object.assign(patch, {confirmRemovalId:'', removingId:'', busy:false});
+      if(!finishingRemoval&&changed&&hasLinkedPeers&&this.data.hasLinkedPeers&&this.data.subView==='home'&&nextSubView==='home')this.animateDeviceRows(patch,devices);
       else this.setPanelData(patch,()=>{if(acknowledgeCompletion)syncService.acknowledgePairOutcome();});
 
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
@@ -639,7 +636,7 @@ Component({
     onDismissNotice(): void {
       syncService.dismissRevokedNotice();
       syncService.clearError();
-      this.setData({ errorMessage: '', revokedNotice: false });
+      this.setData({ errorMessage: '' });
     },
 
     // -------------------------------------------------------------- 扫码/展码/输码
@@ -1069,8 +1066,9 @@ Component({
     onDirectDeviceAction(event:WechatMiniprogram.TouchEvent):void{
       const id=String(event.currentTarget.dataset.id||'');
       const dev=this.data.devices.find(item=>item.deviceId===id);
-      if(!dev||this.data.busy)return;
-      if(dev.isCurrent)this.onLeaveGroup();
+      if(!dev||this.data.busy||!this.data.visible||this.data.subView!=='home'||!this.data.linked)return;
+      if(this.data.confirmRemovalId===id)void this.submitRemoveDevice(event);
+      else if(dev.isCurrent)this.onLeaveGroup();
       else this.confirmRemoveDevice(dev.deviceId,dev.deviceName);
     },
 
@@ -1144,43 +1142,66 @@ Component({
 
     confirmRemoveDevice(deviceId:string, _deviceName:string): void {
       if(!deviceId||this.data.busy||!this.data.devices.some(d=>d.deviceId===deviceId&&!d.isCurrent))return;
-      this.animateDeviceRows({confirmRemovalId:deviceId});
+      this.setData({confirmRemovalId:deviceId});
     },
 
     cancelRemoveDevice():void{
       if(this.data.busy)return;
-      this.animateDeviceRows({confirmRemovalId:''});
+      this.setData({confirmRemovalId:''});
     },
 
-    submitRemoveDevice(event:WechatMiniprogram.TouchEvent):void{
+    async submitRemoveDevice(event:WechatMiniprogram.TouchEvent):Promise<void>{
       const id=String(event.currentTarget.dataset.id||'');
       const dev=this.data.devices.find(d=>d.deviceId===id);
-      if(this.data.busy||id!==this.data.confirmRemovalId||!dev)return;
+      if(this.data.busy||id!==this.data.confirmRemovalId||!dev||
+          !this.data.visible||this.data.subView!=='home'||!this.data.linked)return;
       const rt=getModalRuntime(this);
-      rt.removingId=id;rt.deferredRemovalSnapshot=undefined;
+      const token={};
+      rt.removalToken=token;
+      this.resetRowMotion();
       this.setData({busy:true,errorMessage:''});
-      const action=dev.isCurrent?syncService.leaveGroup().then(()=>true):syncService.removeDevice(id);
-      void action.then(ok=>{
-        if(ok&&this.data.visible&&this.data.subView==='home') {
-          this.setData({confirmRemovalId:'',removingId:id});
-          rt.removalTimer=setTimeout(()=>{
-            rt.removalTimer=undefined;rt.removingId=undefined;
-            const latest=rt.deferredRemovalSnapshot??syncService.getSnapshot();
-            rt.deferredRemovalSnapshot=undefined;
-            this.setData({removingId:''},()=>this.applySnapshot(latest));
-          },400);
-        }else{
-          rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;
-          if(this.data.visible)this.setData({errorMessage:syncService.getSnapshot().errorMessage||"Couldn't remove device."});
+      const finish=(failed=false)=>{
+        if(rt.removalToken!==token)return;
+        const latest=syncService.getSnapshot();
+        rt.removalToken=undefined;
+        rt.removalTimer=undefined;
+        if(!this.data.visible)return;
+        // Replace the folded row and unlock the buttons in a single render.
+        this.applySnapshot(latest,true);
+        if(failed&&latest.linked){
+          this.setData({errorMessage:latest.errorMessage||
+            (dev.isCurrent?"Couldn't disconnect this device.":"Couldn't remove device.")});
         }
-      }).catch(()=>{rt.removingId=undefined;rt.deferredRemovalSnapshot=undefined;if(this.data.visible)this.setData({errorMessage:"Couldn't remove device."});})
-        .finally(()=>this.setData({busy:false}));
+      };
+      let ok: boolean;
+      try {
+        if(dev.isCurrent){
+          syncService.clearError();
+          await syncService.leaveGroup();
+          ok=true;
+        }else{
+          ok=await syncService.removeDevice(id);
+        }
+      }catch{
+        finish(true);
+        return;
+      }
+      if(rt.removalToken!==token)return;
+      const snap=syncService.getSnapshot();
+      const removed=dev.isCurrent ? !snap.linked : !snap.devices.some(device=>device.deviceId===id);
+      if(!ok||!removed||dev.isCurrent||!snap.linked||this.data.subView!=='home'){
+        finish(!ok||!removed);
+        return;
+      }
+      this.setData({removingId:id},()=>{
+        if(rt.removalToken===token)rt.removalTimer=setTimeout(()=>finish(),DEVICE_FOLD_MS);
+      });
     },
 
     onLeaveGroup(): void {
       if (this.data.busy || !this.data.linked) return;
       const self=this.data.devices.find(d=>d.isCurrent);
-      if(self)this.animateDeviceRows({confirmRemovalId:self.deviceId});
+      if(self)this.setData({confirmRemovalId:self.deviceId});
     },
 
     // -------------------------------------------------------------- 二维码绘制与倒计时

@@ -6,6 +6,7 @@ import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
 import 'package:englishpod_trancy/services/sync/sync_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
+import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
 import 'package:flutter/material.dart';
@@ -217,28 +218,115 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('confirmed device removal dissolves before its row is discarded', (tester) async {
-    final api=FakeSyncApiClient();
-    final engine=await openSync(tester,api:api);
+  testWidgets('peer removal confirms in the row before folding and closing the gap',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')),'K7M9P2XR');
+    await tester.enterText(
+        find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await pumpSheet(tester);
+
+    api.serverDevices = [
+      ...engine.devices,
+      SyncDeviceSummary(
+        deviceId: 'dev-c',
+        deviceName: 'Pixel 9',
+        platform: 'android',
+        createdAtMs: api.serverTimeMs - 30000,
+        lastSeenAtMs: api.serverTimeMs - 20000,
+        isCurrent: false,
+      ),
+    ];
+    await engine.refreshDevices();
+    await tester.pumpAndSettle();
+
+    final peerAction = find.byKey(const ValueKey('sync_revoke_dev-a'));
+    final selfAction = find.byKey(const ValueKey('sync_leave_group_btn'));
+    final sibling = find.text('Pixel 9');
+    final departing = find.byWidgetPredicate((widget) =>
+        widget is DeviceRowMotion &&
+        widget.key == const ValueKey('dev-a') &&
+        widget.onFolded != null);
+    final peerRow = find.byKey(const ValueKey('dev-a'));
+    final confirm = find.byKey(const ValueKey('sync_confirm_revoke_btn'));
+    final cancel = find.byKey(const ValueKey('sync_cancel_revoke_btn'));
+    final siblingTop = tester.getTopLeft(sibling).dy;
+    final rowHeight = tester.getSize(peerRow).height;
+    final trashCenter = tester.getCenter(peerAction);
+    DeviceTrashIcon trashIn(Finder container) => tester.widget<DeviceTrashIcon>(
+        find.descendant(of: container, matching: find.byType(DeviceTrashIcon)));
+
+    expect(trashIn(peerAction).lidProgress, 0);
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(find.text('Devices (3)'), findsOneWidget);
+
+    await tester.tap(peerAction);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:600));
-    await tester.tap(find.byKey(const ValueKey('sync_revoke_dev-a')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(api.revokeCalls, 0);
+    expect(trashIn(peerRow).lidProgress, greaterThan(0));
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    await tester.pumpAndSettle();
+    expect(trashIn(confirm).semanticLabel, 'Confirm removal');
+    expect(trashIn(confirm).lidProgress, closeTo(1, .01));
+    expect(find.byType(AlertDialog), findsNothing);
+    final cancelCenter = tester.getCenter(cancel);
+    final confirmCenter = tester.getCenter(confirm);
+    expect(cancelCenter.dy, closeTo(confirmCenter.dy, 1));
+    expect(cancelCenter.dx, lessThan(confirmCenter.dx));
+    expect(confirmCenter.dx, closeTo(trashCenter.dx, 1));
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+
+    await tester.tap(selfAction);
+    await tester.pumpAndSettle();
+    expect(api.revokeCalls, 0);
+    expect(confirm, findsOneWidget);
+    expect(trashIn(confirm).semanticLabel, 'Confirm disconnect');
+    expect(trashIn(confirm).lidProgress, closeTo(1, .01));
+    expect(trashIn(peerAction).lidProgress, 0);
+    expect(tester.getSize(peerRow).height, rowHeight);
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+
+    await tester.tap(cancel);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:400));
-    expect(api.revokeCalls,0);
-    await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
+    await tester.pump(const Duration(milliseconds: 50));
+    final closingLid = trashIn(find.byKey(const ValueKey('dev-b'))).lidProgress;
+    expect(closingLid, allOf(greaterThan(0), lessThan(1)));
+    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    await tester.pumpAndSettle();
+    expect(trashIn(selfAction).lidProgress, 0);
+    expect(confirm, findsNothing);
+    expect(api.revokeCalls, 0);
+
+    await tester.tap(peerAction);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:100));
-    expect(api.revokeCalls,1);
-    expect(find.byKey(const ValueKey('sync_departing_dev-a')),findsOneWidget);
-    await tester.pump(const Duration(milliseconds:500));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('sync_departing_dev-a')),findsNothing);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(trashIn(peerRow).lidProgress, allOf(greaterThan(0), lessThan(1)));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(api.revokeCalls, 1);
+    expect(departing, findsOneWidget);
+    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(find.text('Devices (3)'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Device removed.'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+    expect(departing, findsNothing);
+    expect(find.text('iPhone 17'), findsNothing);
+    expect(find.text('Remove iPhone 17?'), findsNothing);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(find.text('Device removed.'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
@@ -378,7 +466,7 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('clipboard feedback disappears without moving entry controls',
+  testWidgets('Connect and clipboard feedback use matching transitions',
       (tester) async {
     final engine = await openSync(tester);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
@@ -398,19 +486,35 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null));
+    final connectLabel = capsuleLabel('Connect');
+    final errorLabel = capsuleLabel('Clipboard is empty');
+    double visibilityOf(Finder label) =>
+        tester.widget<StaggeredCapsuleLabel>(label).visibility!.value;
+
+    void expectControlsInPlace() {
+      for (var i = 0; i < keys.length; i++) {
+        expect(tester.getRect(find.byKey(keys[i])), before[i],
+            reason: 'feedback must not move ${keys[i]}');
+      }
+    }
+
     await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(capsuleLabel('Clipboard is empty'), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('sync_submit_claim_btn')),
-        matching: capsuleLabel('Clipboard is empty')), findsOneWidget);
-    for (var i = 0; i < keys.length; i++) {
-      expect(tester.getRect(find.byKey(keys[i])), before[i],
-          reason: 'feedback must not move ${keys[i]}');
-    }
+    await tester.pump(const Duration(milliseconds: 120));
+    final entering = visibilityOf(errorLabel);
+    final exiting = visibilityOf(connectLabel);
+    expect(entering, allOf(greaterThan(0), lessThan(1)));
+    expect(exiting, allOf(greaterThan(0), lessThan(1)));
+    expectControlsInPlace();
+
     await tester.pump(const Duration(seconds: 4));
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(capsuleLabel('Clipboard is empty'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(visibilityOf(connectLabel), closeTo(entering, .001));
+    expect(visibilityOf(errorLabel), closeTo(exiting, .001));
+    expectControlsInPlace();
+    await tester.pump(const Duration(milliseconds: 270));
+    expect(errorLabel, findsNothing);
+    expect(connectLabel, findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });

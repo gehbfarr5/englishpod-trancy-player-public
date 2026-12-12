@@ -38,7 +38,17 @@ class _PlatformPainter extends CustomPainter{
       final fill=Paint()..color=color;c.drawCircle(const Offset(8.5,11.5),.8,fill);c.drawCircle(const Offset(15.5,11.5),.8,fill);
     }else if(platform=='harmonyos'){
       c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2,2,20,20),const Radius.circular(5)),p);
-      c.drawPath(Path()..moveTo(6,8)..lineTo(6,16)..moveTo(6,12)..lineTo(10,12)..moveTo(10,8)..lineTo(10,16)..moveTo(13,16)..lineTo(13,8)..lineTo(16,12)..lineTo(19,8)..lineTo(19,16),p);
+      // Original HMOS mark from the Progress Sync preview, 24 × 24 viewBox.
+      // M5 7v6m0-3h5m0-3v6m3 0V7l3 3 3-3v6M5 17h5m3 0q6-3 6 1
+      final hmos = Path()
+        ..moveTo(5, 7)..relativeLineTo(0, 6)
+        ..relativeMoveTo(0, -3)..relativeLineTo(5, 0)
+        ..relativeMoveTo(0, -3)..relativeLineTo(0, 6)
+        ..relativeMoveTo(3, 0)..lineTo(13, 7)
+        ..relativeLineTo(3, 3)..relativeLineTo(3, -3)..relativeLineTo(0, 6)
+        ..moveTo(5, 17)..relativeLineTo(5, 0)
+        ..relativeMoveTo(3, 0)..relativeQuadraticBezierTo(6, -3, 6, 1);
+      c.drawPath(hmos, p);
     }else{
       c.drawCircle(const Offset(12,12),9,p);
       c.drawPath(Path()..moveTo(8,10)..cubicTo(4,11,6,16,9,16)..cubicTo(12,16,12,13,12,10)..cubicTo(12,5,19,7,18,10)..quadraticBezierTo(17,12,15,12),p);

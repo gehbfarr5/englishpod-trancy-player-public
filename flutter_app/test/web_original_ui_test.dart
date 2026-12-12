@@ -90,11 +90,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('speed sheet has no close button and dismisses on backdrop', (tester) async {
+  testWidgets('speed sheet ignores the top inset and scrolls on short screens', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 52, bottom: 24);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     final player = make();
     await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
       webPlayer: player, initialPreference: AppThemePreference.dark,
@@ -107,10 +111,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Speed 1.0x'));
     await tester.pumpAndSettle();
-    expect(find.text('Playback Speed'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('Playback Speed')).dx,
+    final title = find.text('Playback Speed');
+    final sheet = find.byKey(const ValueKey('playback_speed_sheet'));
+    final lastOption = find.text('1.25x · Fast Review');
+    expect(title, findsOneWidget);
+    expect(tester.getTopLeft(title).dy - tester.getTopLeft(sheet).dy, 30);
+    expect(tester.getBottomLeft(sheet).dy - tester.getBottomLeft(lastOption).dy, 63);
+    expect(tester.getTopLeft(title).dx,
         closeTo(tester.getTopLeft(find.text('0.9x · Slightly Slower')).dx, 1));
     expect(find.text('Close'), findsNothing);
+    tester.view.physicalSize = const Size(390, 500);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(lastOption);
+    await tester.pumpAndSettle();
+    expect(lastOption.hitTestable(), findsOneWidget);
     await tester.tapAt(const Offset(20, 80));
     await tester.pumpAndSettle();
     expect(find.text('Playback Speed'), findsNothing);

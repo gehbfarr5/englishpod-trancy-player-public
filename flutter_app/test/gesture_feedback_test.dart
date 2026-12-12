@@ -130,6 +130,23 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('reduced motion lays out play and pause without resizing during layout', (tester) async {
+    tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.binding.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final player = await openPlayer(tester);
+    final content = find.byKey(const ValueKey('hero_idle_content'));
+    for (var i = 0; i < 2; i++) {
+      final previous = player.playing;
+      await tester.tap(content);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(player.playing, isNot(previous));
+      expect(find.descendant(of: content, matching: find.byType(AnimatedSize)), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the fixed play button retains press feedback', (tester) async {
     final player = await openPlayer(tester);
     final content = find.byKey(const ValueKey('hero_idle_content'));

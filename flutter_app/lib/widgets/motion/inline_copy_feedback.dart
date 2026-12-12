@@ -209,44 +209,69 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
 /// Uses the player's staggered entrance rhythm while the entire icon/label
 /// group remains centered and enters or exits together.
 class StaggeredCapsuleLabel extends StatelessWidget {
-  const StaggeredCapsuleLabel(
-      {super.key, required this.label, required this.style, required this.reduced});
+  const StaggeredCapsuleLabel({
+    super.key,
+    required this.label,
+    required this.style,
+    required this.reduced,
+    this.visibility,
+  });
+
   final String label;
   final TextStyle style;
   final bool reduced;
+  final Animation<double>? visibility;
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    final progress = visibility;
+    return Semantics(
       label: label,
-      child: ExcludeSemantics(child: TweenAnimationBuilder<double>(
-        key: ValueKey('capsule_label_$label'),
-        tween: Tween(begin: reduced ? 1 : 0, end: 1),
-        duration: Duration(milliseconds: reduced ? 0 : 380),
-        builder: (context, value, _) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < label.length; i++)
-              Builder(builder: (context) {
-                final delay = (i * .034).clamp(0.0, .58);
-                final t = ((value - delay) / (1 - delay)).clamp(0.0, 1.0);
-                final curved = Curves.easeOutCubic.transform(t);
-                final matrix = Matrix4.identity()
-                  ..setEntry(3, 2, .004)
-                  ..translateByDouble(0, (1 - curved) * 6.5, 0, 1)
-                  ..rotateX((1 - curved) * -40 * math.pi / 180)
-                  ..scaleByDouble(.9 + .1 * curved, .9 + .1 * curved, 1, 1);
-                return Opacity(
-                    opacity: t,
-                    child: Transform(
-                      alignment: Alignment.bottomCenter,
-                      transform: matrix,
-                      child: Text(label[i],
-                          style: style,
-                          textHeightBehavior:
-                              kOpticalCapsuleTextHeightBehavior),
-                    ));
-              })
-          ],
+      child: ExcludeSemantics(
+        child: reduced
+            ? _buildLetters(1)
+            : progress != null
+                ? AnimatedBuilder(
+                    animation: progress,
+                    builder: (context, _) => _buildLetters(progress.value),
+                  )
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey('capsule_label_$label'),
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    duration: const Duration(milliseconds: 380),
+                    builder: (context, value, _) => _buildLetters(value),
+                  ),
+      ),
+    );
+  }
+
+  Widget _buildLetters(double value) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < label.length; i++) _buildLetter(i, value),
+        ],
+      );
+
+  Widget _buildLetter(int index, double value) {
+    final delay = (index * .034).clamp(0.0, .58);
+    final t = ((value - delay) / (1 - delay)).clamp(0.0, 1.0);
+    final curved = Curves.easeOutCubic.transform(t);
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, .004)
+      ..translateByDouble(0, (1 - curved) * 6.5, 0, 1)
+      ..rotateX((1 - curved) * -40 * math.pi / 180)
+      ..scaleByDouble(.9 + .1 * curved, .9 + .1 * curved, 1, 1);
+    return Opacity(
+      opacity: t,
+      child: Transform(
+        alignment: Alignment.bottomCenter,
+        transform: matrix,
+        child: Text(
+          label[index],
+          style: style,
+          textHeightBehavior: kOpticalCapsuleTextHeightBehavior,
         ),
-      )));
+      ),
+    );
+  }
 }

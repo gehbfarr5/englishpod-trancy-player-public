@@ -15,8 +15,8 @@
     </view>
 
     <!-- 提示横幅 -->
-    <view wx:if="{{revokedNotice || errorMessage}}" class="sync-banner">
-      <text class="sync-banner__text">{{revokedNotice ? 'Device disconnected. Local progress is preserved.' : errorMessage}}</text>
+    <view wx:if="{{errorMessage}}" class="sync-banner">
+      <text class="sync-banner__text">{{errorMessage}}</text>
       <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
     </view>
 
@@ -224,33 +224,38 @@
       <view class="sync-devices-card">
         <scroll-view
           class="sync-devices-scroll"
-          scroll-y="{{deviceCount > 3 || !!confirmRemovalId}}"
+          scroll-y="{{deviceCount > 3}}"
           show-scrollbar="{{false}}"
         >
-          <view wx:for="{{devices}}" wx:key="deviceId" class="sync-device-row {{rowPositioning?'is-positioning':''}} {{removingId===item.deviceId?'is-removing':''}}" style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
-            <view class="sync-device-row-line {{item.isCurrent ? 'is-self' : ''}}">
-            <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
-              <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
-            </view>
-
-            <view class="sync-device-row__info">
-              <view class="sync-device-row__name-line">
-                <text class="sync-device-row__name">{{item.deviceName}}</text>
-                <text wx:if="{{item.isCurrent}}" class="sync-self-tag">This device</text>
+          <view wx:for="{{devices}}" wx:key="deviceId"
+            class="sync-device-row {{rowPositioning?'is-positioning':''}} {{confirmRemovalId===item.deviceId?'is-confirming':''}} {{busy&&confirmRemovalId===item.deviceId?'is-committing':''}} {{removingId===item.deviceId?'is-removing':''}}"
+            style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
+            <view class="sync-device-row-line" aria-hidden="{{confirmRemovalId===item.deviceId}}">
+              <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
+                <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
               </view>
-              <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
+              <view class="sync-device-row__info">
+                <view class="sync-device-row__name-line">
+                  <text class="sync-device-row__name">{{item.deviceName}}</text>
+                  <text wx:if="{{item.isCurrent}}" class="sync-self-tag">This device</text>
+                </view>
+                <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
+              </view>
             </view>
-
-            <view class="sync-device-action" data-id="{{item.deviceId}}" bindtap="onDirectDeviceAction" aria-role="button" aria-label="{{item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName}}">
-              <view class="sync-device-action__icon {{item.isCurrent?'is-leave':''}}"></view>
+            <view class="sync-removal-confirm" aria-hidden="{{confirmRemovalId!==item.deviceId}}">
+              <view class="sync-removal-content">
+                <text class="sync-removal-title">{{item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
+                <view class="sync-removal-cancel" bindtap="cancelRemoveDevice" aria-role="button" aria-label="Cancel" aria-disabled="{{busy}}">
+                  <text class="sync-removal-cancel__label">CANCEL</text>
+                </view>
+              </view>
             </view>
-            </view>
-            <view wx:if="{{confirmRemovalId===item.deviceId}}" class="sync-removal-confirm">
-              <text class="sync-removal-title">{{item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
-              <text class="sync-removal-hint">Saved progress will stay on this device.</text>
-              <view class="sync-removal-actions">
-                <view class="sync-paste-btn" bindtap="cancelRemoveDevice" aria-role="button">Cancel</view>
-                <view class="sync-paste-btn sync-removal-submit" data-id="{{item.deviceId}}" bindtap="submitRemoveDevice" aria-role="button">{{busy?'Working…':(item.isCurrent?'Disconnect':'Remove device')}}</view>
+            <view class="sync-device-action" data-id="{{item.deviceId}}" bindtap="onDirectDeviceAction"
+              aria-role="button" aria-disabled="{{busy}}"
+              aria-label="{{confirmRemovalId===item.deviceId ? (item.isCurrent ? 'Confirm disconnect' : 'Confirm removal') : (item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName)}}">
+              <view class="sync-trash" aria-hidden="true">
+                <view class="sync-trash__bucket"></view>
+                <view class="sync-trash__lid"></view>
               </view>
             </view>
           </view>

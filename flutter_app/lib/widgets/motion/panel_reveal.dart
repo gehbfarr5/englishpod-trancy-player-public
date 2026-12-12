@@ -117,18 +117,26 @@ Future<T?> showEpBottomPanel<T>({
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     pageBuilder: (context, animation, secondaryAnimation) => themes.wrap(
-      Align(
-        alignment: Alignment.bottomCenter,
-        child: LayoutBuilder(
-          builder: (context, constraints) => ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth:
-                  Theme.of(context).bottomSheetTheme.constraints?.maxWidth ??
-                      (Theme.of(context).useMaterial3 ? 640 : double.infinity),
-              maxHeight: constraints.maxHeight * 9 / 16,
-            ),
-            child: EpPanelReveal(
-              child: _DraggablePanel(child: Builder(builder: builder)),
+      // Match Flutter's bottom sheet: the top safe-area inset belongs to the
+      // viewport, not to this bottom-anchored surface. Keep the bottom inset.
+      MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: LayoutBuilder(
+            builder: (context, constraints) => ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: Theme.of(context)
+                        .bottomSheetTheme
+                        .constraints
+                        ?.maxWidth ??
+                    (Theme.of(context).useMaterial3 ? 640 : double.infinity),
+                maxHeight: constraints.maxHeight * 9 / 16,
+              ),
+              child: EpPanelReveal(
+                child: _DraggablePanel(child: Builder(builder: builder)),
+              ),
             ),
           ),
         ),

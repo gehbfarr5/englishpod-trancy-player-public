@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, PointerDeviceKind;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/sync/sync_engine.dart';
@@ -125,7 +124,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   bool _busy = false;
   bool _ticketExpired = false;
   String? _localError;
-  String? _bannerNotice;
   String? _transientNotice;
   Timer? _transientNoticeTimer;
   bool _codeInputInvalid = false;
@@ -160,10 +158,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   SyncDeviceSummary? _departingDevice;
   int _departingIndex=0;
   bool _departureStarted=false;
-  Timer? _departureTimer;
-  int _deviceRowRevision=0;
-  final _deviceRowKeys=<String,GlobalKey<DeviceRowMotionState>>{};
-  List<String> _renderedDeviceIds=const [];
   int _pasteEpoch=0;
   bool _pasteConfirmed = false;
   Timer? _pasteFeedbackTimer;
@@ -221,7 +215,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _pasteFillTimer?.cancel();
     _transientNoticeTimer?.cancel();
     _clearDissolveTimer?.cancel();
-    _departureTimer?.cancel();
     _scanEpoch++;
     super.dispose();
   }
@@ -235,11 +228,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _focusAfterFrame(_entryFocus, _ModalViewMode.home);
       return;
     }
-    final ids=widget.engine.devices.map((d)=>d.deviceId).toList();
-    if(_mode==_ModalViewMode.home&&!listEquals(ids,_renderedDeviceIds)) {
-      _captureDeviceRows();
-      if(!ids.contains(_confirmRemovalId))_confirmRemovalId=null;
-      _deviceRowKeys.removeWhere((id,key)=>!ids.contains(id));
+    if (_departureStarted && !widget.engine.isLinked) {
+      _finishRemoval();
+      return;
+    }
+    final confirming = _confirmRemovalId;
+    if (!_busy && confirming != null &&
+        !widget.engine.devices.any((device) => device.deviceId == confirming)) {
+      _confirmRemovalId = null;
     }
     final st = widget.engine.lastPairingStatus;
     if (_mode == _ModalViewMode.showCode && st?.status == 'consumed') {
@@ -247,7 +243,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         _mode = _ModalViewMode.result;
         _ticketExpired=false;
         _qrVerifiedCode=null;
-        _bannerNotice=null;
       });
       _focusAfterFrame(_resultFocus,_ModalViewMode.result);
       return;
@@ -271,6 +266,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (opening) widget.engine.prepareForNewPairing();
     setState(() {
       _qrRequestActive = true;
+      _confirmRemovalId = null;
       if (opening) _lastVisibleTicket = null;
       _qrVerifiedCode = null;
       _qrSettled = true;
@@ -279,7 +275,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _busy = true;
       _ticketExpired = false;
       _localError = null;
-      _bannerNotice = null;
     });
     if (opening) _focusAfterFrame(_qrTitleFocus, _ModalViewMode.showCode);
     try {
@@ -311,7 +306,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if(scanner==null){_enterManualCodeMode();return;}
     final epoch=++_scanEpoch,source=_mode;
     _scanActive=true;
-    setState((){_localError=null;_bannerNotice=null;});
+    setState((){_localError=null;});
     try{
       final scanned=await scanner(context);
       if(!mounted||epoch!=_scanEpoch||_mode!=source||ModalRoute.of(context)?.isCurrent!=true)return;
@@ -345,7 +340,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _codeInputController.clear();
     setState(() {
       _localError = null;
-      _bannerNotice = null;
+      _confirmRemovalId = null;
       _pasteConfirmed = false;
       _codeInputInvalid = false;
       _pageDirection = 1;
@@ -527,7 +522,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     setState((){
       _busy=true;_pairFlowActive=true;
       if(!inline)_mode=_ModalViewMode.result;
-      _localError=null;_bannerNotice=null;
+      _localError=null;
     });
     if(!inline)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
     try{
@@ -582,7 +577,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   void _finishPairResult(){
     final phase=_feedback;
     if(_busy||phase==PairFeedback.connecting||phase==PairFeedback.syncing||phase==PairFeedback.unknown)return;
-    setState((){_mode=_ModalViewMode.home;_localError=null;_bannerNotice=null;_codeInputController.clear();});
+    setState((){_mode=_ModalViewMode.home;_localError=null;_codeInputController.clear();});
     widget.engine.acknowledgePairOutcome();
     _focusAfterFrame(_entryFocus,_ModalViewMode.home);
   }
@@ -682,123 +677,171 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     ]);
   }
 
-  Widget _deviceAction(SyncDeviceSummary dev, SyncPaletteTokens t) => IconButton(
-    key:dev.isCurrent?const ValueKey('sync_leave_group_btn'):ValueKey('sync_revoke_${dev.deviceId}'),
-    tooltip:dev.isCurrent?'Disconnect this device':'Remove ${dev.deviceName}',
-    visualDensity:VisualDensity.compact,
-    icon:Icon(dev.isCurrent?Icons.logout_rounded:Icons.delete_outline_rounded,size:19,color:t.textSecondary),
-    onPressed:_busy?null:()=>dev.isCurrent?_confirmAndLeave():_confirmAndRevokePeer(dev),
-  );
-
-  void _captureDeviceRows(){
-    for(final key in _deviceRowKeys.values){key.currentState?.capture();}
-    _deviceRowRevision++;
+  Widget _deviceAction(
+    SyncDeviceSummary device,
+    SyncPaletteTokens tokens, {
+    required double lidProgress,
+    required double highlight,
+  }) {
+    final current = device.isCurrent;
+    final open = _confirmRemovalId == device.deviceId;
+    final actionName = current
+        ? 'Disconnect this device'
+        : 'Remove ${device.deviceName}';
+    final confirmName = current ? 'Confirm disconnect' : 'Confirm removal';
+    final danger = tokens.isDark
+        ? const Color(0xFFFF978A)
+        : const Color(0xFFAB4235);
+    final tint = danger.withValues(alpha: .16 * highlight);
+    return IconButton(
+      key: open
+          ? const ValueKey('sync_confirm_revoke_btn')
+          : current
+          ? const ValueKey('sync_leave_group_btn')
+          : ValueKey('sync_revoke_${device.deviceId}'),
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(44),
+        fixedSize: const Size.square(44),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        hoverColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+      ),
+      icon: Container(
+        width: 32,
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: tint),
+        child: DeviceTrashIcon(
+          lidProgress: lidProgress,
+          color: Color.lerp(tokens.textSecondary, danger, highlight)!,
+          semanticLabel: open ? confirmName : actionName,
+        ),
+      ),
+      onPressed: _busy
+          ? null
+          : open
+          ? () => _disconnectDevice(device)
+          : () => setState(() => _confirmRemovalId = device.deviceId),
+    );
   }
 
-  Future<void> _confirmAndRevokePeer(SyncDeviceSummary dev) async {
-    if(_busy||dev.isCurrent||!widget.engine.devices.any((d)=>d.deviceId==dev.deviceId&&!d.isCurrent))return;
-    _captureDeviceRows();
-    setState(()=>_confirmRemovalId=dev.deviceId);
+  Widget _deviceConfirmationDetails(
+    SyncDeviceSummary device,
+    SyncPaletteTokens tokens,
+    bool open,
+  ) {
+    final question = device.isCurrent
+        ? 'Disconnect this device?'
+        : 'Remove ${device.deviceName}?';
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            question,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: tokens.textPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        TextButton(
+          key: open ? const ValueKey('sync_cancel_revoke_btn') : null,
+          onPressed: _busy || !open
+              ? null
+              : () => setState(() => _confirmRemovalId = null),
+          style: TextButton.styleFrom(
+            foregroundColor: tokens.textPrimary,
+            disabledForegroundColor: tokens.textPrimary,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            shape: const StadiumBorder(),
+            overlayColor: Colors.transparent,
+          ),
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            alignment: Alignment.center,
+            decoration: ShapeDecoration(
+              color: tokens.dialogBg,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text(
+              'CANCEL',
+              semanticsLabel: 'Cancel',
+              style: TextStyle(
+                fontSize: 11,
+                letterSpacing: .48,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
-  void _cancelRemoval(){
-    if(_busy)return;
-    _captureDeviceRows();
-    setState(()=>_confirmRemovalId=null);
-  }
-
-  Future<void> _submitRemoval(SyncDeviceSummary dev) async {
-    if(_busy||_confirmRemovalId!=dev.deviceId||dev.isCurrent||
-        !widget.engine.devices.any((d)=>d.deviceId==dev.deviceId&&!d.isCurrent))return;
-    final sorted=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).devices;
-    _departureTimer?.cancel();
-    setState((){
-      _busy=true;_departingDevice=dev;
-      _departingIndex=sorted.indexWhere((item)=>item.deviceId==dev.deviceId);
-      _departureStarted=false;
-    });
-    try{
-      await widget.engine.revokeDevice(dev.deviceId);
-      if(!mounted)return;
-      final removed=widget.engine.isLinked&&!widget.engine.devices.any((d)=>d.deviceId==dev.deviceId);
-      _captureDeviceRows();
-      setState((){
-        _busy=false;_confirmRemovalId=null;
-        if(removed){_bannerNotice='Device removed.';_departureStarted=true;}
-        else {_departingDevice=null;}
-      });
-      if(removed){
-        final duration=MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:420);
-        _departureTimer=Timer(duration,(){if(mounted)setState((){_departingDevice=null;_departureStarted=false;});});
+  Future<void> _disconnectDevice(SyncDeviceSummary device) async {
+    final engine = widget.engine;
+    if (_busy ||
+        !engine.isLinked ||
+        _confirmRemovalId != device.deviceId ||
+        !engine.devices.any((item) => item.deviceId == device.deviceId)) {
+      return;
+    }
+    final devices = SyncPresentation.fromEngine(
+      engine,
+      canScanQr: _canScan,
+    ).devices;
+    setState(() {
+      _busy = true;
+      _localError = null;
+      if (!device.isCurrent) {
+        _departingDevice = device;
+        _departingIndex = devices.indexWhere(
+          (peer) => peer.deviceId == device.deviceId,
+        );
       }
-    }catch(_){
-      if(!mounted)return;
-      setState((){_busy=false;_departingDevice=null;_departureStarted=false;
-        _localError=widget.engine.errorMessage??"Couldn't remove device.";});
+    });
+    try {
+      if (device.isCurrent) {
+        await engine.leaveGroup();
+        _finishRemoval();
+        return;
+      }
+      await engine.revokeDevice(device.deviceId);
+      if (!mounted) return;
+      final removed =
+          engine.isLinked &&
+          !engine.devices.any((peer) => peer.deviceId == device.deviceId);
+      if (removed && !MediaQuery.disableAnimationsOf(context)) {
+        setState(() => _departureStarted = true);
+      } else {
+        _finishRemoval();
+      }
+    } catch (_) {
+      final failure = device.isCurrent
+          ? "Couldn't disconnect this device."
+          : "Couldn't remove device.";
+      _finishRemoval(error: engine.errorMessage ?? failure);
     }
   }
 
-  Widget _removalDetails(SyncDeviceSummary dev,SyncPaletteTokens t){
-    return Padding(padding:const EdgeInsets.fromLTRB(12,0,12,10),child:Column(
-      crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
-        Text('Remove ${dev.deviceName}?',maxLines:2,overflow:TextOverflow.ellipsis,
-          style:TextStyle(color:t.textPrimary,fontSize:13,fontWeight:FontWeight.w800)),
-        const SizedBox(height:4),
-        Text('Saved progress will stay on this device.',style:TextStyle(color:t.textSecondary,fontSize:12)),
-        Align(alignment:Alignment.centerRight,child:Wrap(spacing:4,children:[
-          TextButton(key:const ValueKey('sync_cancel_revoke_btn'),onPressed:_busy?null:_cancelRemoval,child:const Text('Cancel')),
-          TextButton(key:const ValueKey('sync_confirm_revoke_btn'),onPressed:_busy?null:()=>_submitRemoval(dev),
-            style:TextButton.styleFrom(foregroundColor:t.warning),child:Text(_busy?'Removing…':'Remove device')),
-        ])),
-      ],
-    ));
-  }
-
-  Future<void> _confirmAndLeave() async {
-    final t = widget.tokens;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    final themes = InheritedTheme.capture(from: context, to: navigator.context);
-    final confirmed = await navigator.push(EpPanelRoute<bool>(
-      reducedMotion: MediaQuery.disableAnimationsOf(context),
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      pageBuilder: (ctx, animation, secondaryAnimation) => themes.wrap(SafeArea(child: EpPanelReveal(child: AlertDialog(
-        backgroundColor: t.dialogBg,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: t.dialogBorder),
-        ),
-        title: Text(
-          'Disconnect this device?',
-          style: TextStyle(
-            color: t.textPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: Text(
-          'Your saved progress will stay on this device.',
-          style: TextStyle(color: t.textSecondary, fontSize: 13.5, height: 1.45),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Cancel', style: TextStyle(color: t.textSecondary)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('Disconnect', style: TextStyle(color: t.warning)),
-          ),
-        ],
-      )))),
-    ));
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    await widget.engine.leaveGroup();
+  void _finishRemoval({String? error}) {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _mode = _ModalViewMode.home;
-      _bannerNotice = 'Device disconnected. Local progress is preserved.';
+      _confirmRemovalId = null;
+      _departingDevice = null;
+      _departureStarted = false;
+      _localError = error;
     });
   }
 
@@ -1018,17 +1061,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget _buildBanners(SyncPaletteTokens t) {
     final engine = widget.engine;
     final items = <Widget>[];
-    if (_bannerNotice != null && _bannerNotice!.isNotEmpty) {
-      items.add(
-        _NoticeBanner(
-          text: _bannerNotice!,
-          bgColor: t.accentSoft,
-          borderColor: t.accent,
-          textColor: t.textPrimary,
-          onDismiss: () => setState(() => _bannerNotice = null),
-        ),
-      );
-    }
     if (_localError != null && _localError!.isNotEmpty) {
       items.add(
         _NoticeBanner(
@@ -1037,16 +1069,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           borderColor: t.warning,
           textColor: t.textPrimary,
           onDismiss: () => setState(() => _localError = null),
-        ),
-      );
-    } else if (engine.status == SyncStatus.revoked &&
-        engine.statusMessage != null) {
-      items.add(
-        _NoticeBanner(
-          text: 'Device disconnected. Local progress is preserved.',
-          bgColor: t.warning.withValues(alpha: 0.14),
-          borderColor: t.warning,
-          textColor: t.textPrimary,
         ),
       );
     }
@@ -1213,7 +1235,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
           child: Column(mainAxisSize:MainAxisSize.min,children:[
             if (loading)
-              SyncQrSkeleton(key:const ValueKey('sync_qr_skeleton'),size:qrSize,color:t.surfaceInset,accent:t.accent)
+              SyncQrSkeleton(key:const ValueKey('sync_qr_skeleton'),size:qrSize,color:t.surfaceInset,isDark:t.isDark)
             else ...[
             SizedBox(width:qrSize,height:qrSize,child:Stack(alignment:Alignment.center,children:[
               if(display!=null)
@@ -1310,7 +1332,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
         const SizedBox(height: 10),
         GestureDetector(
-          onTap: () => _codeFocusNode.requestFocus(),
+          onTap: inputLocked ? null : _codeFocusNode.requestFocus,
           child: Stack(
             alignment: Alignment.center,
             children: [
@@ -1384,7 +1406,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     key: const ValueKey('sync_code_text_field'),
                     controller: _codeInputController,
                     focusNode: _codeFocusNode,
-                    readOnly: inputLocked,
+                    // Disable focus while pairing without changing the
+                    // configuration of a closing browser text connection.
+                    enabled: !inputLocked,
                     keyboardType: widget.isMobileSheet ? TextInputType.none : TextInputType.text,
                     onChanged: _onCodeInputChanged,
                     onSubmitted: (_) {
@@ -1417,7 +1441,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             child: Center(child: TweenAnimationBuilder<double>(
               tween: Tween(end: _pasteConfirmed ? 1 : 0),
               duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
-              builder: (context, progress, _) => AnimatedSize(
+              builder: (context, progress, _) => capsuleLabelSize(
                 duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 300),
                 child: OpticalCapsuleContent(
                   height: 30, fontSize: 11.5,
@@ -1508,14 +1532,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   // ---------------------------------------------------------------------------
   Widget _buildLinkedHomeBody(SyncPaletteTokens t) {
     final engine = widget.engine;
-    final actualDevices = SyncPresentation.fromEngine(engine,canScanQr:_canScan).devices;
-    final devices=actualDevices.toList();
-    final departing=_departingDevice;
-    if(departing!=null&&!devices.any((d)=>d.deviceId==departing.deviceId)){
-      devices.insert(_departingIndex.clamp(0,devices.length),departing);
-    }
-    _renderedDeviceIds=actualDevices.map((d)=>d.deviceId).toList();
     final presentation = SyncPresentation.fromEngine(engine, canScanQr: _canScan);
+    final devices = presentation.devices.toList();
+    final departing = _departingDevice;
+    if (departing != null &&
+        !devices.any((device) => device.deviceId == departing.deviceId)) {
+      devices.insert(_departingIndex.clamp(0, devices.length), departing);
+    }
     final freshness = presentation.freshness;
     final isWarn = freshness == SyncFreshness.pending || freshness == SyncFreshness.offline || freshness == SyncFreshness.error;
     final syncLabel = manualSyncStatusLabel(freshness,
@@ -1575,7 +1598,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         Padding(
           padding: const EdgeInsets.only(bottom: 7),
           child: Text(
-            'Devices (${actualDevices.length})',
+            'Devices (${devices.length})',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
@@ -1593,22 +1616,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 204),
             child: SingleChildScrollView(
-              physics: devices.length > 3 || _confirmRemovalId!=null
+              physics: devices.length > 3
                   ? const ClampingScrollPhysics()
                   : const NeverScrollableScrollPhysics(),
-              child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-                for(var idx=0;idx<devices.length;idx++) ...[
-                  if(idx>0) Divider(height:1,thickness:1,color:t.border),
-                  if(_departureStarted&&devices[idx].deviceId==departing?.deviceId)
-                    TweenAnimationBuilder<double>(key:ValueKey('sync_departing_${devices[idx].deviceId}'),
-                      tween:Tween(begin:0,end:1),duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:400),
-                      curve:const Cubic(.22,1,.36,1),child:_buildDeviceRow(devices[idx],t),
-                      builder:(context,value,child)=>ClipRect(child:Align(alignment:Alignment.topCenter,heightFactor:1-value,
-                        child:IgnorePointer(child:Opacity(opacity:1-value,child:Transform.translate(offset:Offset(0,12*value),
-                          child:ImageFiltered(imageFilter:ImageFilter.blur(sigmaX:2*value,sigmaY:2*value),child:child)))))))
-                  else _buildDeviceRow(devices[idx],t),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var index = 0; index < devices.length; index++)
+                    _buildDeviceRow(devices[index], t, divider: index > 0),
                 ],
-              ]),
+              ),
             ),
           ),
         ),
@@ -1618,17 +1636,41 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     );
   }
 
-  Widget _buildDeviceRow(SyncDeviceSummary dev,SyncPaletteTokens t){
-    final expanded=_confirmRemovalId==dev.deviceId&&!dev.isCurrent;
+  Widget _buildDeviceRow(
+    SyncDeviceSummary dev,
+    SyncPaletteTokens t, {
+    required bool divider,
+  }) {
+    final pending = _departingDevice?.deviceId == dev.deviceId;
+    final folding = pending && _departureStarted;
+    final open = _confirmRemovalId == dev.deviceId;
+    final confirmationColor = Color.alphaBlend(
+      t.isDark
+          ? t.textPrimary.withValues(alpha: .105)
+          : t.accent.withValues(alpha: .19),
+      t.cardFill,
+    );
     return DeviceRowMotion(
-      key:_deviceRowKeys.putIfAbsent(dev.deviceId,()=>GlobalKey<DeviceRowMotionState>()),
-      revision:_deviceRowRevision,expanded:expanded,
-      desktop:!widget.isMobileSheet&&MediaQuery.sizeOf(context).width>=600,
-      child:Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
+      key: ValueKey(dev.deviceId),
+      onFolded: folding ? _finishRemoval : null,
+      child: ExcludeSemantics(
+        excluding: folding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (divider) Divider(height: 1, thickness: 1, color: t.border),
+            DeviceRowConfirmation(
+              open: open,
+              committing: open && _busy,
+              color: confirmationColor,
+              details: _deviceConfirmationDetails(dev, t, open),
+              actionBuilder: (lid, highlight) =>
+                  _deviceAction(dev, t, lidProgress: lid, highlight: highlight),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 56, 8),
                   child: Row(
                     children: [
                       Container(
@@ -1643,7 +1685,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                                 : t.border,
                           ),
                         ),
-                        child: Center(child:SyncPlatformMark(dev.platform,size:17,color:dev.isCurrent?t.accent:t.textSecondary)),
+                        child: Center(
+                          child: SyncPlatformMark(
+                            dev.platform,
+                            size: 17,
+                            color: dev.isCurrent ? t.accent : t.textSecondary,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -1700,12 +1748,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                           ],
                         ),
                       ),
-                      const SizedBox(width:6),
-                      _deviceAction(dev,t),
                     ],
                   ),
                 ),
-      details:expanded?_removalDetails(dev,t):null,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2138,55 +2188,75 @@ class _PrimaryButton extends StatelessWidget {
     final active = enabled && onPressed != null;
     if (feedbackCapable) {
       final showingFeedback = feedback != null;
-      final fg = showingFeedback
+      final foreground = showingFeedback
           ? (tokens.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
           : tokens.accentFg;
-      final bg = showingFeedback ? tokens.surfaceInset : tokens.accent;
+      final background = showingFeedback
+          ? tokens.surfaceInset
+          : tokens.accent.withValues(alpha: active ? 1 : .35);
+      final showLoading = loading && !showingFeedback;
+      final displayLabel = feedback ?? label;
       final reduced = MediaQuery.disableAnimationsOf(context);
       final duration = reduced ? Duration.zero : const Duration(milliseconds: 380);
       return Semantics(
         liveRegion: showingFeedback,
-        child: ElevatedButton(
-          onPressed: active ? onPressed : null,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: bg, foregroundColor: fg,
-            disabledBackgroundColor: showingFeedback ? bg : tokens.accent.withValues(alpha: .35),
-            disabledForegroundColor: showingFeedback ? fg : tokens.accentFg.withValues(alpha: .65),
-            minimumSize: const Size.fromHeight(44), elevation: 0,
-            shape: StadiumBorder(
-              side: showingFeedback ? BorderSide(color: tokens.border) : BorderSide.none),
-          ),
-          child: AnimatedSwitcher(
-            duration: duration,
-            reverseDuration: reduced ? Duration.zero : const Duration(milliseconds: 250),
-            switchInCurve: const Cubic(.22, 1, .36, 1),
-            layoutBuilder: (current, previous) => Stack(
-              alignment: Alignment.center,
-              children: [...previous, if (current != null) current],
-            ),
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(animation), child: child),
-            ),
-            child: OpticalCapsuleContent(
-              key: ValueKey(feedback ?? label),
-              height: 44,
-              fontSize: 13.5,
-              leadingKind: OpticalCapsuleAdornment.icon,
-              leadingSize: 18,
-              leading: loading && !showingFeedback
-                  ? harmonyLoading ? EpHeroLoadingIcon(color: tokens.accentFg, size: 18, useHarmonyOverride: true)
-                    : SizedBox(width: 16, height: 16, child: CircularProgressIndicator(
-                    strokeWidth: 2, color: tokens.accentFg))
-                  : Icon(showingFeedback ? Icons.info_outline_rounded : icon, size: 18),
-              label: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: StaggeredCapsuleLabel(
-                  label: feedback ?? label,
-                  reduced: reduced,
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: fg),
+        child: TweenAnimationBuilder<Decoration>(
+          duration: duration,
+          curve: epRevealCurve,
+          tween: DecorationTween(
+            end: ShapeDecoration(
+              color: background,
+              shape: StadiumBorder(
+                side: BorderSide(
+                  color: showingFeedback ? tokens.border : Colors.transparent,
                 ),
               ),
+            ),
+          ),
+          builder: (context, decoration, content) {
+            final surface = decoration as ShapeDecoration;
+            return ElevatedButton(
+              onPressed: active ? onPressed : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: surface.color,
+                disabledBackgroundColor: surface.color,
+                foregroundColor: foreground,
+                minimumSize: const Size.fromHeight(44),
+                elevation: 0,
+                shape: surface.shape as StadiumBorder,
+                animationDuration: Duration.zero,
+              ),
+              child: content,
+            );
+          },
+          child: AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: epRevealCurve,
+            switchOutCurve: const FlippedCurve(epRevealCurve),
+            layoutBuilder: _ConnectButtonContent.layout,
+            transitionBuilder: _ConnectButtonContent.transition,
+            child: _ConnectButtonContent(
+              key: ValueKey((displayLabel, showingFeedback, showLoading)),
+              label: displayLabel,
+              reduced: reduced,
+              foreground: foreground,
+              leading: showLoading
+                  ? harmonyLoading
+                      ? EpHeroLoadingIcon(
+                          color: foreground, size: 18, useHarmonyOverride: true)
+                      : SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2, color: foreground),
+                        )
+                  : Icon(
+                      showingFeedback ? Icons.info_outline_rounded : icon,
+                      size: 18,
+                      color: active || showingFeedback
+                          ? foreground
+                          : foreground.withValues(alpha: .65),
+                    ),
             ),
           ),
         ),
@@ -2219,4 +2289,72 @@ class _PrimaryButton extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ConnectButtonContent extends StatelessWidget {
+  const _ConnectButtonContent({
+    super.key,
+    required this.label,
+    required this.reduced,
+    required this.foreground,
+    required this.leading,
+    this.visibility = kAlwaysCompleteAnimation,
+  });
+
+  final String label;
+  final bool reduced;
+  final Color foreground;
+  final Widget leading;
+  final Animation<double> visibility;
+
+  static Widget layout(Widget? current, List<Widget> outgoing) => Stack(
+        alignment: Alignment.center,
+        children: [
+          for (final child in outgoing)
+            ExcludeSemantics(key: child.key, child: child),
+          if (current != null)
+            ExcludeSemantics(key: current.key, excluding: false, child: current),
+        ],
+      );
+
+  static Widget transition(Widget child, Animation<double> visibility) {
+    final content = child as _ConnectButtonContent;
+    return FadeTransition(
+      opacity: visibility,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0, .3), end: Offset.zero)
+            .animate(visibility),
+        child: _ConnectButtonContent(
+          key: content.key,
+          label: content.label,
+          reduced: content.reduced,
+          foreground: content.foreground,
+          leading: content.leading,
+          visibility: visibility,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => OpticalCapsuleContent(
+        height: 44,
+        fontSize: 13.5,
+        leadingKind: OpticalCapsuleAdornment.icon,
+        leadingSize: 18,
+        leading: leading,
+        label: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: StaggeredCapsuleLabel(
+            label: label,
+            reduced: reduced,
+            visibility: visibility,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: foreground,
+            ),
+          ),
+        ),
+      );
 }
