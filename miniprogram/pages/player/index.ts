@@ -13,6 +13,7 @@
 
 import { WechatCloudAdapter } from '../../adapters/wechat/cloud';
 import { createPlayerAudio } from '../../adapters/wechat/playerAudio';
+import { playbackHaptic } from '../../adapters/wechat/playbackHaptic';
 import { prefetchPlayableUrls } from '../../adapters/wechat/cloudAudioUrl';
 import { PlaybackDiagnosticSession } from '../../core/playbackDiagnostics';
 import { APP_DISPLAY_NAME, ENABLE_MULTI_DEVICE_SYNC, USE_MOCK_DATA } from '../../config/env';
@@ -526,6 +527,11 @@ Page<PageData, PageCustom>({
     });
 
     this.setupAudio();
+    // Only the icon on the card requests feedback on a cold start.
+    // Opening the card itself can also carry autoPlay=1.
+    if (initialMode === 'resume' && query.autoPlay === '1' && query.fromPlayButton === '1') {
+      playbackHaptic.expect('play');
+    }
 
     this.unsubscribeEntitlement = entitlementService.subscribe((isVip) => {
       if (isVip && this.data.isLessonLocked) {
@@ -567,6 +573,7 @@ Page<PageData, PageCustom>({
   },
 
   onHide() {
+    playbackHaptic.cancel();
     this.localDiagnostics?.background();
     this.saveLocalDiagnostics();
     // §4.1.1：页面隐藏立即尝试保存；§4.1.7 锚点已在打开课程时写入，这里不动。
@@ -580,6 +587,7 @@ Page<PageData, PageCustom>({
   },
 
   onUnload() {
+    playbackHaptic.cancel();
     this.saveLocalDiagnostics();
     this.stopTick();
     this.hideLocateBar();
@@ -688,6 +696,7 @@ Page<PageData, PageCustom>({
       onPlay: () => {
         this.localDiagnostics?.playEvent();
         this.setData({ isPlaying: true, isAudioLoading: false });
+        playbackHaptic.confirm('play');
         this.setKeepScreenOn(true);
         this.refreshTrackUnderline();
         this.startTick();
@@ -695,12 +704,16 @@ Page<PageData, PageCustom>({
       onPause: () => {
         this.localDiagnostics?.pauseEvent();
         this.setData({ isPlaying: false });
+        playbackHaptic.confirm('pause');
         this.setKeepScreenOn(false);
         this.commitProgress('pause');
         this.refreshTrackUnderline();
         this.stopTick();
       },
-      onEnded: () => this.handleEnded(),
+      onEnded: () => {
+        playbackHaptic.cancel();
+        this.handleEnded();
+      },
       onSeeked: (positionSec: number) => {
         this.clockSample = { positionSec, atMs: Date.now() };
         this.tick(true);
@@ -721,6 +734,7 @@ Page<PageData, PageCustom>({
         this.setData({ isAudioLoading: true });
       },
       onError: (err) => {
+        playbackHaptic.cancel();
         if (this.audioLoadToken !== undefined) {
           playbackSession.endAudioLoad(this.audioLoadToken);
         }
@@ -741,6 +755,7 @@ Page<PageData, PageCustom>({
 
     // §4.1.1 / §5.2：切课前保存**离开音轨**的有效断点（此时 detail 仍是旧课）。
     if (previousLessonId && previousLessonId !== lessonId) {
+      playbackHaptic.cancel();
       this.commitProgress('lessonSwitch');
       this.stopTick();
       this.clockSample = undefined;
@@ -1080,6 +1095,7 @@ Page<PageData, PageCustom>({
       this.prefetchAdjacentLessons(lessonId);
     } catch (err) {
       if (this.loadToken !== token) return;
+      playbackHaptic.cancel();
       console.error('[player] 课程加载失败：', err);
       // 载源失败必须解锁，否则该课该轨的断点会被永久抑制（§4.1.2 兜底）。
       playbackSession.endAudioLoad(this.audioLoadToken ?? 0);
@@ -1897,6 +1913,7 @@ Page<PageData, PageCustom>({
       const limitSeg = segs && segs[this.maxAllowedSegIdx as number];
       const pos = this.effectivePositionSec();
       if (limitSeg && pos >= limitSeg.end) {
+        playbackHaptic.cancel();
         this.setData({ isPlaying: false, isAudioLoading: false, isTrialPaused: true, showUnlockModal: true });
         this.scrollToTrialLockCard();
         return;
@@ -2282,12 +2299,21 @@ Page<PageData, PageCustom>({
   },
 
   onToggle(): void {
+    playbackHaptic.cancel();
     if (this.data.isTrialPaused) {
       this.setData({ showUnlockModal: true });
       this.scrollToTrialLockCard();
       return;
     }
-    this.togglePlay();
+    if (!this.data.ended && this.audio && this.detail) {
+      playbackHaptic.expect(this.data.isPlaying ? 'pause' : 'play');
+    }
+    try {
+      this.togglePlay();
+    } catch (error) {
+      playbackHaptic.cancel();
+      throw error;
+    }
   },
 
   onPrevSentence(): void {

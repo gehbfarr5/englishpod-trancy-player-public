@@ -17,6 +17,8 @@ bool get syncIsWeb => !isHarmonyHost;
 
 void notifyHarmonySyncModalVisible(bool visible) {
   if (isHarmonyHost) {
+    // A closed modal invalidates the matching ScanKit request in the host.
+    if (!visible) _cancelQrScan?.call();
     // Keep modal visibility separate from playback metadata on the host bridge.
     // ignore: avoid_print
     print('[EP_SYNC_MODAL]${visible ? 'open' : 'closed'}');
@@ -48,13 +50,13 @@ String defaultSyncDeviceName(String platform) {
 Future<String> resolveSyncDeviceName(String platform) async => defaultSyncDeviceName(platform);
 
 Future<bool> detectSyncQrCapability() async {
-  if (!isHarmonyHost) return false;
-  try {
-    final supported = globalContext.getProperty<JSBoolean?>('__epCanScanQr'.toJS);
-    return supported?.toDart ?? true; // existing Harmony bridge remains supported
-  } catch (_) {
-    return true;
+  if (!isHarmonyHost || Uri.base.queryParameters['epQrBridge'] == '0') {
+    return false;
   }
+  final supported = globalContext.getProperty<JSAny?>('__epCanScanQr'.toJS);
+  // Older hosts do not set the optional capability flag.
+  return supported == null ||
+      (supported.isA<JSBoolean>() && (supported as JSBoolean).toDart);
 }
 
 ValueNotifier<HostSafeInsets>? _safeInsetsNotifier;
@@ -171,70 +173,76 @@ String resolveDefaultSyncBaseUrl() {
   return '';
 }
 
-Completer<QrScanResult>? _pendingQrScan;
+void Function()? _cancelQrScan;
+int _qrScanSequence = 0;
 
 Future<QrScanResult> invokePlatformQrScanner() async {
-  if (!isHarmonyHost) {
+  if (!isHarmonyHost || Uri.base.queryParameters['epQrBridge'] == '0') {
     return const QrScanResult(status: QrScanStatus.unavailable);
   }
-  if (_pendingQrScan != null && !_pendingQrScan!.isCompleted) {
-    _pendingQrScan!.complete(const QrScanResult(status: QrScanStatus.cancelled));
+  if (_cancelQrScan != null) {
+    return const QrScanResult(status: QrScanStatus.error);
   }
+  // Older ArkWeb shells only return (status, payload). New shells advertise
+  // the third argument so an old or untagged result cannot claim a new scan.
+  final scanId = Uri.base.queryParameters['epQrBridge'] == '2'
+      ? '${DateTime.now().microsecondsSinceEpoch}-${++_qrScanSequence}'
+      : null;
   final completer = Completer<QrScanResult>();
-  _pendingQrScan = completer;
+  const failure = QrScanResult(status: QrScanStatus.error);
 
-  globalContext['__epOnQrScanResult'] = ((JSString status, JSString payload) {
-    final active = _pendingQrScan;
-    if (active == null || active.isCompleted) return;
-    final st = status.toDart;
-    final pl = payload.toDart;
-    switch (st) {
-      case 'success':
-        if (pl.trim().isNotEmpty) {
-          active.complete(
-            QrScanResult(status: QrScanStatus.success, payload: pl.trim()),
-          );
-        } else {
-          active.complete(const QrScanResult(status: QrScanStatus.cancelled));
-        }
-        break;
-      case 'permission_denied':
-        active.complete(
-          const QrScanResult(status: QrScanStatus.permissionDenied),
-        );
-        break;
-      case 'error':
-        active.complete(
-          QrScanResult(
-            status: QrScanStatus.error,
-            message: pl.isEmpty ? null : pl,
-          ),
-        );
-        break;
-      case 'cancelled':
-      default:
-        active.complete(const QrScanResult(status: QrScanStatus.cancelled));
-        break;
+  void finish(QrScanResult result) {
+    if (completer.isCompleted) return;
+    _cancelQrScan = null;
+    globalContext['__epOnQrScanResult'] = null;
+    completer.complete(result);
+  }
+
+  _cancelQrScan = () {
+    if (scanId != null) {
+      finish(const QrScanResult(status: QrScanStatus.cancelled));
     }
-  }).toJS;
+  };
+
+  void receive(JSAny? status, JSAny? payload, [JSAny? id]) {
+    if (id != null && !id.isA<JSString>()) return;
+    if ((id as JSString?)?.toDart != scanId) return;
+    if (!status.isA<JSString>() || !payload.isA<JSString>()) {
+      finish(failure);
+      return;
+    }
+    final text = (payload as JSString).toDart.trim();
+    finish(switch ((status as JSString).toDart) {
+      'success' when text.isNotEmpty =>
+        QrScanResult(status: QrScanStatus.success, payload: text),
+      'permission_denied' =>
+        const QrScanResult(status: QrScanStatus.permissionDenied),
+      'cancelled' => const QrScanResult(status: QrScanStatus.cancelled),
+      _ => failure,
+    });
+  }
 
   try {
+    globalContext['__epOnQrScanResult'] = receive.toJS;
     final consoleObj = globalContext.getProperty<JSObject>('console'.toJS);
+    final idField = scanId == null ? '' : ',"scanId":"$scanId"';
     consoleObj.callMethod<JSAny?>(
       'log'.toJS,
-      '[EP_BRIDGE]{"action":"scanQr"}'.toJS,
+      '[EP_BRIDGE]{"action":"scanQr"$idField}'.toJS,
     );
-  } catch (e) {
-    if (!completer.isCompleted) {
-      completer.complete(
-        QrScanResult(status: QrScanStatus.error, message: e.toString()),
-      );
-    }
+  } catch (_) {
+    finish(failure);
   }
 
   return completer.future.timeout(
     const Duration(seconds: 120),
-    onTimeout: () => const QrScanResult(status: QrScanStatus.cancelled),
+    onTimeout: () {
+      // A legacy shell can only be safely reused after its outstanding
+      // callback has drained. The timed-out caller never gets that result.
+      const timeout = QrScanResult(status: QrScanStatus.timedOut);
+      if (scanId != null) finish(timeout);
+      return timeout;
+    },
   );
 }
 

@@ -160,6 +160,8 @@ page {
   --ep-dur-mid: 220ms;
   --ep-dur-fast: 250ms;
   --ep-dur-scroll: 380ms;
+  /* 拖动时由当前面板覆盖，松手关闭时从现有位置继续下移。 */
+  --ep-panel-pull: 0px;
   --ep-ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ep-ease-bounce: cubic-bezier(0.34, 1.38, 0.64, 1);
   --ep-ease-m3-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
@@ -174,7 +176,7 @@ page {
   /* 三段胶囊内容：slide 4%（相对容器宽度） */
   --ep-slide-tab-pct: 4%;
 
-  /* ---- Hero 播放/暂停键：**静态**圆角与阴影（形变 + 触感 + 图标交换动画均已按「减少动效」移除）----
+  /* ---- Hero 播放/暂停键：静态圆角与阴影，触感由播放器在响应后单独触发 ----
    * 固定采用「暂停态」参数（更中性的常驻外观）：30 胶囊 + blur 16。
    * 保留 `--ep-hero-icon` / `--ep-hero-h`（尺寸令牌，见基础排版区）。 */
   --ep-hero-radius: 30px;

@@ -81,6 +81,12 @@ Future<QrScanResult> invokePlatformQrScanner() async {
   } on MissingPluginException {
     return const QrScanResult(status: QrScanStatus.unavailable);
   } on PlatformException catch (e) {
+    if (e.code == 'SCAN_TIMEOUT') {
+      return const QrScanResult(status: QrScanStatus.timedOut);
+    }
+    if (e.code == 'CAMERA_UNAVAILABLE') {
+      return const QrScanResult(status: QrScanStatus.unavailable);
+    }
     if (e.code == 'CAMERA_PERMISSION_DENIED') {
       return QrScanResult(
         status: QrScanStatus.permissionDenied,

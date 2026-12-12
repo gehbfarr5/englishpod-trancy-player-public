@@ -11,6 +11,7 @@
  */
 
 import { WechatCloudAdapter } from '../../adapters/wechat/cloud';
+import { playbackHaptic } from '../../adapters/wechat/playbackHaptic';
 import { APP_DISPLAY_NAME, ENABLE_MULTI_DEVICE_SYNC, USE_MOCK_DATA } from '../../config/env';
 import { isLessonLocked } from '../../core/entitlement';
 import {
@@ -246,10 +247,12 @@ Page<PageData, PageCustom>({
   },
 
   onHide() {
+    playbackHaptic.cancel();
     this.isPageVisible = false;
   },
 
   onUnload() {
+    playbackHaptic.cancel();
     this.isPageVisible = false;
     this.unsubscribeProgress?.();
     this.unsubscribeLessonChange?.();
@@ -510,12 +513,13 @@ Page<PageData, PageCustom>({
       srcLoadedInProcess: playbackSession.isSrcLoadedInProcess(),
     });
     if (action === 'toggle') {
-      playbackSession.togglePlay();
+      playbackHaptic.expect(session.isPlaying ? 'pause' : 'play');
+      if (!playbackSession.togglePlay()) playbackHaptic.cancel();
       this.setData({ isPlaying: playbackSession.getState().isPlaying });
     } else if (action === 'navigate') {
       // 点击继续收听卡播放图标：明确请求播放
       wx.navigateTo({
-        url: `/pages/player/index?lessonId=${targetId}&intent=resume&autoPlay=1`,
+        url: `/pages/player/index?lessonId=${targetId}&intent=resume&autoPlay=1&fromPlayButton=1`,
       });
     }
   },

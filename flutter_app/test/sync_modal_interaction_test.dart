@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
@@ -9,6 +10,7 @@ import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
+import 'package:englishpod_trancy/widgets/sync/sync_showcase.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,8 @@ Future<SyncEngine> openSync(
   String platform = 'harmonyos',
   SyncApiClient? api,
   QrScannerCallback? scanner,
+  bool useHostScanner = false,
+  bool scaleModalOnly = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -44,13 +48,17 @@ Future<SyncEngine> openSync(
     heartbeatInterval: const Duration(days: 1),
   );
   await engine.initialize();
-  await tester.pumpWidget(MaterialApp(
-      home: ImmersivePlayerScreen(
+  final home = ImmersivePlayerScreen(
     webPlayer: player,
     initialPreference: AppThemePreference.dark,
     syncEngine: engine,
-    qrScanner: scanner ?? (_) async => null,
-  )));
+    qrScanner: useHostScanner ? null : scanner ?? (_) async => null,
+  );
+  // The modal uses the root Navigator. This lets us exercise its text scale
+  // independently of the player and lesson list beneath the barrier.
+  await tester.pumpWidget(MaterialApp(
+    home: scaleModalOnly ? MediaQuery.withNoTextScaling(child: home) : home,
+  ));
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
@@ -100,6 +108,249 @@ Future<void> systemBack(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a native timeout appears inside Connect and accepts a retry', (tester) async {
+    const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'supportsQrScan') return true;
+      expect(call.method, 'scanQrCode');
+      if (++attempts == 1) throw PlatformException(code: 'SCAN_TIMEOUT');
+      return 'epsync://v1/pair?c=K7M9P2XR';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = await openSync(tester, platform: 'android', useHostScanner: true);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Scan timed out'), findsOneWidget);
+    await tester.tap(scan);
+    await tester.pumpAndSettle();
+    expect(find.text('Devices (2)'), findsOneWidget);
+    expect(attempts, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('camera discovery failure keeps code entry available', (tester) async {
+    const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      throw PlatformException(code: 'UNAVAILABLE');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = await openSync(tester, platform: 'ios', useHostScanner: true);
+    expect(calls, ['supportsQrScan']);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_scan_qr_btn')), findsNothing);
+    expect(find.byKey(const ValueKey('sync_code_text_field')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  group('linked sheet', () {
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final viewport = find.byKey(const ValueKey('sync_device_scroll'));
+    final add = find.byKey(const ValueKey('sync_add_device_btn'));
+    final enter = find.byKey(const ValueKey('sync_linked_enter_code_btn'));
+
+    Future<SyncEngine> linked(WidgetTester tester, FakeSyncApiClient api,
+        {String platform = 'harmonyos', bool scaleModalOnly = false}) async {
+      final engine = await openSync(tester,
+          api: api, platform: platform, scaleModalOnly: scaleModalOnly);
+      await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+      await pumpSheet(tester);
+      await tester.enterText(
+          find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Devices (2)'), findsOneWidget);
+      return engine;
+    }
+
+    Future<void> devices(WidgetTester tester, SyncEngine engine,
+        FakeSyncApiClient api, int count) async {
+      api.serverDevices = [
+        ...engine.devices.where((d) => d.deviceId == 'dev-a' || d.deviceId == 'dev-b'),
+        for (var i = 3; i <= count; i++)
+          SyncDeviceSummary(
+            deviceId: 'extra-$i',
+            deviceName: 'Tablet $i',
+            platform: 'android',
+            createdAtMs: api.serverTimeMs - i * 1000,
+            lastSeenAtMs: api.serverTimeMs - i * 1000,
+            isCurrent: false,
+          ),
+      ];
+      await engine.refreshDevices();
+      await tester.pumpAndSettle();
+      expect(find.text('Devices ($count)'), findsOneWidget);
+    }
+
+    testWidgets('iPhone disconnect returns to pairing inside the original panel',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'ios');
+      final sheet = tester.element(surface);
+      api.serverDevices = engine.devices.where((d) => d.isCurrent).toList();
+      await engine.refreshDevices();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.element(surface), same(sheet));
+      expect(enter, findsOneWidget);
+      final pairing = find.byKey(const ValueKey('sync_enter_code_btn'));
+      expect(pairing, findsOneWidget);
+      expect(tester.getCenter(pairing).dx, lessThan(tester.getCenter(enter).dx));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(enter, findsNothing);
+      expect(pairing.hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('uses real content height and restores the cap for pairing',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api);
+      final two = tester.getRect(surface);
+      expect(two.height, lessThan(430));
+      expect(two.bottom, 744);
+      expect(two.bottom - tester.getBottomLeft(enter).dy, closeTo(18, 1));
+      await devices(tester, engine, api, 3);
+      final three = tester.getRect(surface);
+      expect(three.height - two.height, closeTo(57, 1));
+      expect(three.bottom, two.bottom);
+      await tester.tap(enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(tester.getSize(surface).height, inExclusiveRange(three.height, 620));
+      await pumpSheet(tester);
+      expect(tester.getSize(surface).height, 620);
+      await systemBack(tester);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface), three);
+      await tester.tap(add);
+      await pumpSheet(tester);
+      expect(tester.getSize(surface).height, 620);
+      await systemBack(tester);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface), three);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('scrolls only the rows and keeps a scroll-to-top drag in the list',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api);
+      await devices(tester, engine, api, 10);
+      final bounds = tester.getRect(surface);
+      expect(bounds.height, 620);
+      expect(tester.getSize(viewport).height, greaterThan(300));
+      final header = tester.getRect(find.text('Devices (10)'));
+      final footer = tester.getRect(add);
+      final last = find.byKey(const ValueKey('sync_revoke_extra-10'));
+      expect(last.hitTestable(), findsNothing);
+      await tester.drag(viewport, const Offset(0, -430));
+      await tester.pumpAndSettle();
+      expect(last.hitTestable(), findsOneWidget);
+      expect(tester.getRect(find.text('Devices (10)')), header);
+      expect(tester.getRect(add), footer);
+      await tester.drag(viewport, const Offset(0, 410));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface), bounds);
+      expect(find.byKey(const ValueKey('sync_leave_group_btn')).hitTestable(), findsOneWidget);
+      await tester.drag(viewport, const Offset(0, 125));
+      await tester.pumpAndSettle();
+      expect(surface, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('a refresh from ten devices to two clears the scroll offset',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'android');
+      final compact = tester.getRect(surface);
+      await devices(tester, engine, api, 10);
+      await tester.drag(viewport, const Offset(0, -420));
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<SingleChildScrollView>(viewport).controller!;
+      expect(scroll.offset, greaterThan(0));
+      await devices(tester, engine, api, 2);
+      expect(scroll.offset, 0);
+      expect(tester.getRect(surface), compact);
+      expect(find.byKey(const ValueKey('sync_leave_group_btn')).hitTestable(),
+          findsOneWidget);
+      expect(enter.hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('short mobile height and safe inset leave both actions reachable',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'ios');
+      tester.view.physicalSize = const Size(390, 568);
+      tester.view.padding = const FakeViewPadding(bottom: 34);
+      addTearDown(tester.view.resetPadding);
+      await devices(tester, engine, api, 5);
+      expect(tester.getSize(surface).height, 474);
+      expect(tester.getBottomLeft(enter).dy, lessThanOrEqualTo(568 - 34));
+      expect(add.hitTestable(), findsOneWidget);
+      await tester.drag(viewport, const Offset(0, -175));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sync_revoke_extra-5')).hitTestable(), findsOneWidget);
+      await tester.drag(find.byKey(const ValueKey('sync_sheet_drag_handle')), const Offset(0, 140));
+      await tester.pumpAndSettle();
+      expect(surface, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('large text on a short screen keeps the last action accessible',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, scaleModalOnly: true);
+      tester.view.physicalSize = const Size(390, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await devices(tester, engine, api, 8);
+      final heading = tester.element(find.text('Devices (8)'));
+      expect(MediaQuery.textScalerOf(heading).scale(12), closeTo(21.6, .01));
+      expect(tester.getSize(surface).height, 474);
+      await tester.drag(viewport, const Offset(0, -1100));
+      await tester.pumpAndSettle();
+      expect(enter.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('centered web panel shrinks and supports very short viewports',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'web');
+      expect(tester.getCenter(surface), const Offset(220, 372));
+      expect(tester.getSize(surface).height, lessThan(430));
+      tester.view.physicalSize = const Size(680, 242);
+      await devices(tester, engine, api, 8);
+      expect(tester.getSize(surface).height, lessThanOrEqualTo(218));
+      await tester.drag(viewport, const Offset(0, -760));
+      await tester.pumpAndSettle();
+      expect(enter.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+  });
+
   testWidgets('a revoked device can enter a code and pair again', (tester) async {
     final api = FakeSyncApiClient();
     final engine = await openSync(tester, api: api);
@@ -127,23 +378,161 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('scanner fills the code while connecting then opens devices directly', (tester) async {
+  testWidgets('scanner retry clears the old error, fills the code and opens devices directly', (tester) async {
     final api = _DelayedApi();
+    var scans = 0;
     final engine = await openSync(tester, api: api,
-      scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+      scanner: (_) async => ++scans == 1 ? 'invalid' : 'epsync://v1/pair?c=K7M9P2XR');
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Invalid pairing QR code'), findsOneWidget);
+    // Retry before the 2.4s feedback timer can dismiss the previous error.
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Invalid pairing QR code'), findsNothing);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field'))).controller!.text.replaceAll('-', ''), 'K7M9P2XR');
     expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
     expect(capsuleLabel('Connecting…'), findsOneWidget);
     api.gate.complete();
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(api.claimCalls, 1);
     expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('Connected · Done'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  for (final platform in ['android', 'ios']) {
+    testWidgets('$platform scanner ignores duplicate taps and restores retry and Paste on cancel', (tester) async {
+      final api = FakeSyncApiClient();
+      final scans = <Completer<String?>>[];
+      final engine = await openSync(tester, platform: platform, api: api, scanner: (_) {
+        final scan = Completer<String?>();
+        scans.add(scan);
+        return scan.future;
+      });
+      await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+      await pumpSheet(tester);
+      final qrScan = find.byKey(const ValueKey('sync_qr_to_scan_btn'));
+      await tester.tap(qrScan);
+      await tester.tap(qrScan);
+      expect(scans, hasLength(1));
+      scans.single.complete(null);
+      await pumpSheet(tester);
+      expect(find.text('Pairing code'), findsOneWidget);
+      await systemBack(tester);
+      await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+      await pumpSheet(tester);
+      final field = find.byKey(const ValueKey('sync_code_text_field'));
+      await tester.enterText(field, 'K7M9');
+      await tester.pump();
+      for (final count in [2, 3]) {
+        await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+        expect(scans, hasLength(count));
+        scans.last.complete(null);
+        await pumpSheet(tester);
+        expect(tester.widget<TextField>(field).controller!.text, 'K7M9');
+        expect(capsuleLabel('Connect'), findsOneWidget);
+      }
+
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': 'K7M9-P2XR'};
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+      await pumpSheet(tester);
+      expect(tester.widget<TextField>(field).controller!.text, 'K7M9-P2XR');
+      expect(api.claimCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+  }
+
+  testWidgets('scanner callbacks from a previous visit or a closed sheet are ignored', (tester) async {
+    final api = FakeSyncApiClient();
+    final oldScan = Completer<String?>();
+    final currentScan = Completer<String?>();
+    var calls = 0;
+    final engine = await openSync(tester, api: api,
+        scanner: (_) => ++calls == 1 ? oldScan.future : currentScan.future);
+    final enter = find.byKey(const ValueKey('sync_enter_code_btn'));
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(enter);
+    await pumpSheet(tester);
+    await tester.tap(scan);
+    await systemBack(tester);
+    await tester.tap(enter);
+    await pumpSheet(tester);
+    await tester.tap(scan);
+    oldScan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await pumpSheet(tester);
+    expect(api.claimCalls, 0);
+    await tester.tap(scan);
+    expect(calls, 2, reason: 'the old result must not unlock the active scanner');
+    await tester.tapAt(const Offset(12, 40));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+    currentScan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await tester.pump();
+    expect(api.claimCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('current Harmony device keeps its mark with a legacy Web record',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, api: api,
+        scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+    await pumpSheet(tester);
+    api.serverDevices = [
+      for (final device in engine.devices)
+        SyncDeviceSummary.fromJson({...device.toJson(), 'platform': 'web'}),
+    ];
+    await engine.refreshDevices();
+    await tester.pumpAndSettle();
+    final self = find.byKey(const ValueKey('sync_device_mark_dev-b'));
+    final peer = find.byKey(const ValueKey('sync_device_mark_dev-a'));
+    expect(tester.widget<SyncPlatformMark>(self).platform, 'harmonyos');
+    expect(tester.getSize(self), const Size.square(22));
+    expect(tester.widget<SyncPlatformMark>(peer).platform, 'web');
+
+    // The old 22px mark passed the size check with a dash and a hook in
+    // place of OS. Check the painted strokes and the counter of the O.
+    final paint = tester.widget<CustomPaint>(
+        find.descendant(of: self, matching: find.byType(CustomPaint)));
+    await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(3);
+      paint.painter!.paint(canvas, paint.size);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(66, 66);
+      final pixels = (await image.toByteData())!;
+      int alpha(double x, double y) {
+        final px = (x * 66 / 24).floor();
+        final py = (y * 66 / 24).floor();
+        return pixels.getUint8((py * 66 + px) * 4 + 3);
+      }
+      expect(alpha(5.5, 16), greaterThan(100));
+      expect(alpha(7.9, 13.4), greaterThan(100));
+      expect(alpha(7.9, 18.8), greaterThan(100));
+      expect(alpha(7.9, 16), 0);
+      expect(alpha(13.7, 14.7), greaterThan(100));
+      expect(alpha(18.5, 17.4), greaterThan(100));
+      expect(alpha(16, 18.9), greaterThan(100));
+      image.dispose();
+      picture.dispose();
+    });
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
@@ -254,7 +643,12 @@ void main() {
     final peerRow = find.byKey(const ValueKey('dev-a'));
     final confirm = find.byKey(const ValueKey('sync_confirm_revoke_btn'));
     final cancel = find.byKey(const ValueKey('sync_cancel_revoke_btn'));
-    final siblingTop = tester.getTopLeft(sibling).dy;
+    final card = find.byKey(const ValueKey('sync_device_card'));
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final bounds = tester.getRect(surface);
+    double siblingOffset() =>
+        tester.getTopLeft(sibling).dy - tester.getTopLeft(card).dy;
+    final siblingTop = siblingOffset();
     final rowHeight = tester.getSize(peerRow).height;
     final trashCenter = tester.getCenter(peerAction);
     DeviceTrashIcon trashIn(Finder container) => tester.widget<DeviceTrashIcon>(
@@ -271,7 +665,7 @@ void main() {
     expect(trashIn(peerRow).lidProgress, greaterThan(0));
     expect(trashIn(selfAction).lidProgress, 0);
     expect(tester.getSize(peerRow).height, rowHeight);
-    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    expect(siblingOffset(), siblingTop);
     await tester.pumpAndSettle();
     expect(trashIn(confirm).semanticLabel, 'Confirm removal');
     expect(trashIn(confirm).lidProgress, closeTo(1, .01));
@@ -282,7 +676,7 @@ void main() {
     expect(cancelCenter.dx, lessThan(confirmCenter.dx));
     expect(confirmCenter.dx, closeTo(trashCenter.dx, 1));
     expect(tester.getSize(peerRow).height, rowHeight);
-    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    expect(siblingOffset(), siblingTop);
 
     await tester.tap(selfAction);
     await tester.pumpAndSettle();
@@ -292,14 +686,14 @@ void main() {
     expect(trashIn(confirm).lidProgress, closeTo(1, .01));
     expect(trashIn(peerAction).lidProgress, 0);
     expect(tester.getSize(peerRow).height, rowHeight);
-    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    expect(siblingOffset(), siblingTop);
 
     await tester.tap(cancel);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     final closingLid = trashIn(find.byKey(const ValueKey('dev-b'))).lidProgress;
     expect(closingLid, allOf(greaterThan(0), lessThan(1)));
-    expect(tester.getTopLeft(sibling).dy, siblingTop);
+    expect(siblingOffset(), siblingTop);
     await tester.pumpAndSettle();
     expect(trashIn(selfAction).lidProgress, 0);
     expect(confirm, findsNothing);
@@ -314,7 +708,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(api.revokeCalls, 1);
     expect(departing, findsOneWidget);
-    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(siblingOffset(), lessThan(siblingTop));
     expect(find.text('Devices (3)'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Device removed.'), findsNothing);
@@ -325,8 +719,10 @@ void main() {
     expect(find.text('iPhone 17'), findsNothing);
     expect(find.text('Remove iPhone 17?'), findsNothing);
     expect(find.text('Devices (2)'), findsOneWidget);
-    expect(tester.getTopLeft(sibling).dy, lessThan(siblingTop));
+    expect(siblingOffset(), lessThan(siblingTop));
     expect(find.text('Device removed.'), findsNothing);
+    expect(tester.getRect(surface).bottom, bounds.bottom);
+    expect(bounds.height - tester.getSize(surface).height, closeTo(rowHeight, 1));
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });

@@ -1,6 +1,7 @@
 enum QrScanStatus {
   success,
   cancelled,
+  timedOut,
   permissionDenied,
   unavailable,
   error,

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -84,6 +85,12 @@ void main() {
       await prefs.remove('ep_last_lesson_id');
       await prefs.setString('user_theme_preference', 'dark');
       await app.main();
+      if (Platform.isAndroid || Platform.isIOS) {
+        // A host with no camera may return false. A missing scanner plugin
+        // must fail this build instead of silently hiding Scan on all phones.
+        const scanner = MethodChannel('com.englishpod.trancy/qr_scanner');
+        expect(await scanner.invokeMethod<bool>('supportsQrScan'), isA<bool>());
+      }
       final card = find.byKey(const ValueKey('course_card_0001')).hitTestable();
       await until(tester, () => card.evaluate().isNotEmpty);
       expect(find.text('Native regression fixture'), findsWidgets);
@@ -94,8 +101,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
       }
       Future<void> toggle(bool from) async {
-        await tester.tap(hero(from).first);
-        await playing(!from);
+        // Observe the actual platform messages without replacing the audio
+        // player or suppressing the native feedback delivered by the engine.
+        final messenger = tester.binding.defaultBinaryMessenger;
+        const channel = SystemChannels.platform;
+        final events = <Object?>[];
+        messenger.setMockMessageHandler(channel.name, (data) async {
+          final call = channel.codec.decodeMethodCall(data);
+          if (call.method == 'HapticFeedback.vibrate') events.add(call.arguments);
+          return messenger.delegate.send(channel.name, data);
+        });
+        try {
+          await tester.tap(hero(from).first);
+          await playing(!from);
+          expect(events, ['HapticFeedbackType.selectionClick']);
+        } finally {
+          messenger.setMockMessageHandler(channel.name, null);
+        }
       }
       Future<Map<String, dynamic>> checkpoint() async {
         await prefs.reload();
@@ -136,6 +158,13 @@ void main() {
       expect((restored['pbPosSec'] as num).toDouble(), greaterThanOrEqualTo(pbSeconds - 0.5));
       expect((restored['dgPosSec'] as num).toDouble(), greaterThan(1));
       await binding.takeScreenshot('N02-pb-restored');
+      await tester.tap(find.byIcon(Icons.speed_rounded).hitTestable().first);
+      final panel = find.byKey(const ValueKey('playback_speed_sheet'));
+      await until(tester, () => panel.evaluate().isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Playback Speed'), findsOneWidget);
+      await tester.tapAt(const Offset(24, 80));
+      await until(tester, () => panel.evaluate().isEmpty);
       expect(tester.takeException(), isNull);
     });
   }, timeout: const Timeout(Duration(minutes: 3)));

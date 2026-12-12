@@ -405,3 +405,74 @@ describe('BackgroundAudioAdapter · 切轨防旧源污染与进度同步', () =>
     assert.deepEqual(shared.calls.seek, [0], 'canplay 时显式补做 seek(0)');
   });
 });
+
+test('transport taps buzz once on accepted audio events only, including Continue Listening', async (t) => {
+  resetBam();
+  const env = globalThis as any;
+  const taps: string[] = [];
+  const originalPage = env.Page;
+  const originalVibrate = env.wx.vibrateShort;
+  const definitions: any[] = [];
+  env.Page = (page: unknown) => definitions.push(page);
+  env.wx.vibrateShort = ({ type }: {type:string}) => taps.push(type);
+  t.after(() => {
+    env.Page = originalPage;
+    env.wx.vibrateShort = originalVibrate;
+    resetBam();
+  });
+  await import('../../pages/player/index');
+  await import('../../pages/library/index');
+  const [player, library] = definitions;
+  const noop = () => {};
+  player.setData = (patch: object) => Object.assign(player.data, patch);
+  Object.assign(player, {
+    detail: {}, startTick:noop, stopTick:noop, setKeepScreenOn:noop, commitProgress:noop,
+    refreshTrackUnderline:noop, scrollToTrialLockCard:noop, saveLocalDiagnostics:noop,
+  });
+  player.setupAudio();
+  shared.handlers.onPlay!(); // Automatic playback
+  shared.handlers.onPause!();
+  assert.deepEqual(taps, []);
+  player.onToggle();
+  assert.deepEqual(taps, []);
+  shared.handlers.onPlay!();
+  shared.handlers.onPlay!();
+  assert.deepEqual(taps, ['light']);
+  player.onToggle();
+  assert.equal(taps.length, 1);
+  shared.handlers.onPause!();
+  shared.handlers.onPause!();
+  assert.deepEqual(taps, ['light','light']);
+
+  player.data.isTrialPaused = true;
+  player.onToggle();
+  assert.equal(player.data.showUnlockModal,true);
+  shared.handlers.onPlay!();
+  player.data.isTrialPaused = false;
+  player.onToggle();
+  shared.handlers.onStop!();
+  shared.handlers.onPause!();
+  assert.equal(taps.length, 2, 'unlock and system stop are not transport responses');
+
+  const play = shared.bam.play;
+  shared.bam.play = () => { throw new Error('audio unavailable'); };
+  assert.throws(() => player.onToggle(), /audio unavailable/);
+  shared.bam.play = play;
+  shared.handlers.onPlay!();
+  assert.equal(taps.length, 2, 'failed commands must not arm a later automatic play');
+
+  playbackSession.markSrcLoaded();
+  playbackSession.setLessonInfo({lessonId:'0002'});
+  shared.bam.currentTime = 12;
+  library.getContinueLessonId = () => '0002';
+  library.setData = (patch: object) => Object.assign(library.data, patch);
+  library.onContinueToggle();
+  assert.equal(taps.length, 2, 'optimistic getState is not audio confirmation');
+  shared.handlers.onPlay!();
+  assert.equal(taps.length, 3);
+  shared.bam.paused = false;
+  library.onContinueToggle();
+  library.onHide();
+  shared.handlers.onPause!();
+  assert.equal(taps.length, 3, 'late background response must not buzz');
+});

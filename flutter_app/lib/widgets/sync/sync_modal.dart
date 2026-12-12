@@ -4,6 +4,9 @@ import 'dart:ui' show ImageFilter, PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+
+import '../../services/sync/pairing_clipboard.dart';
 
 import '../../services/sync/sync_engine.dart';
 import '../../services/sync/sync_models.dart';
@@ -32,33 +35,6 @@ class SyncQrScanException implements Exception {
 
 enum _ModalViewMode { home, showCode, enterCode, result }
 
-// A scrim tap closes the sheet even when system back is reserved for the
-// pairing subview. Flutter's default barrier calls maybePop for both actions.
-mixin _SyncBarrier<T> on ModalRoute<T> {
-  @override
-  Widget buildModalBarrier() {
-    final color = barrierColor ?? Colors.transparent;
-    return AnimatedModalBarrier(
-      color: animation!.drive(ColorTween(
-        begin: color.withValues(alpha: 0), end: color,
-      ).chain(CurveTween(curve: barrierCurve))),
-      dismissible: true,
-      semanticsLabel: barrierLabel,
-      barrierSemanticsDismissible: semanticsDismissible,
-      onDismiss: () { if (isCurrent) navigator?.pop(); },
-    );
-  }
-}
-
-class _SyncPanelRoute extends EpPanelRoute<void> with _SyncBarrier<void> {
-  _SyncPanelRoute({
-    required super.pageBuilder,
-    required super.reducedMotion,
-    required super.barrierLabel,
-    super.barrierColor,
-  });
-}
-
 Future<void> showProgressSyncModal({
   required BuildContext context,
   required SyncEngine engine,
@@ -70,7 +46,7 @@ Future<void> showProgressSyncModal({
   final isMobileSheet = !syncIsWeb && engine.platform != 'web';
   final navigator = Navigator.of(context, rootNavigator: true);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  final route = _SyncPanelRoute(
+  final route = EpPanelRoute<void>(
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: 'Close progress sync modal',
     barrierColor: tokens.scrimColor,
@@ -130,6 +106,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   int _codeErrorRevision = 0;
   bool _dissolvingCode = false;
   Timer? _clearDissolveTimer;
+  final _deviceScroll = ScrollController(keepScrollOffset: false);
+  int? _scrollPointer;
   int? _sheetPointer;
   Offset? _sheetPointerStart;
   double _sheetDragOffset = 0;
@@ -137,8 +115,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
   final _resultFocus=FocusNode(debugLabel:'Pairing result');
-  final _entryFocus=FocusNode(debugLabel:'Pairing entry');
-  final _qrEntryFocus=FocusNode(debugLabel:'Show pairing code');
+  // Linked and unlinked home can coexist during the page transition.
+  final _homeFocus = {
+    for (final linked in [false, true])
+      linked: (
+        entry: FocusNode(debugLabel: 'Pairing entry'),
+        qr: FocusNode(debugLabel: 'Show pairing code'),
+      ),
+  };
+  bool get _showDevices => widget.engine.hasLinkedPeers || _departingDevice != null;
+  FocusNode get _entryFocus => _homeFocus[_showDevices]!.entry;
+  FocusNode get _qrEntryFocus => _homeFocus[_showDevices]!.qr;
   final _qrTitleFocus=FocusNode(debugLabel:'Pairing code');
   int _scanEpoch=0;
   bool _scanActive=false;
@@ -159,6 +146,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   int _departingIndex=0;
   bool _departureStarted=false;
   int _pasteEpoch=0;
+  final _pasteAnchor = GlobalKey();
+  bool _nativePasteEnabled = false;
   bool _pasteConfirmed = false;
   Timer? _pasteFeedbackTimer;
   Timer? _pasteFillTimer;
@@ -193,6 +182,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     super.initState();
     if(widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome)_mode=_ModalViewMode.result;
     widget.engine.addListener(_onEngineChanged);
+    if (PairingClipboard.host != null) {
+      WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
+    }
     if (widget.engine.isLinked && widget.engine.isConfigured) {
       unawaited(widget.engine.refreshDevices().catchError((_) {}));
     }
@@ -200,16 +192,20 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   @override
   void dispose() {
+    PairingClipboard.host?.hidePaste();
     _pairFlowEpoch++;
     final decision = _mergeDecision;
     _mergeDecision = null;
     if (decision != null && !decision.isCompleted) decision.complete(false);
     widget.engine.removeListener(_onEngineChanged);
+    _deviceScroll.dispose();
     _codeInputController.dispose();
     _codeFocusNode.dispose();
     _resultFocus.dispose();
-    _entryFocus.dispose();
-    _qrEntryFocus.dispose();
+    for (final nodes in _homeFocus.values) {
+      nodes.entry.dispose();
+      nodes.qr.dispose();
+    }
     _qrTitleFocus.dispose();
     _pasteFeedbackTimer?.cancel();
     _pasteFillTimer?.cancel();
@@ -305,11 +301,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final scanner=widget.onScanQr;
     if(scanner==null){_enterManualCodeMode();return;}
     final epoch=++_scanEpoch,source=_mode;
-    _scanActive=true;
-    setState((){_localError=null;});
+    bool isCurrentScan() => mounted && epoch == _scanEpoch && _mode == source &&
+        !_busy && ModalRoute.of(context)?.isCurrent == true;
+    setState(() {
+      _scanActive = true;
+      _localError = null;
+    });
     try{
       final scanned=await scanner(context);
-      if(!mounted||epoch!=_scanEpoch||_mode!=source||ModalRoute.of(context)?.isCurrent!=true)return;
+      if (!isCurrentScan()) return;
       if(scanned==null||scanned.trim().isEmpty)return;
       final code = normalizePairingCode(scanned);
       if(code==null){_showScanFailure('Invalid pairing QR code');return;}
@@ -317,11 +317,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _codeInputController.text = code;
       await _submitPairingInput(code);
     } on SyncQrScanException catch (error) {
-      if(mounted&&epoch==_scanEpoch&&_mode==source)_showScanFailure(error.message);
+      if (isCurrentScan()) _showScanFailure(error.message);
     }catch(_){
-      if(mounted&&epoch==_scanEpoch&&_mode==source)_showScanFailure('Camera unavailable');
+      if (isCurrentScan()) _showScanFailure('Camera unavailable');
     }finally{
-      if(mounted&&epoch==_scanEpoch)_scanActive=false;
+      // A cancellation otherwise has no frame to restore the native Paste slot.
+      if (mounted && epoch == _scanEpoch) setState(() => _scanActive = false);
     }
   }
 
@@ -382,6 +383,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _onSheetPointerDown(PointerDownEvent event) {
+    // A drag that started below the top belongs to the list all the way
+    // through lift-off, even if that same gesture reaches the first row.
+    if (_scrollPointer == event.pointer) {
+      _scrollPointer = null;
+      return;
+    }
     if (_sheetPointer != null || event.kind == PointerDeviceKind.mouse) return;
     _sheetPointer = event.pointer;
     _sheetPointerStart = event.position;
@@ -432,6 +439,63 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       return;
     }
     if(!mounted||epoch!=_pasteEpoch||_mode!=_ModalViewMode.enterCode||_busy)return;
+    _fillPaste(raw, epoch);
+  }
+
+  // Observe frames produced by scrolling and sheet motion without scheduling
+  // extra frames. The system control must never float over a different page.
+  void _positionNativePaste(Duration _) {
+    if (!mounted) return;
+    final bridge = PairingClipboard.host!;
+    WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
+    final anchor = _pasteAnchor.currentContext;
+    final box = anchor?.findRenderObject();
+    final route = ModalRoute.of(context);
+    if (_mode != _ModalViewMode.enterCode || !_nativePasteEnabled ||
+        _busy || _sheetDragging || _scanActive || _pasteConfirmed ||
+        route?.isCurrent != true || route?.animation?.isCompleted != true ||
+        box is! RenderBox || !box.attached || !box.hasSize) {
+      bridge.hidePaste();
+      return;
+    }
+    final view = View.of(context);
+    final screen = view.physicalSize / view.devicePixelRatio;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    Rect visible = Offset.zero & screen;
+    final RenderObject? viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport is RenderBox && viewport.hasSize) {
+      visible = visible.intersect(viewport.localToGlobal(Offset.zero) & viewport.size);
+    }
+    if (!rect.isFinite || rect.isEmpty || !visible.contains(rect.topLeft) ||
+        !visible.contains(rect.bottomRight)) {
+      bridge.hidePaste();
+      return;
+    }
+    bridge.showPaste(Rect.fromLTWH(rect.left / screen.width, rect.top / screen.height,
+        rect.width / screen.width, rect.height / screen.height), widget.tokens.isDark,
+        _onNativePaste);
+  }
+
+  void _onNativePaste(String status, String payload) {
+    if (!mounted || _mode != _ModalViewMode.enterCode || !_nativePasteEnabled ||
+        _busy || _scanActive || ModalRoute.of(context)?.isCurrent != true) { return; }
+    final epoch = ++_pasteEpoch;
+    _pasteFillTimer?.cancel();
+    if (status == 'pasted') {
+      _fillPaste(payload, epoch);
+    } else if (status == 'invalid') {
+      setState(() { _codeInputInvalid = true; _codeErrorRevision++; });
+      _showTransientNotice('Invalid pairing code');
+    } else {
+      _showTransientNotice(switch (status) {
+        'empty' => 'Clipboard is empty',
+        'denied' => 'Clipboard access denied',
+        _ => 'Clipboard unavailable.',
+      });
+    }
+  }
+
+  void _fillPaste(String? raw, int epoch) {
     final code=raw==null?null:normalizePairingCode(raw);
     if(code==null){
       if(raw != null && raw.trim().isNotEmpty) {
@@ -518,10 +582,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final inline=keepOnEntry&&previous==_ModalViewMode.enterCode;
     final epoch=++_pairFlowEpoch;
     _pasteEpoch++;
+    _transientNoticeTimer?.cancel();
     _codeFocusNode.unfocus();
     setState((){
       _busy=true;_pairFlowActive=true;
       if(!inline)_mode=_ModalViewMode.result;
+      _transientNotice = null;
+      _codeInputInvalid = false;
       _localError=null;
     });
     if(!inline)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
@@ -661,7 +728,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if(widget.engine.isLinked&&phase!=PairFeedback.unknown&&phase!=PairFeedback.connecting&&devices.isNotEmpty)...[
         const SizedBox(height:12),
         for(final dev in devices.take(2))Padding(padding:const EdgeInsets.only(bottom:5),child:Row(children:[
-          SyncPlatformMark(dev.platform,color:t.accent),const SizedBox(width:8),
+          SyncPlatformMark(_markPlatform(dev),color:t.accent),const SizedBox(width:8),
           Expanded(child:Text(dev.deviceName,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:t.textPrimary,fontSize:12))),
           if(dev.isCurrent)Text('This device',style:TextStyle(color:t.textMuted,fontSize:10)),
         ])),
@@ -923,7 +990,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final media = MediaQuery.of(context);
-    final engine = widget.engine;
     final isMobile = widget.isMobileSheet;
     final bottomInset = media.viewInsets.bottom;
     final safeBottom = media.padding.bottom;
@@ -931,11 +997,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final availableHeight = media.size.height - bottomInset - reservedTop;
     final sheetHeight = math.min(620.0, math.max(0.0, availableHeight));
 
+    final linkedHome = _mode == _ModalViewMode.home && _showDevices;
     final Widget body = switch (_mode) {
       _ModalViewMode.showCode => _buildShowCodeBody(t, sheetHeight),
       _ModalViewMode.enterCode => _buildEnterCodeBody(t),
       _ModalViewMode.result => _buildPairResult(t),
-      _ModalViewMode.home => engine.hasLinkedPeers || _departingDevice!=null
+      _ModalViewMode.home => linkedHome
           ? _buildLinkedHomeBody(t)
           : _buildUnlinkedHomeBody(t),
     };
@@ -959,23 +1026,23 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ),
           ),
-        Expanded(
-          child: ClipRect(
-            child: LayoutBuilder(builder: (context, constraints) {
-              return EpPageSideBySide(
-                page: _mode,
-                forward: _pageDirection > 0,
-                reducedMotion: media.disableAnimations,
-                child: SingleChildScrollView(
-                  physics: const ClampingScrollPhysics(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: body,
-                  ),
-                ),
-              );
-            }),
-          ),
+        Flexible(
+          child: LayoutBuilder(builder: (context, constraints) {
+            return EpPageSideBySide(
+              page: (_mode, linkedHome),
+              forward: _pageDirection > 0 && (_mode != _ModalViewMode.home || linkedHome),
+              reducedMotion: media.disableAnimations,
+              child: linkedHome
+                  ? body
+                  : SingleChildScrollView(
+                      physics: const ClampingScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                        child: body,
+                      ),
+                    ),
+            );
+          }),
         ),
       ],
     );
@@ -984,7 +1051,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         child: Container(
           key: const ValueKey('sync_modal_surface'),
           width: double.infinity,
-          height: sheetHeight,
+          constraints: BoxConstraints(maxHeight: sheetHeight),
           decoration: BoxDecoration(
             color: isMobile ? t.mobileSheetBg : t.dialogBg,
             borderRadius: isMobile
@@ -1193,14 +1260,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   Widget _pairingActions(SyncPaletteTokens t,{required bool linked,required bool enabled}){
     return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Focus(focusNode:_qrEntryFocus,onKeyEvent:(node,event){
+      Focus(focusNode:_homeFocus[linked]!.qr,onKeyEvent:(node,event){
         if(enabled&&event is KeyDownEvent&&(event.logicalKey==LogicalKeyboardKey.enter||event.logicalKey==LogicalKeyboardKey.space)){
           unawaited(_handleGenerateCode());return KeyEventResult.handled;
         }return KeyEventResult.ignored;
       },child:_PrimaryButton(key:ValueKey(linked?'sync_add_device_btn':'sync_generate_code_btn'),
         label:'Show pairing code',icon:Icons.qr_code_2_rounded,tokens:t,onPressed:enabled?_handleGenerateCode:null)),
       const SizedBox(height:4),
-      TextButton(focusNode:_entryFocus,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
+      TextButton(focusNode:_homeFocus[linked]!.entry,key:ValueKey(linked?'sync_linked_enter_code_btn':'sync_enter_code_btn'),
         onPressed:enabled?_enterManualCodeMode:null,
         style:TextButton.styleFrom(minimumSize:const Size.fromHeight(36),foregroundColor:t.accent),
         child:Text(_canScan?'Enter code or scan':'Enter pairing code',
@@ -1286,7 +1353,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               onCopy:()async{
                 final current=SyncPresentation.fromEngine(widget.engine,canScanQr:_canScan).actionableTicket;
                 if(display==null||current==null||current.displayCode!=display.displayCode)return false;
-                await Clipboard.setData(ClipboardData(text:current.displayCode));
+                await PairingClipboard.copy(current.displayCode);
                 return mounted&&_mode==_ModalViewMode.showCode&&widget.engine.activeTicket?.code==display.code&&
                   widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
               },
@@ -1303,6 +1370,16 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   // ---------------------------------------------------------------------------
+  // Older Harmony installations may have a cached Web identity. Resolve only
+  // the current row from the host, never infer peer platforms from their names.
+  String _markPlatform(SyncDeviceSummary device) {
+    final current = device.isCurrent || (device.deviceId.isNotEmpty &&
+        device.deviceId == widget.engine.deviceId);
+    if (current && (isHarmonyHost ||
+        syncPlatformIcon(widget.engine.platform) == 'harmonyos')) { return 'harmonyos'; }
+    return device.platform;
+  }
+
   // View 3: Enter 8-Char Code (segmented boxes inspired by WeChat Input)
   // ---------------------------------------------------------------------------
   Widget _buildEnterCodeBody(SyncPaletteTokens t) {
@@ -1314,6 +1391,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final pending = phase == PairFeedback.pending;
     final disconnected = phase == PairFeedback.disconnected;
     final inputLocked = _busy || recovery || pending || disconnected;
+    final nativePaste = PairingClipboard.host != null;
+    _nativePasteEnabled = nativePaste && !inputLocked;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1426,11 +1505,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ],
           ),
         ),
-        const SizedBox(height: 8),
-        SizedBox(height: 30, child: Center(child: InkWell(
+        SizedBox(height: nativePaste ? 5 : 8),
+        SizedBox(height: nativePaste ? 36 : 30, child: Center(child:
+          nativePaste && !_pasteConfirmed
+              ? SizedBox(key: _pasteAnchor, width: 116, height: 36)
+              : InkWell(
           key: const ValueKey('sync_paste_code_btn'),
           borderRadius: BorderRadius.circular(999),
-          onTap: inputLocked ? null : _pastePairingCode,
+          onTap: inputLocked || nativePaste ? null : _pastePairingCode,
           child: Container(
             height: 30,
             width: 95,
@@ -1459,9 +1541,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             )),
           ),
         ))),
-        const SizedBox(height: 12),
-        SizedBox(height: 168, child: AnimatedSwitcher(
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
+        SizedBox(height: nativePaste ? 9 : 12),
+        SizedBox(height: 168, child: EpPageSideBySide(
+          page: confirming,
+          forward: confirming,
+          reducedMotion: MediaQuery.disableAnimationsOf(context),
           child: confirming ? Center(key: const ValueKey('sync_merge_confirmation'), child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1544,7 +1628,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final syncLabel = manualSyncStatusLabel(freshness,
       manualActive: presentation.manualSyncActive, lastSyncedLabel: _formatSyncTime(presentation.lastSuccessfulSyncAtMs));
 
-    return Column(
+    final header = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1606,33 +1690,77 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: t.cardFill,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: t.border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 204),
-            child: SingleChildScrollView(
-              physics: devices.length > 3
-                  ? const ClampingScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var index = 0; index < devices.length; index++)
-                    _buildDeviceRow(devices[index], t, divider: index > 0),
-                ],
-              ),
-            ),
+      ],
+    );
+    final rows = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < devices.length; index++)
+          _buildDeviceRow(devices[index], t, divider: index > 0),
+      ],
+    );
+    final actions = _pairingActions(t,
+        linked: true, enabled: engine.isConfigured && !_busy);
+
+    Widget card(Widget child) => Container(
+      key: const ValueKey('sync_device_card'),
+      decoration: BoxDecoration(
+        color: t.cardFill,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+
+    return LayoutBuilder(builder: (context, constraints) {
+      // A very short landscape viewport or large accessibility text can
+      // leave less than one row between the fixed heading and actions.
+      // In that case use one scroller for the entire page, never nested ones.
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      // Allow 220 logical pixels for the heading and both actions, plus
+      // one 56px device row and the card borders. Banners can wrap freely.
+      final minViewport = 280 * math.max(1.0, scale);
+      final scrollPage = constraints.maxHeight < minViewport ||
+          _localError != null ||
+          !engine.isConfigured;
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          if (scrollPage)
+            card(rows)
+          else
+            Flexible(child: card(_scrollDevices(rows))),
+          const SizedBox(height: 12),
+          actions,
+        ],
+      );
+      return scrollPage ? _scrollDevices(content) : content;
+    });
+  }
+
+  Widget _scrollDevices(Widget child) {
+    return Listener(
+      onPointerDown: (event) {
+        if (_deviceScroll.hasClients && _deviceScroll.position.extentBefore > 0) {
+          _scrollPointer = event.pointer;
+        }
+      },
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: Scrollbar(
+          controller: _deviceScroll,
+          child: SingleChildScrollView(
+            key: const ValueKey('sync_device_scroll'),
+            controller: _deviceScroll,
+            physics: const ClampingScrollPhysics(),
+            child: child,
           ),
         ),
-        const SizedBox(height: 12),
-        _pairingActions(t,linked:true,enabled:engine.isConfigured&&!_busy),
-      ],
+      ),
     );
   }
 
@@ -1641,6 +1769,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     SyncPaletteTokens t, {
     required bool divider,
   }) {
+    final platform = _markPlatform(dev);
     final pending = _departingDevice?.deviceId == dev.deviceId;
     final folding = pending && _departureStarted;
     final open = _confirmRemovalId == dev.deviceId;
@@ -1687,8 +1816,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         ),
                         child: Center(
                           child: SyncPlatformMark(
-                            dev.platform,
-                            size: 17,
+                            platform,
+                            key: ValueKey('sync_device_mark_${dev.deviceId}'),
+                            size: syncPlatformIcon(platform) == 'harmonyos' ? 22 : 17,
                             color: dev.isCurrent ? t.accent : t.textSecondary,
                           ),
                         ),

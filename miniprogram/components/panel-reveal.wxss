@@ -22,7 +22,8 @@
 
 .ep-panel-reveal {
   opacity: 0;
-  transform: translate3d(0, 93.5px, 0);
+  /* A drag closes from the release point, even past the 93.5px travel. */
+  transform: translate3d(0, calc(93.5px + var(--ep-panel-pull, 0px)), 0);
   filter: blur(2px);
   transition: transform 350ms cubic-bezier(.22, 1, .36, 1),
     opacity 350ms cubic-bezier(.22, 1, .36, 1),
@@ -37,7 +38,7 @@
 }
 
 .ep-panel-overlay.is-visible .ep-panel-reveal {
-  transform: translate3d(0, 0, 0);
+  transform: translate3d(0, var(--ep-panel-pull, 0px), 0);
   filter: blur(0);
 }
 
