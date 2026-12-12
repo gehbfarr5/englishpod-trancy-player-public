@@ -97,6 +97,27 @@ func decodeMap(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	return out
 }
 
+func TestUnknownPairingCodeHasStructuredResponse(t *testing.T) {
+	env := newTestEnv(t, "")
+	for _, endpoint := range []string{"inspect", "claim"} {
+		t.Run(endpoint, func(t *testing.T) {
+			response := env.do(t, http.MethodPost, "/api/sync/v1/pair/"+endpoint, "", "203.0.113.10", map[string]any{
+				"code":       "K7M9P2XR",
+				"deviceName": "Test device",
+				"platform":   "harmonyos",
+			}, nil)
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("expected 404 for nonexistent code, got %d: %s", response.Code, response.Body.String())
+			}
+			data := decodeMap(t, response)
+			failure, ok := data["error"].(map[string]any)
+			if !ok || failure["code"] != "CODE_NOT_FOUND" {
+				t.Fatalf("expected structured CODE_NOT_FOUND, got %v", data["error"])
+			}
+		})
+	}
+}
+
 func TestEndToEndPairingSyncAndRevokeHTTP(t *testing.T) {
 	env := newTestEnv(t, "")
 

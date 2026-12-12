@@ -14,7 +14,7 @@ import '../motion/inline_copy_feedback.dart';
 import '../motion/clipboard_morph_icon.dart';
 import '../motion/device_row_motion.dart';
 import '../motion/panel_reveal.dart';
-import '../motion/progress_capsule_morph.dart';
+import '../motion/page_side_by_side.dart';
 import '../optical_capsule.dart';
 import '../player_transport_icons.dart';
 import 'sync_qr_code.dart';
@@ -51,23 +51,13 @@ mixin _SyncBarrier<T> on ModalRoute<T> {
   }
 }
 
-class _SyncSheetRoute extends ModalBottomSheetRoute<void> with _SyncBarrier<void> {
-  _SyncSheetRoute({
-    required super.builder, required super.isScrollControlled,
-    super.capturedThemes, super.isDismissible, super.enableDrag,
-    super.barrierLabel, super.modalBarrierColor, super.backgroundColor,
-    super.constraints, super.shape, super.clipBehavior, super.sheetAnimationStyle,
+class _SyncPanelRoute extends EpPanelRoute<void> with _SyncBarrier<void> {
+  _SyncPanelRoute({
+    required super.pageBuilder,
+    required super.reducedMotion,
+    required super.barrierLabel,
+    super.barrierColor,
   });
-}
-
-class _SyncDialogRoute extends RawDialogRoute<void> with _SyncBarrier<void> {
-  _SyncDialogRoute({
-    required super.pageBuilder, super.barrierDismissible, super.barrierLabel,
-    super.barrierColor, super.transitionDuration, super.transitionBuilder,
-  });
-  @override
-  Duration get reverseTransitionDuration => transitionDuration == Duration.zero
-      ? Duration.zero : const Duration(milliseconds: 350);
 }
 
 Future<void> showProgressSyncModal({
@@ -77,42 +67,33 @@ Future<void> showProgressSyncModal({
   required int completedCount,
   required int totalCount,
   QrScannerCallback? onScanQr,
-  ProgressCapsuleOrigin? origin,
 }) async {
-  final isMobileSheet=!syncIsWeb&&engine.platform!='web';
-  final reduced=MediaQuery.disableAnimationsOf(context);
-  final navigator=Navigator.of(context,rootNavigator:true);
-  if (isMobileSheet) {
-    await navigator.push(_SyncSheetRoute(
-      capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
-      isScrollControlled: true,
-      isDismissible: true,
-      enableDrag: false,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      modalBarrierColor: tokens.scrimColor,
-      backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 460),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      sheetAnimationStyle: epPanelAnimationStyle(context),
-      builder: (_) => EpPanelReveal(child: _ProgressSyncDialog(
-        engine: engine, tokens: tokens, completedCount: completedCount,
-        totalCount: totalCount, isMobileSheet: true, onScanQr: onScanQr,
-        routeAnimation: const AlwaysStoppedAnimation(1),
-      )),
-    ));
-    return;
-  }
-  // Keep the source control available until the reverse panel transition ends.
-  final route=_SyncDialogRoute(
-    barrierDismissible:true,barrierLabel:'Close progress sync modal',barrierColor:tokens.scrimColor,
-    transitionDuration:reduced?Duration.zero:const Duration(milliseconds:400),
-    pageBuilder:(dialogCtx,animation,_)=>_ProgressSyncDialog(
-      engine:engine,tokens:tokens,completedCount:completedCount,totalCount:totalCount,
-      isMobileSheet:isMobileSheet,onScanQr:onScanQr,origin:null,routeAnimation:animation),
-    transitionBuilder:(ctx,animation,_,child)=>EpPanelReveal(animation:animation,distance:100,child:child),
+  final isMobileSheet = !syncIsWeb && engine.platform != 'web';
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
+  final route = _SyncPanelRoute(
+    reducedMotion: MediaQuery.disableAnimationsOf(context),
+    barrierLabel: 'Close progress sync modal',
+    barrierColor: tokens.scrimColor,
+    pageBuilder: (context, animation, secondaryAnimation) {
+      final content = _ProgressSyncDialog(
+        engine: engine,
+        tokens: tokens,
+        completedCount: completedCount,
+        totalCount: totalCount,
+        isMobileSheet: isMobileSheet,
+        onScanQr: onScanQr,
+      );
+      return themes.wrap(isMobileSheet
+          ? Align(
+              alignment: Alignment.bottomCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: content,
+              ),
+            )
+          : content);
+    },
   );
   await navigator.push(route);
   await route.completed;
@@ -125,8 +106,6 @@ class _ProgressSyncDialog extends StatefulWidget {
   final int totalCount;
   final bool isMobileSheet;
   final QrScannerCallback? onScanQr;
-  final ProgressCapsuleOrigin? origin;
-  final Animation<double> routeAnimation;
 
   const _ProgressSyncDialog({
     required this.engine,
@@ -134,7 +113,7 @@ class _ProgressSyncDialog extends StatefulWidget {
     required this.completedCount,
     required this.totalCount,
     required this.isMobileSheet,
-    this.onScanQr,this.origin,required this.routeAnimation,
+    this.onScanQr,
   });
 
   @override
@@ -190,15 +169,25 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   Timer? _pasteFeedbackTimer;
   Timer? _pasteFillTimer;
   int _pageDirection = 1;
-  final _progressLabelKey=GlobalKey(),_progressDotKey=GlobalKey();
-  bool get _canMorph=>widget.origin!=null&&widget.origin!.viewport==MediaQuery.sizeOf(context)&&!MediaQuery.disableAnimationsOf(context);
-  TextStyle get _progressStyle=>TextStyle(color:widget.tokens.textSecondary,fontSize:12,fontWeight:FontWeight.w700,fontFeatures:const [FontFeature.tabularFigures()]);
-  Widget _sharedProgressLabel()=>AnimatedBuilder(animation:widget.routeAnimation,builder:(ctx,_)=>Opacity(
-    opacity:_canMorph&&widget.routeAnimation.value<1?0:1,
-    child:Text('${widget.completedCount} / ${widget.totalCount} Done',key:_progressLabelKey,maxLines:1,overflow:TextOverflow.ellipsis,style:_progressStyle)));
-  Widget _sharedStatusDot(Color color)=>AnimatedBuilder(animation:widget.routeAnimation,builder:(ctx,_)=>Opacity(
-    opacity:_canMorph&&widget.origin?.dot!=null&&widget.routeAnimation.value<1?0:1,
-    child:Container(key:_progressDotKey,width:6,height:6,decoration:BoxDecoration(shape:BoxShape.circle,color:color))));
+  TextStyle get _progressStyle => TextStyle(
+        color: widget.tokens.textSecondary,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
+  Widget _sharedProgressLabel() => Text(
+        '${widget.completedCount} / ${widget.totalCount} Done',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: _progressStyle,
+      );
+
+  Widget _sharedStatusDot(Color color) => Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+      );
 
   bool get _canScan =>
       !syncIsWeb &&
@@ -517,6 +506,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     'INVALID_CODE' || 'CODE_NOT_FOUND' => 'Invalid pairing code',
     'CODE_USED' => 'Code already used',
     'CODE_EXPIRED' => 'Pairing code expired',
+    'PAIRING_UNAVAILABLE' => 'Pairing temporarily unavailable',
     'HTTP_404' => 'Sync request failed (404)',
     'NETWORK_ERROR' => 'No network connection',
     'RATE_LIMITED' => 'Too many tries. Try later',
@@ -581,6 +571,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       });
       if (inline && !cancelled && _feedback == PairFeedback.none) {
         _showTransientNotice(_pairErrorLabel());
+        if (invalidCode) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _focusPairingInput());
+        }
       }
       if(_mode==_ModalViewMode.result)_focusAfterFrame(_resultFocus,_ModalViewMode.result);
     }
@@ -763,10 +756,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   Future<void> _confirmAndLeave() async {
     final t = widget.tokens;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      animationStyle: epPanelAnimationStyle(context),
-      builder: (ctx) => EpPanelReveal(distance:20,child:AlertDialog(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
+    final confirmed = await navigator.push(EpPanelRoute<bool>(
+      reducedMotion: MediaQuery.disableAnimationsOf(context),
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      pageBuilder: (ctx, animation, secondaryAnimation) => themes.wrap(SafeArea(child: EpPanelReveal(child: AlertDialog(
         backgroundColor: t.dialogBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
@@ -794,8 +789,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             child: Text('Disconnect', style: TextStyle(color: t.warning)),
           ),
         ],
-      )),
-    );
+      )))),
+    ));
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     await widget.engine.leaveGroup();
@@ -874,6 +869,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _transientNotice = null;
       _codeInputController.clear();
     });
+    _focusPairingInput();
     playSyncCodeSound('key');
     _clearDissolveTimer = Timer(const Duration(milliseconds: 420), () {
       if (mounted) setState(() => _dissolvingCode = false);
@@ -920,40 +916,27 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ),
           ),
-        Expanded(child: LayoutBuilder(builder: (context, constraints) {
-          final activeKey = ValueKey('sync_page_${_mode.name}');
-          return ClipRect(child:AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero : const Duration(milliseconds: 250),
-            switchInCurve: const Cubic(.22, 1, .36, 1),
-            switchOutCurve: const Cubic(.22, 1, .36, 1),
-            layoutBuilder: (current, previous) => Stack(alignment:Alignment.topLeft,
-              children:[...previous,if(current!=null)current]),
-            transitionBuilder: (child, animation) {
-              final incoming=child.key==activeKey;
-              final direction=(incoming?1:-1)*_pageDirection;
-              return IgnorePointer(ignoring:!incoming,child:ExcludeSemantics(excluding:!incoming,
-                child:AnimatedBuilder(animation:animation,child:child,builder:(context,child){
-                  final value=animation.value.clamp(0.0,1.0);
-                  if(value>=.999)return child!;
-                  return Opacity(opacity:value,child:Transform.translate(offset:Offset(direction*8*(1-value),0),
-                    child:ImageFiltered(imageFilter:ImageFilter.blur(sigmaX:3*(1-value),sigmaY:3*(1-value)),child:child)));
-                })));
-            },
-            child: SingleChildScrollView(
-              key: activeKey,
-              physics: const ClampingScrollPhysics(),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: body,
-              ),
-            ),
-          ));
-        })),
+        Expanded(
+          child: ClipRect(
+            child: LayoutBuilder(builder: (context, constraints) {
+              return EpPageSideBySide(
+                page: _mode,
+                forward: _pageDirection > 0,
+                reducedMotion: media.disableAnimations,
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: body,
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
       ],
     );
-    final Widget rawSurface = RepaintBoundary(
-      child: Material(
+    final Widget rawSurface = Material(
         color: Colors.transparent,
         child: Container(
           key: const ValueKey('sync_modal_surface'),
@@ -974,14 +957,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           ),
           child: surfaceContents,
         ),
-      ),
     );
-
-    final Widget sheetSurface=_canMorph?ProgressCapsuleMorph(animation:widget.routeAnimation,origin:widget.origin!,
-      labelKey:_progressLabelKey,dotKey:_progressDotKey,fill:t.dialogBg,sourceFill:t.surfaceInset,border:t.dialogBorder,
-      targetRadius:isMobile?24:22,targetTextStyle:_progressStyle,
-      targetDotColor:engine.status==SyncStatus.pendingOffline||engine.status==SyncStatus.error?t.warning:t.accent,
-      child:rawSurface):rawSurface;
 
     final draggableSurface = Listener(
       behavior: HitTestBehavior.translucent,
@@ -994,18 +970,19 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ? Duration.zero : const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         transform: Matrix4.translationValues(0, _sheetDragOffset, 0),
-        child: sheetSurface,
+        child: rawSurface,
       ),
     );
+    final revealedSurface = EpPanelReveal(child: draggableSurface);
     // Web / Tesla retains its centered dialog and close button.
-    final Widget modal = isMobile ? draggableSurface : AnimatedPadding(
+    final Widget modal = isMobile ? revealedSurface : AnimatedPadding(
       duration: const Duration(milliseconds: 140),
       curve: Curves.easeOut,
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottomInset),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
-          child: draggableSurface,
+          child: revealedSurface,
         ),
       ),
     );
@@ -1332,53 +1309,62 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           style: TextStyle(fontSize: 12, color: t.textSecondary),
         ),
         const SizedBox(height: 10),
-        TweenAnimationBuilder<double>(
-          key: ValueKey('sync_code_shake_$_codeErrorRevision'),
-          tween: Tween(begin: 0, end: 1),
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 280),
-          builder: (context, value, child) => Transform.translate(
-            offset: Offset(_codeInputInvalid ? math.sin(value * math.pi * 4) * 5 * (1 - value) : 0, 0),
-            child: child,
-          ),
-          child: GestureDetector(
+        GestureDetector(
           onTap: () => _codeFocusNode.requestFocus(),
           child: Stack(
             alignment: Alignment.center,
             children: [
-              _OtpProcessing(
-                active: _busy && !confirming,
-                builder: (context, progress) => FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (var i = 0; i < 8; i++) ...[
-                      if (i == 4)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: Text(
-                            '-',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: t.textMuted,
+              TweenAnimationBuilder<double>(
+                key: ValueKey('sync_code_shake_$_codeErrorRevision'),
+                tween: Tween(begin: 0, end: 1),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 280),
+                builder: (context, value, child) {
+                  final offset = _codeInputInvalid
+                      ? math.sin(value * math.pi * 4) * 5 * (1 - value)
+                      : 0.0;
+                  return Transform.translate(
+                    offset: Offset(offset, 0),
+                    child: child,
+                  );
+                },
+                child: _OtpProcessing(
+                  active: _busy && !confirming,
+                  builder: (context, progress) => FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < 8; i++) ...[
+                          if (i == 4)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 3),
+                              child: Text(
+                                '-',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: t.textMuted,
+                                ),
+                              ),
                             ),
+                          _CodeBoxCell(
+                            tokens: t,
+                            char: i < cleanCode.length ? cleanCode[i] : '',
+                            isActive: i == cleanCode.length.clamp(0, 7),
+                            invalid: _codeInputInvalid,
+                            processingOpacity: progress(i),
+                            dissolving: _dissolvingCode,
+                            slotIndex: i,
                           ),
-                        ),
-                      _CodeBoxCell(
-                        tokens: t,
-                        char: i < cleanCode.length ? cleanCode[i] : '',
-                        isActive: i == cleanCode.length.clamp(0, 7),
-                        invalid: _codeInputInvalid,
-                        processingOpacity: progress(i),
-                        dissolving: _dissolvingCode,
-                        slotIndex: i,
-                      ),
-                      if (i != 3 && i != 7) const SizedBox(width: 5),
-                    ],
-                  ],
+                          if (i != 3 && i != 7) const SizedBox(width: 5),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-              )),
+              ),
               Positioned.fill(
                 child: Opacity(
                   opacity: 0.0,
@@ -1415,7 +1401,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ],
           ),
-        )),
+        ),
         const SizedBox(height: 8),
         SizedBox(height: 30, child: Center(child: InkWell(
           key: const ValueKey('sync_paste_code_btn'),

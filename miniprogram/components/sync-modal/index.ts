@@ -32,6 +32,14 @@ interface DeviceViewModel {
 }
 
 type ModalSubView = 'home' | 'qr' | 'code' | 'result';
+type ModalPage = Exclude<ModalSubView, 'home'> | 'intro' | 'devices';
+
+const PAGE_TRANSITION_MS = 250;
+
+function pageFor(subView: ModalSubView, hasLinkedPeers: boolean): ModalPage {
+  if (subView !== 'home') return subView;
+  return hasLinkedPeers ? 'devices' : 'intro';
+}
 
 interface ModalRuntime {
   unsubscribeSync?: () => void;
@@ -59,8 +67,8 @@ interface ModalRuntime {
   showcaseElapsed?:number;
   showcaseStartedAt?:number;
   showcasePlatforms?:ShowcasePlatform[];
-  returnGeneration:number;
-  returnTimer?:ReturnType<typeof setTimeout>;
+  pageTransitionTimer?: ReturnType<typeof setTimeout>;
+  pageTransitionToken?: object;
   capsuleTimer?:ReturnType<typeof setTimeout>;
   rowTimer?:ReturnType<typeof setTimeout>;
   qrMorphTimer?: ReturnType<typeof setTimeout>;
@@ -81,7 +89,7 @@ const runtimeByInstance = new WeakMap<object, ModalRuntime>();
 function getModalRuntime(instance: object): ModalRuntime {
   let rt = runtimeByInstance.get(instance);
   if (!rt) {
-    rt = { lastDrawnQrPayload: '', touchStartX: null, touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false,returnGeneration:0 };
+    rt = { lastDrawnQrPayload: '', touchStartX: null, touchStartY: null, touchDeltaY: 0, manualGeneration: 0, copyGeneration: 0, menuGeneration: 0, inputGeneration:0, qrGeneration:0, rowGeneration:0,capsuleGeneration:0,pairFlowGeneration:0,pairCelebrated:false,scanGeneration:0,scanActive:false };
     runtimeByInstance.set(instance, rt);
   }
   return rt;
@@ -180,7 +188,12 @@ Component({
     deviceName: 'WeChat Mini Program',
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
-    subView: 'home' as ModalSubView,pageDirection:'forward',
+    subView: 'home' as ModalSubView,
+    pageDirection: 'forward',
+    departingPage: '' as ModalPage | '',
+    departingCodeCells: buildCodeCells(''),
+    departingConnectLabel: '',
+    departingQr: { ready: false, code: '', countdown: '' },
     showcaseForeground:true,pairCelebrate:false,
     pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
     resultDevices:[] as DeviceViewModel[],showcaseFrame:showcaseFrameAt(0),
@@ -194,7 +207,6 @@ Component({
     codeCells: buildCodeCells(''),
     codeReady: false,
     codeFocus: false,codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,removingId:'',
-    returnKind:'',returnPhase:'idle',returnTransform:'none',
     inputMorph:false,inputTransform:'none',
     busy: false,
     manualFeedback: 'idle' as InlineFeedbackPhase,
@@ -241,6 +253,58 @@ Component({
   },
 
   methods: {
+    setPanelData(
+      patch: Record<string, unknown> & {
+        subView?: ModalSubView;
+        hasLinkedPeers?: boolean;
+        pageDirection?: 'back' | 'forward';
+      },
+      done?: () => void,
+    ): void {
+      const { pageDirection = 'forward', ...changes } = patch;
+      const previous = pageFor(this.data.subView, this.data.hasLinkedPeers);
+      const next = pageFor(changes.subView ?? this.data.subView,
+        changes.hasLinkedPeers ?? this.data.hasLinkedPeers);
+      if (!this.data.visible || previous === next) {
+        this.setData(changes, done);
+        return;
+      }
+
+      const rt = getModalRuntime(this);
+      if (rt.pageTransitionTimer !== undefined) clearTimeout(rt.pageTransitionTimer);
+      const token = {};
+      rt.pageTransitionToken = token;
+      this.setData({
+        ...changes,
+        pageDirection,
+        departingPage: previous,
+        departingCodeCells: previous === 'code' ? this.data.codeCells : [],
+        departingConnectLabel: previous === 'code'
+          ? this.data.connectFeedback || (this.data.busy ? 'Connecting…' : 'Connect')
+          : '',
+        departingQr: previous === 'qr'
+          ? { ready: this.data.qrReady, code: this.data.displayCode, countdown: this.data.countdownText }
+          : { ready: false, code: '', countdown: '' },
+      }, () => {
+        done?.();
+        if (rt.pageTransitionToken !== token) return;
+        rt.pageTransitionTimer = setTimeout(() => this.resetPageMotion(), PAGE_TRANSITION_MS);
+      });
+    },
+
+    resetPageMotion(): void {
+      const rt = getModalRuntime(this);
+      if (rt.pageTransitionTimer !== undefined) clearTimeout(rt.pageTransitionTimer);
+      rt.pageTransitionTimer = undefined;
+      rt.pageTransitionToken = undefined;
+      if (this.data.departingPage) this.setData({
+        departingPage: '',
+        departingCodeCells: [],
+        departingConnectLabel: '',
+        departingQr: { ready: false, code: '', countdown: '' },
+      });
+    },
+
     stopShowcase(reset=false):void{
       const rt=getModalRuntime(this);
       rt.showcaseEpoch=(rt.showcaseEpoch??0)+1;
@@ -279,13 +343,15 @@ Component({
       rt.touchDeltaY = 0;
       rt.pairCelebrated=false;
       syncService.init();
+      const snap = syncService.getSnapshot();
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = syncService.subscribe((snap) => {
         this.applySnapshot(snap);
       });
 
       this.setData({
-        subView:syncService.getSnapshot().pairOutcome==='unknownOutcome'?'result':'home',
+        subView:snap.pairOutcome==='unknownOutcome'?'result':'home',
+        hasLinkedPeers: snap.hasLinkedPeers,
         pairFlowActive:false,pairFeedback:'none',pairCelebrate:false,
         codeInput: '',
         codeCells: buildCodeCells(''),
@@ -301,7 +367,6 @@ Component({
         dragging: false,
       });
 
-      const snap = syncService.getSnapshot();
       this.setData({canScan:typeof wx.scanCode==='function'});
       this.applySnapshot(snap);
       this.resetCapsuleFlight();
@@ -312,9 +377,12 @@ Component({
 
     handleCloseCleanup(): void {
       this.stopShowcase(true);
+      if (this.data.dragging || this.data.dragOffsetPx !== 0) {
+        this.setData({ dragging: false, dragOffsetPx: 0 });
+      }
       getModalRuntime(this).showcasePlatforms=undefined;
       this.resetCapsuleFlight();
-      this.resetReturnMorph();
+      this.resetPageMotion();
       this.resetCopyFeedback();
       this.resetDeviceMenu();
       this.resetInputMorph();
@@ -371,7 +439,7 @@ Component({
       const ticketExpired = snap.ticketStatus==='expired'||(Boolean(snap.activeTicket)&&remaining<=0);
       const ticket=projectSyncPresentation(snap,false).actionableTicket;
 
-      const patch: Record<string, unknown> = {
+      const patch: Record<string, unknown> & { subView: ModalSubView; hasLinkedPeers: boolean } = {
         subView: nextSubView,
         linked: snap.linked,
         hasLinkedPeers,
@@ -408,7 +476,7 @@ Component({
       if(this.data.confirmRemovalId&&!devices.some(d=>d.deviceId===this.data.confirmRemovalId))patch.confirmRemovalId='';
       const changed=devices.map(d=>d.deviceId).join('|')!==this.data.devices.map(d=>d.deviceId).join('|');
       if(changed&&hasLinkedPeers&&this.data.hasLinkedPeers&&this.data.subView==='home'&&nextSubView==='home')this.animateDeviceRows(patch,devices);
-      else this.setData(patch,()=>{if(acknowledgeCompletion)syncService.acknowledgePairOutcome();});
+      else this.setPanelData(patch,()=>{if(acknowledgeCompletion)syncService.acknowledgePairOutcome();});
 
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
     },
@@ -501,7 +569,6 @@ Component({
     },
 
     onClose(): void {
-      this.resetReturnMorph();
       if(this.data.busy&&!this.data.qrRequestActive&&!this.data.pairFlowActive)return;
       const rt=getModalRuntime(this);
       rt.mergeDecision?.(false);rt.mergeDecision=undefined;
@@ -594,7 +661,7 @@ Component({
             this.setData({ errorMessage: 'Invalid pairing QR code.' });
             return;
           }
-          this.setData({subView:'code',pageDirection:'forward',codeInput:formatCodeInput(code),
+          this.setPanelData({subView:'code',pageDirection:'forward',codeInput:formatCodeInput(code),
             codeCells:buildCodeCells(code),codeReady:true,codeFocus:false,errorMessage:''},()=>{
               void this.performPlanAClaim(code);
             });
@@ -632,8 +699,7 @@ Component({
       const rt=getModalRuntime(this),generation=rt.qrGeneration;
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.qrGeneration||!this.data.visible)return;
-        this.resetReturnMorph();
-        this.setData({subView:'qr',pageDirection:'forward',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
+        this.setPanelData({subView:'qr',pageDirection:'forward',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
           qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',errorMessage:'',ticketExpired:false},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-qr-target').boundingClientRect(raw=>{
@@ -665,55 +731,15 @@ Component({
       open();
     },
 
-    resetReturnMorph():void {
-      const rt=getModalRuntime(this);
-      rt.returnGeneration++;
-      if(rt.returnTimer!==undefined)clearTimeout(rt.returnTimer);
-      rt.returnTimer=undefined;
-      if(this.data.returnPhase!=='idle')this.setData({returnKind:'',returnPhase:'idle',returnTransform:'none'});
-    },
-
     onCancelSubView(): void {
       if(this.data.mergeConfirm){this.resolveMerge(false);return;}
       if(this.data.busy&&!this.data.qrRequestActive)return;
       const kind=this.data.subView;
       if(kind!=='qr'&&kind!=='code')return;
-      const rt=getModalRuntime(this);
-      this.resetReturnMorph();
-      const generation=rt.returnGeneration;
-      const selector=kind==='qr'?'#sync-qr-target':'#sync-input-target';
-      const goHome=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
-        if(generation!==rt.returnGeneration||!this.data.visible||this.data.subView!==kind)return;
-        // Invalidate outgoing timers, clipboard and QR paint before returning.
-        this.resetQrMorph();
-        this.resetInputMorph();
-        this.resetCopyFeedback();
-        this.clearCountdownTimer();
-        syncService.clearError();
-        this.setData({subView:'home',pageDirection:'back',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:'',
-          returnKind:source?kind:'',returnPhase:source?'measure':'idle',returnTransform:'none'},()=>{
-          if(!source||generation!==rt.returnGeneration)return;
-          const entry=kind==='qr'?'#sync-qr-entry-':'#sync-input-entry-';
-          const dest=entry+(this.data.hasLinkedPeers?'linked':'unlinked');
-          this.createSelectorQuery().select(dest).boundingClientRect(raw=>{
-            if(generation!==rt.returnGeneration||!this.data.visible||this.data.subView!=='home')return;
-            const target=Array.isArray(raw)?raw[0]:raw;
-            const transform=target?invertSurface(source,target):null;
-            if(!transform){this.resetReturnMorph();return;}
-            this.setData({returnPhase:'position',returnTransform:transform},()=>{
-              if(generation!==rt.returnGeneration)return;
-              rt.returnTimer=setTimeout(()=>{
-                if(generation!==rt.returnGeneration)return;
-                this.setData({returnPhase:'moving',returnTransform:'none'});
-                rt.returnTimer=setTimeout(()=>{
-                  if(generation===rt.returnGeneration)this.resetReturnMorph();
-                },480);
-              },20);
-            });
-          }).exec();
-        });
-      };
-      goHome();
+      this.clearCountdownTimer();
+      syncService.clearError();
+      this.setPanelData({subView:'home',pageDirection:'back',codeInput:'',codeCells:buildCodeCells(''),
+        codeReady:false,codeFocus:false,errorMessage:''});
     },
 
     resetCopyFeedback(): void {
@@ -760,9 +786,8 @@ Component({
       const rt=getModalRuntime(this),generation=rt.inputGeneration;
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.inputGeneration||!this.data.visible)return;
-        this.resetReturnMorph();
         syncService.clearError();
-        this.setData({subView:'code',pageDirection:'forward',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
+        this.setPanelData({subView:'code',pageDirection:'forward',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
           codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,
           codeFocus:!source,errorMessage:notice,inputMorph:Boolean(source),inputTransform:'none'},()=>{
           if(!source)return;
@@ -872,7 +897,7 @@ Component({
       if(this.data.busy||!this.data.visible)return;
       const previous=this.data.subView,rt=getModalRuntime(this),generation=++rt.pairFlowGeneration;
       rt.pairCelebrated=false;
-      this.setData({busy:true,pairFlowActive:true,subView:'code',pageDirection:'forward',
+      this.setPanelData({busy:true,pairFlowActive:true,subView:'code',pageDirection:'forward',
         codeInput:formatCodeInput(normalizedCode),codeCells:buildCodeCells(normalizedCode),codeReady:true,
         codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,errorMessage:'',codeFocus:false});
       try{
@@ -889,12 +914,12 @@ Component({
           const phase=projectPairFeedback(snap);
           const connected=snap.linked&&['completed','alreadyConnected','pending'].includes(phase);
           const next=connected?'home':phase==='unknown'?'result':previous==='qr'?'code':previous;
-          this.setData({busy:false,pairFlowActive:false,mergeConfirm:false,subView:next,pageDirection:'forward',
+          this.setPanelData({busy:false,pairFlowActive:false,mergeConfirm:false,subView:next,pageDirection:'forward',
             errorMessage:next==='code'?'':snap.errorMessage,...this.pairResultPatch(snap)},()=>{
               if(connected)syncService.acknowledgePairOutcome();
               else if(next==='code'&&snap.errorCode){
                 const labels:Record<string,string>={INVALID_CODE:'Invalid pairing code',CODE_NOT_FOUND:'Invalid pairing code',
-                  CODE_EXPIRED:'Pairing code expired',CODE_USED:'Code already used',HTTP_404:'Sync request failed (404)',
+                  CODE_EXPIRED:'Pairing code expired',CODE_USED:'Code already used',PAIRING_UNAVAILABLE:'Pairing temporarily unavailable',HTTP_404:'Sync request failed (404)',
                   NETWORK_ERROR:'No network connection',GROUP_FULL:'Device limit reached',RATE_LIMITED:'Too many tries. Try later'};
                 this.showCodeFeedback(labels[snap.errorCode]||'Sync request failed',
                   ['INVALID_CODE','CODE_NOT_FOUND','CODE_EXPIRED','CODE_USED'].includes(snap.errorCode));
@@ -917,7 +942,7 @@ Component({
 
     onPairDone():void{
       if(this.data.busy||!this.data.pairCanDone)return;
-      this.setData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
+      this.setPanelData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
       getModalRuntime(this).pairCelebrated=false;
       syncService.acknowledgePairOutcome();
     },
@@ -932,8 +957,8 @@ Component({
         if(generation!==rt.pairFlowGeneration||!this.data.visible)return;
         const snap=syncService.getSnapshot(),ticket=projectSyncPresentation(snap,false).actionableTicket;
         if(recover&&snap.pairOutcome==='none'){
-          if(ticket&&snap.activeTicket)this.setData({subView:'qr',qrSettled:true,qrVerifiedCode:snap.activeTicket.code,qrRequestActive:false});
-          else this.setData({subView:'home'});
+          if(ticket&&snap.activeTicket)this.setPanelData({subView:'qr',qrSettled:true,qrVerifiedCode:snap.activeTicket.code,qrRequestActive:false});
+          else this.setPanelData({subView:'home'});
         }
       }catch(_){if(generation===rt.pairFlowGeneration&&this.data.visible)this.setData({errorMessage:'Try again.'});}
       finally{

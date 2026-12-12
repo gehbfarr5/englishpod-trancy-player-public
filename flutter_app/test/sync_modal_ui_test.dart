@@ -64,12 +64,13 @@ void main() {
       final pill = find.byKey(const ValueKey('top_right_progress_sync_pill'));
       await tester.tap(pill);
       await pumpShowcaseTransition(tester);
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync_sheet_drag_handle')), findsOneWidget);
       expect(tester.widget<Opacity>(find.descendant(of: pill, matching: find.byType(Opacity)).first).opacity, 1);
       final surface = find.byKey(const ValueKey('sync_modal_surface'));
       final originalBounds = tester.getRect(surface);
       expect(originalBounds.width, platform == 'harmonyos' ? 440 : 390);
       expect(originalBounds.height, 620);
+      expect(originalBounds.bottom, tester.view.physicalSize.height);
       expect(tester.widget<Container>(find.byKey(const ValueKey('sync_showcase'))).decoration, isNull);
 
       api.createGate = Completer<void>();

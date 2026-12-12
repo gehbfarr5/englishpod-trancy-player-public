@@ -194,13 +194,29 @@ export class WechatSyncTransport implements SyncTransport {
     });
   }
 
-  pairInspect(params: { token?: string; code: string }): Promise<PairInspection> {
-    return this.request<PairInspection>({
-      method: 'POST',
-      path: '/api/sync/v1/pair/inspect',
-      token: params.token,
-      body: { code: params.code },
-    });
+  async pairInspect(params: { token?: string; code: string }): Promise<PairInspection> {
+    try {
+      return await this.request<PairInspection>({
+        method: 'POST',
+        path: '/api/sync/v1/pair/inspect',
+        token: params.token,
+        body: { code: params.code },
+      });
+    } catch (error) {
+      // A previous gateway may reject this route before reaching the API.
+      // A previous API can return a plain 404, wrapped as UPSTREAM_ERROR.
+      if (error instanceof SyncApiError && (
+        error.code === 'INVALID_ROUTE' ||
+        ([404, 405].includes(error.status) && ['UPSTREAM_ERROR', 'SYNC_ERROR'].includes(error.code))
+      )) {
+        throw new SyncApiError({
+          status: error.status,
+          code: 'PAIRING_UNAVAILABLE',
+          message: 'Pairing temporarily unavailable',
+        });
+      }
+      throw error;
+    }
   }
 
   pairClaim(params: {

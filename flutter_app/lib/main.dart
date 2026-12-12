@@ -5738,15 +5738,14 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (w == null) return;
     _webMoreOpen = true;
     _webTouch();
-    await showModalBottomSheet<void>(context: context, backgroundColor: Colors.transparent,
-      sheetAnimationStyle: epPanelAnimationStyle(context),
+    await showEpBottomPanel<void>(context: context,
       builder: (context) {
         _webMoreRoute = ModalRoute.of<void>(context);
-        return EpPanelReveal(child: Material(color:p.deckBg,
+        return Material(color:p.deckBg,
           borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
           child:AnimatedBuilder(animation: w, builder: (context, _) => SafeArea(
           child: SingleChildScrollView(padding: const EdgeInsets.all(24),
-            child: _webOptions(p, showImmersive: MediaQuery.sizeOf(context).width < 1000))))));
+            child: _webOptions(p, showImmersive: MediaQuery.sizeOf(context).width < 1000)))));
       });
     _webMoreRoute = null;
     _webMoreOpen = false;
@@ -9756,15 +9755,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _showSpeedPickerModal(AppPalette p) {
-    showModalBottomSheet(
+    showEpBottomPanel<void>(
       context: context,
-      sheetAnimationStyle: epPanelAnimationStyle(context),
-      backgroundColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (sheetContext) {
-        return EpPanelReveal(child: Material(color:p.surface1,
+        return Material(color:p.surface1,
           borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
           child: SafeArea(
           child: Padding(
@@ -9843,7 +9837,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               ],
             ),
           ),
-        )));
+        ));
       },
     );
   }

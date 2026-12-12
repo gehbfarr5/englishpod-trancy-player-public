@@ -1,3 +1,5 @@
+@import '../panel-reveal.wxss';
+
 /* 多端学习进度同步弹窗样式（精简一屏 Bottom Sheet · Warm Parchment / Dark Cocoon 双主题） */
 .sync-mask {
   position: fixed;
@@ -6,15 +8,10 @@
   right: 0;
   bottom: 0;
   z-index: 1000;
-  background-color: rgba(0, 0, 0, 0.52);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms ease-out;
 }
 
-.sync-mask.is-visible {
-  opacity: 1;
-  pointer-events: auto;
+.sync-scrim {
+  background-color: rgba(0, 0, 0, 0.52);
 }
 
 .sync-sheet {
@@ -28,18 +25,10 @@
   border-top: 1px solid var(--ep-deck-border);
   border-top-left-radius: 24px;
   border-top-right-radius: 24px;
-  transform: translate3d(0, 100px, 0);
-  opacity: 0;
-  filter: blur(2px);
-  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), filter 350ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-
-.sync-mask.is-visible .sync-sheet {
-  transform: translate3d(0, 0, 0);
-  opacity: 1;
-  filter: blur(0);
-  transition-duration: 400ms;
+  height: 620px;
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
 }
 
 .sync-sheet.is-dragging {
@@ -47,6 +36,7 @@
 }
 
 .sync-sheet__grabber-wrap {
+  flex: none;
   display: flex;
   justify-content: center;
   padding: 2px 0 12px;
@@ -111,6 +101,7 @@
 
 /* 提示条 */
 .sync-banner {
+  flex: none;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -137,15 +128,57 @@
   color: var(--ep-accent);
 }
 
+.sync-pages {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sync-page {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .sync-panel {
   display: flex;
   flex-direction: column;
 }
-.sync-page-forward {animation:sync-page-forward 250ms cubic-bezier(.22,1,.36,1) both;}
-.sync-page-back {animation:sync-page-back 250ms cubic-bezier(.22,1,.36,1) both;}
-@keyframes sync-page-forward {from{opacity:0;transform:translateX(8px);filter:blur(3px);}to{opacity:1;transform:translateX(0);filter:blur(0);}}
-@keyframes sync-page-back {from{opacity:0;transform:translateX(-8px);filter:blur(3px);}to{opacity:1;transform:translateX(0);filter:blur(0);}}
-@media(prefers-reduced-motion:reduce){.sync-sheet,.sync-page-forward,.sync-page-back{transition:none!important;animation:none!important;filter:none!important;}}
+
+/* Transitions.dev Page side-by-side. Both pages use the same clock and the
+   outgoing page stays mounted until the handoff completes. */
+.sync-pages.is-switching .sync-page {
+  animation: 250ms cubic-bezier(.22, 1, .36, 1) both;
+  will-change: opacity, transform, filter;
+}
+.sync-page.is-departing { pointer-events: none; }
+.sync-pages--forward.is-switching .sync-page.is-current { animation-name: sync-page-enter-right; z-index: 1; }
+.sync-pages--forward.is-switching .sync-page.is-departing { animation-name: sync-page-exit-left; }
+.sync-pages--back.is-switching .sync-page.is-current { animation-name: sync-page-enter-left; }
+.sync-pages--back.is-switching .sync-page.is-departing { animation-name: sync-page-exit-right; z-index: 1; }
+
+@keyframes sync-page-enter-right {
+  from { opacity: 0; transform: translate3d(8px, 0, 0); filter: blur(3px); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+}
+@keyframes sync-page-exit-left {
+  from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  to { opacity: 0; transform: translate3d(-8px, 0, 0); filter: blur(3px); }
+}
+@keyframes sync-page-enter-left {
+  from { opacity: 0; transform: translate3d(-8px, 0, 0); filter: blur(3px); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+}
+@keyframes sync-page-exit-right {
+  from { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+  to { opacity: 0; transform: translate3d(8px, 0, 0); filter: blur(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-pages.is-switching .sync-page { animation: none; }
+  .sync-page.is-departing { visibility: hidden; }
+}
 .sync-code-boxes.is-invalid {animation:sync-code-error 400ms ease-out;}
 .sync-code-boxes.is-invalid .sync-code-cell {border-color:#d66b60;}
 .sync-code-boxes.is-clearing .sync-code-cell__char {animation:sync-code-clear 400ms cubic-bezier(.22,1,.36,1) both;}
@@ -813,7 +846,6 @@
 /* M08: illustrative stack and one-shot real result, never tied to a fake timer. */
 /* C2: a fixed three-card local illustration. Default is a static completed
  * sample for hosts without a dependable reduced-motion media query. */
-.sync-sheet--showcase {max-height:100vh;overflow-y:auto;-webkit-overflow-scrolling:touch;}
 .sync-showcase {margin-bottom:12px;padding:10px 12px 15px;border-radius:16px;border:1px solid var(--ep-border);background:var(--ep-surface-inset);display:flex;flex-direction:column;align-items:center;}
 .sync-showcase-caption {font-size:10.5px;color:var(--ep-text-passed);text-align:center;}
 .sync-showcase-title {font-size:14px;font-weight:800;color:var(--ep-text-primary);margin-top:3px;}
@@ -883,17 +915,7 @@
 
 .sync-platform-mark--muted {background:var(--ep-text-passed);}
 
-/* M-QA2: return from the painted subview to its real entry, using FLIP.
- * The original QR is never part of the returning surface. */
 .sync-qr-guide {display:flex;flex-direction:column;gap:4px;text-align:center;color:var(--ep-text-passed);font-size:11px;margin-top:8px;}
-@media(prefers-reduced-motion:no-preference){
-  .sync-return-measure {visibility:hidden;}
-  .sync-return-position {transform-origin:0 0;transition:none;position:relative;z-index:2;}
-  .sync-return-moving {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);position:relative;z-index:2;}
-}
-@media not all and (prefers-reduced-motion:no-preference){
-  .sync-return-measure,.sync-return-position,.sync-return-moving{transform:none!important;transition:none;}
-}
 
 /* M-QA3: one flight dot inherits the measured source and destination rects. */
 .sync-capsule-dot-flight{display:none;position:fixed;z-index:3;pointer-events:none;transform-origin:0 0;border-radius:50%;background:var(--ep-accent);}

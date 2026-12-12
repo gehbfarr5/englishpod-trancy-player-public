@@ -343,13 +343,26 @@ class HttpSyncApiClient implements SyncApiClientV2, SyncPairingConsentApi {
     String? bearerToken,
     required String code,
   }) async {
-    final data = await _request(
-      'POST',
-      _endpoint('/pair/inspect'),
-      bearerToken: bearerToken,
-      body: {'code': code},
-    );
-    return SyncPairInspection.fromJson(data);
+    try {
+      final data = await _request(
+        'POST',
+        _endpoint('/pair/inspect'),
+        bearerToken: bearerToken,
+        body: {'code': code},
+      );
+      return SyncPairInspection.fromJson(data);
+    } on SyncApiException catch (error) {
+      // An older server may not expose this consent route. A genuine invalid
+      // code has a structured CODE_NOT_FOUND response, also with status 404.
+      if (error.code == 'HTTP_404' || error.code == 'HTTP_405') {
+        throw SyncApiException(
+          statusCode: error.statusCode,
+          code: 'PAIRING_UNAVAILABLE',
+          message: 'Pairing temporarily unavailable',
+        );
+      }
+      rethrow;
+    }
   }
 
   @override

@@ -179,10 +179,9 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
     navigation(), Expanded(child: Slider(value: p.position.clamp(0, p.duration > 0 ? p.duration : 1).toDouble(), max: p.duration > 0 ? p.duration : 1, onChanged: p.loading ? null : (v) => p.seek(v))),
     Text('${time(p.position)} / ${time(p.duration)}'),
     if (p.loading) const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
-    button('More', Icons.more_horiz, () => showModalBottomSheet<void>(context: context,backgroundColor:Colors.transparent,
-      sheetAnimationStyle: epPanelAnimationStyle(context),
-      builder: (context) => EpPanelReveal(child: Material(color:Theme.of(context).colorScheme.surface,
+    button('More', Icons.more_horiz, () => showEpBottomPanel<void>(context: context,
+      builder: (context) => Material(color:Theme.of(context).colorScheme.surface,
         borderRadius:const BorderRadius.vertical(top:Radius.circular(24)),clipBehavior:Clip.antiAlias,
-        child:ListenableBuilder(listenable: p, builder: (context, _) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: options()))))))),
+        child:ListenableBuilder(listenable: p, builder: (context, _) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: options())))))),
   ])));
 }

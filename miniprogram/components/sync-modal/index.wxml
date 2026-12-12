@@ -1,8 +1,9 @@
 <!-- 多端学习进度同步弹窗（移动端原生 Bottom Sheet：下拉或点空白遮罩关闭，无右上角关闭按钮） -->
-<view class="sync-mask {{visible ? 'is-visible' : ''}}" bindtap="onClose">
+<view class="sync-mask ep-panel-overlay {{visible ? 'is-visible' : ''}}" bindtap="onClose">
+  <view class="sync-scrim ep-panel-scrim" aria-hidden="true"></view>
   <view
     id="sync-capsule-target"
-    class="sync-sheet {{subView === 'home' && !hasLinkedPeers ? 'sync-sheet--showcase' : ''}} {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
+    class="sync-sheet ep-panel-reveal {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
     style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
     bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
     bindtouchstart="onSheetTouchStart" bindtouchmove="onSheetTouchMove"
@@ -19,8 +20,11 @@
       <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
     </view>
 
+    <view class="sync-pages sync-pages--{{pageDirection}} {{departingPage ? 'is-switching' : ''}}">
     <!-- 视图 1：展示This device二维码 -->
-    <view wx:if="{{subView === 'qr'}}" class="sync-panel sync-page-{{pageDirection}}">
+    <view wx:if="{{subView === 'qr' || departingPage === 'qr'}}"
+      class="sync-page {{subView === 'qr' ? 'is-current' : 'is-departing'}}" aria-hidden="{{subView !== 'qr'}}">
+    <view class="sync-panel">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
@@ -29,7 +33,7 @@
       </view>
 
       <view id="sync-qr-target" class="sync-qr-card sync-qr-morph {{qrMorph?'is-positioning':''}}" style="transform:{{qrTransform}}">
-        <view wx:if="{{qrReady}}" class="sync-qr-frame">
+        <view wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-qr-frame">
           <canvas
             id="syncQrCanvas"
             type="2d"
@@ -41,8 +45,8 @@
           <text class="sync-qr-placeholder__text">{{ticketExpired ? 'Code expired' : (qrRequestActive || !qrSettled ? 'Preparing code…' : 'Code unavailable')}}</text>
         </view>
 
-        <view wx:if="{{qrReady}}" class="sync-code-row">
-          <text class="sync-qr-code">{{displayCode}}</text>
+        <view wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-code-row">
+          <text class="sync-qr-code">{{subView === 'qr' ? displayCode : departingQr.code}}</text>
           <view class="sync-copy-chip sync-copy-chip--{{copyFeedback}} {{ticketExpired ? 'sync-copy-chip--disabled' : ''}}"
             hover-class="sync-btn--hover" bindtap="onCopyCode" aria-role="button" aria-disabled="{{ticketExpired}}"
             aria-label="{{copyFeedback === 'copied' ? 'Pairing code copied' : copyFeedback === 'failed' ? 'Copy failed. Try again' : 'Copy pairing code'}}">
@@ -50,16 +54,16 @@
           </view>
         </view>
 
-        <view wx:if="{{!qrReady}}" class="sync-qr-code-placeholder"></view>
+        <view wx:if="{{subView === 'qr' ? !qrReady : !departingQr.ready}}" class="sync-qr-code-placeholder"></view>
         <text class="sync-qr-countdown {{ticketExpired ? 'is-warn' : ''}}">
-          {{ticketExpired ? 'Code expired' : 'Expires in ' + countdownText}}
+          {{ticketExpired ? 'Code expired' : 'Expires in ' + (subView === 'qr' ? countdownText : departingQr.countdown)}}
         </text>
 
-        <view wx:if="{{qrReady}}" class="sync-qr-guide">
+        <view wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-qr-guide">
           <text>On your other device, tap Progress and enter or scan this code.</text>
           <text>Waiting for a device…</text>
         </view>
-        <view wx:if="{{qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
+        <view wx:if="{{subView === 'qr' && qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
           <text class="sync-btn__text">{{ticketExpired ? 'Get a new code' : 'Try again'}}</text>
         </view>
       </view>
@@ -68,9 +72,12 @@
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
+    </view>
 
     <!-- 视图 2：手动输入 8 位配对码（分格输入） -->
-    <view wx:elif="{{subView === 'code'}}" class="sync-panel sync-page-{{pageDirection}}">
+    <view wx:if="{{subView === 'code' || departingPage === 'code'}}"
+      class="sync-page {{subView === 'code' ? 'is-current' : 'is-departing'}}" aria-hidden="{{subView !== 'code'}}">
+    <view class="sync-panel">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
           <text class="sync-back-btn__text">‹ Back</text>
@@ -83,7 +90,7 @@
       </text>
 
       <view id="sync-input-target" class="sync-code-boxes sync-input-morph {{inputMorph?'is-positioning':''}} {{codeInvalid?'is-invalid':''}} {{codeClearing?'is-clearing':''}}" style="transform:{{inputTransform}}" bindtap="onFocusCodeInput">
-        <block wx:for="{{codeCells}}" wx:key="index">
+        <block wx:for="{{subView === 'code' ? codeCells : departingCodeCells}}" wx:key="index">
           <text wx:if="{{index === 4}}" class="sync-code-dash">-</text>
           <view class="sync-code-cell {{item.filled ? 'is-filled' : ''}} {{item.active ? 'is-active' : ''}}">
             <text class="sync-code-cell__char">{{item.char}}</text>
@@ -93,8 +100,8 @@
           class="sync-code-hidden-input"
           type="text"
           maxlength="9"
-          disabled="{{busy || codeClearing}}"
-          focus="{{codeFocus}}"
+          disabled="{{subView !== 'code' || busy || codeClearing}}"
+          focus="{{subView === 'code' && codeFocus}}"
           value="{{codeInput}}"
           bindinput="onCodeInput"
           bindconfirm="onSubmitCode"
@@ -113,7 +120,8 @@
         hover-class="sync-btn--hover"
         bindtap="onSubmitCode"
       >
-        <text wx:if="{{connectFeedback}}" class="sync-btn__text sync-connect-content">{{connectFeedback}}</text>
+        <text wx:if="{{subView !== 'code'}}" class="sync-btn__text">{{departingConnectLabel}}</text>
+        <text wx:elif="{{connectFeedback}}" class="sync-btn__text sync-connect-content">{{connectFeedback}}</text>
         <text wx:elif="{{busy}}" class="sync-btn__text sync-connect-content">Connecting…</text>
         <text wx:else class="sync-btn__text sync-connect-content">Connect</text>
       </view>
@@ -123,8 +131,11 @@
       </view>
       </block>
     </view>
+    </view>
 
-    <view wx:elif="{{subView==='result'}}" class="sync-panel sync-pair-result sync-page-{{pageDirection}}">
+    <view wx:if="{{subView === 'result' || departingPage === 'result'}}"
+      class="sync-page {{subView === 'result' ? 'is-current' : 'is-departing'}}" aria-hidden="{{subView !== 'result'}}">
+    <view class="sync-panel sync-pair-result">
       <view class="sync-head"><text class="sync-head__title">Progress Sync</text></view>
       <view class="sync-result-mark sync-result-mark--{{pairFeedback}} {{pairCelebrate?'is-celebrating':''}}">
         <view wx:if="{{pairFeedback==='completed'||pairFeedback==='alreadyConnected'}}" class="sync-result-check"></view>
@@ -144,9 +155,13 @@
       <view wx:if="{{pairCanDone}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairDone" aria-role="button"><text class="sync-btn__text">Done</text></view>
       <view wx:if="{{!pairCanDone}}" class="sync-subtle-link" bindtap="onClose"><text class="sync-subtle-link__text">Close</text></view>
     </view>
+    </view>
 
     <!-- 视图 3：未配对首页（含单机展码未扫） -->
-    <view wx:elif="{{!hasLinkedPeers}}" class="sync-panel sync-page-{{pageDirection}}">
+    <view wx:if="{{(subView === 'home' && !hasLinkedPeers) || departingPage === 'intro'}}"
+      class="sync-page {{subView === 'home' && !hasLinkedPeers ? 'is-current' : 'is-departing'}}"
+      aria-hidden="{{subView !== 'home' || hasLinkedPeers}}">
+    <view class="sync-panel">
       <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
@@ -179,16 +194,20 @@
         <text class="sync-showcase-title">Pick up where you left off.</text>
         <view class="sync-showcase-caption sync-showcase-description"><view>Sync your progress across devices.</view><view>No account needed.</view></view>
       </view>
-      <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+      <view id="sync-qr-entry-unlinked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-      <view id="sync-input-entry-unlinked" class="sync-subtle-link {{returnKind==='code'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='code'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+      <view id="sync-input-entry-unlinked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
         <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
     </view>
+    </view>
 
     <!-- 视图 4：已加入同步组（参考微信输入法 342.jpg，无右上角关闭按钮） -->
-    <view wx:else class="sync-panel sync-page-{{pageDirection}}">
+    <view wx:if="{{(subView === 'home' && hasLinkedPeers) || departingPage === 'devices'}}"
+      class="sync-page {{subView === 'home' && hasLinkedPeers ? 'is-current' : 'is-departing'}}"
+      aria-hidden="{{subView !== 'home' || !hasLinkedPeers}}">
+    <view class="sync-panel">
       <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
@@ -239,12 +258,14 @@
 
       </view>
 
-      <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}} {{returnKind==='qr'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='qr'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
+      <view id="sync-qr-entry-linked" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" hover-class="sync-btn--hover" bindtap="onGenerateCode" aria-role="button">
         <view class="sync-ico sync-ico--qr sync-ico--accent-fg sync-btn__ico"></view><text class="sync-btn__text">Show pairing code</text>
       </view>
-      <view id="sync-input-entry-linked" class="sync-subtle-link {{returnKind==='code'?'sync-return-'+returnPhase:''}}" style="transform:{{returnKind==='code'?returnTransform:'none'}}" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
+      <view id="sync-input-entry-linked" class="sync-subtle-link" hover-class="sync-btn--hover" bindtap="onShowCodeInput" aria-role="button">
         <text class="sync-subtle-link__text">{{canScan?'Enter code or scan':'Enter pairing code'}}</text>
       </view>
+    </view>
+    </view>
     </view>
   </view>
   <view wx:if="{{capsuleStage==='start'||capsuleStage==='opening'||capsuleStage==='closing'}}"

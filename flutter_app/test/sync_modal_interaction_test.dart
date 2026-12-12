@@ -11,6 +11,8 @@ import 'package:englishpod_trancy/widgets/sync/sync_modal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'sync_engine_test.dart' show FakeSyncApiClient;
 import 'tesla_contract_test.dart' show make;
@@ -22,7 +24,7 @@ Future<SyncEngine> openSync(
   WidgetTester tester, {
   Size size = const Size(440, 744),
   String platform = 'harmonyos',
-  FakeSyncApiClient? api,
+  SyncApiClient? api,
   QrScannerCallback? scanner,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -151,11 +153,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     final field=find.byKey(const ValueKey('sync_code_text_field'));
+    final firstCell = find.byKey(const ValueKey('sync_code_opacity_0'));
     await tester.enterText(field, 'K7M9P2XR');
     await tester.pump();
+    final settledCell = tester.getCenter(firstCell);
+    final inputBounds = tester.getRect(field);
     api.nextError=const SyncApiException(statusCode:404,code:'CODE_NOT_FOUND',message:'invalid');
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds:35));
+    expect(tester.getCenter(firstCell).dx, greaterThan(settledCell.dx + 1));
+    expect(tester.getRect(field), inputBounds, reason: 'shake the boxes without moving the focused input');
     await tester.pump(const Duration(milliseconds:350));
     expect(capsuleLabel('Invalid pairing code'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
@@ -178,7 +186,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds:350));
     expect(capsuleLabel('Code already used'), findsOneWidget);
-    await tester.tap(field);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pump();
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
@@ -284,8 +292,15 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('unstructured 404 stays inside Connect without shifting the sheet', (tester) async {
-    final api = FakeSyncApiClient();
+  testWidgets('a missing inspect route reports service unavailability and retains the pairing code', (tester) async {
+    final calls = <String>[];
+    final api = HttpSyncApiClient(
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      client: MockClient((request) async {
+        calls.add('${request.method} ${request.url.path}');
+        return http.Response('404 page not found\n', 404);
+      }),
+    );
     final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
@@ -294,11 +309,13 @@ void main() {
     await tester.enterText(input, 'K7M9P2XR');
     await tester.pump();
     final bounds = tester.getRect(input);
-    api.nextError = const SyncApiException(statusCode: 404, code: 'HTTP_404', message: 'Sync request failed (404)');
     await tester.tap(button);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.descendant(of: button, matching: capsuleLabel('Sync request failed (404)')), findsOneWidget);
+    expect(find.descendant(of: button, matching: capsuleLabel('Pairing temporarily unavailable')), findsOneWidget);
+    expect(capsuleLabel('Invalid pairing code'), findsNothing);
+    expect(calls, ['POST /api/sync/v1/pair/inspect']);
+    expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
     expect(tester.getRect(input), bounds);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();

@@ -71,4 +71,23 @@ describe('adapters/wechat/syncTransport', () => {
         err instanceof SyncApiError && err.status === 502 && err.code === 'UPSTREAM_UNREACHABLE',
     );
   });
+
+  test('distinguishes unavailable pairing inspection from a rejected code', async () => {
+    const cases = [
+      { status: 400, code: 'INVALID_ROUTE', expected: 'PAIRING_UNAVAILABLE' },
+      { status: 404, code: 'UPSTREAM_ERROR', expected: 'PAIRING_UNAVAILABLE' },
+      { status: 404, code: 'CODE_NOT_FOUND', expected: 'CODE_NOT_FOUND' },
+    ];
+    for (const { status, code, expected } of cases) {
+      const transport = new WechatSyncTransport({
+        callFunction: async () => ({
+          result: { ok: false, status, data: { error: { code, message: 'fixture' } } },
+        }),
+      });
+      await assert.rejects(
+        () => transport.pairInspect({ code: 'K7M9P2XR' }),
+        (error: unknown) => error instanceof SyncApiError && error.status === status && error.code === expected,
+      );
+    }
+  });
 });

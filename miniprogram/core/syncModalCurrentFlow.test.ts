@@ -28,6 +28,8 @@ test('sync modal connects directly, confirms group merges inline and clears inva
     await modal.performPlanAClaim('K7M9P2XR');
     assert.equal(modal.data.subView,'home');
     assert.equal(acknowledged,1);
+    assert.equal(modal.data.departingPage,'code');
+    assert.equal(modal.data.departingCodeCells.map((cell:{char:string})=>cell.char).join(''), 'K7M9P2XR');
 
     modal.data.subView='code';
     service.getSnapshot=()=>({...snapshot,pairOutcome:'none'});
@@ -47,6 +49,8 @@ test('sync modal connects directly, confirms group merges inline and clears inva
     await new Promise(resolve=>setTimeout(resolve,450));
     assert.equal(modal.data.codeInput,'');
     assert.equal(modal.data.codeInvalid,false);
+    assert.equal(modal.data.departingPage,'');
+    assert.deepEqual(modal.data.departingCodeCells,[]);
 
     let removed='',disconnected=false;
     modal.data.devices=[{deviceId:'a',deviceName:'A',isCurrent:true},{deviceId:'b',deviceName:'B',isCurrent:false}];
