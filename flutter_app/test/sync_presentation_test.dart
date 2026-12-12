@@ -33,6 +33,12 @@ void main() {
     messenger.setMockMethodCallHandler(channel,
         (call) async => throw PlatformException(code: 'CAMERA_PERMISSION_DENIED'));
     expect((await native.invokePlatformQrScanner()).status, QrScanStatus.permissionDenied);
+    messenger.setMockMethodCallHandler(channel,
+        (call) async => throw PlatformException(code: 'CAMERA_UNAVAILABLE'));
+    expect((await native.invokePlatformQrScanner()).status, QrScanStatus.unavailable);
+    messenger.setMockMethodCallHandler(channel,
+        (call) async => throw PlatformException(code: 'SCAN_FAILED'));
+    expect((await native.invokePlatformQrScanner()).status, QrScanStatus.error);
     messenger.setMockMethodCallHandler(channel, null);
     expect((await native.invokePlatformQrScanner()).status, QrScanStatus.unavailable);
   });

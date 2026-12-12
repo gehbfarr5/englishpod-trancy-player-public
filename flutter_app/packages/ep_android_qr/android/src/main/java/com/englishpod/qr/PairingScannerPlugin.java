@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import com.google.zxing.client.android.Intents;
 import com.journeyapps.barcodescanner.ScanIntentResult;
 import com.journeyapps.barcodescanner.ScanOptions;
 
@@ -109,7 +110,7 @@ public final class PairingScannerPlugin implements FlutterPlugin, ActivityAware,
                         try {
                             activity.requestPermissions(new String[] {Manifest.permission.CAMERA}, REQUEST_CAMERA);
                         } catch (RuntimeException ex) {
-                            takeResult().error("CAMERA_PERMISSION_DENIED", "Camera permission unavailable", null);
+                            takeResult().error("SCAN_LAUNCH_FAILED", "Camera permission unavailable", null);
                         }
                     }
                 }
@@ -124,6 +125,7 @@ public final class PairingScannerPlugin implements FlutterPlugin, ActivityAware,
         scanning = true;
         try {
             ScanOptions options = new ScanOptions()
+                    .setCaptureActivity(PairingCaptureActivity.class)
                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setPrompt("Scan the pairing QR code on your other device")
                     .setBeepEnabled(false)
@@ -137,7 +139,10 @@ public final class PairingScannerPlugin implements FlutterPlugin, ActivityAware,
 
     @Override public boolean onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         if (code != REQUEST_CAMERA || pending == null || scanning) return false;
-        if (permissions.length == 1 && Manifest.permission.CAMERA.equals(permissions[0])
+        if (grants.length == 0) {
+            // Android interrupted the prompt without a user decision.
+            cancel();
+        } else if (permissions.length == 1 && Manifest.permission.CAMERA.equals(permissions[0])
                 && grants.length == 1 && grants[0] == PackageManager.PERMISSION_GRANTED) {
             openCamera();
         } else {
@@ -149,7 +154,13 @@ public final class PairingScannerPlugin implements FlutterPlugin, ActivityAware,
     @Override public boolean onActivityResult(int code, int status, Intent data) {
         if (code != REQUEST_QR || pending == null || !scanning) return false;
         if (status == Activity.RESULT_CANCELED) {
-            cancel();
+            if (data != null && data.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false)) {
+                takeResult().error("CAMERA_PERMISSION_DENIED", "Camera access denied", null);
+            } else if (data != null && data.getBooleanExtra(Intents.Scan.TIMEOUT, false)) {
+                takeResult().error("SCAN_TIMEOUT", "Scan timed out", null);
+            } else {
+                cancel();
+            }
         } else if (status == Activity.RESULT_OK && data != null) {
             ScanIntentResult scan = ScanIntentResult.parseActivityResult(status, data);
             if (scan != null && scan.getContents() != null && ScanOptions.QR_CODE.equals(scan.getFormatName())) {

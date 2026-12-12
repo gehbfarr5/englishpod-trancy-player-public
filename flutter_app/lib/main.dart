@@ -5364,18 +5364,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Future<String?> _scanQrWithSystemPermission(BuildContext dialogCtx) async {
     final res = await invokePlatformQrScanner();
     if (!dialogCtx.mounted) return null;
-    if (res.status == QrScanStatus.success &&
-        res.payload != null &&
-        res.payload!.trim().isNotEmpty) {
-      return res.payload!.trim();
-    }
-    if (res.status == QrScanStatus.permissionDenied) {
-      throw const SyncQrScanException('Camera access denied');
-    } else if (res.status == QrScanStatus.unavailable ||
-        res.status == QrScanStatus.error) {
-      throw const SyncQrScanException('Camera unavailable');
-    }
-    return null;
+    return switch (res.status) {
+      QrScanStatus.success => res.payload?.trim(),
+      QrScanStatus.cancelled => null,
+      QrScanStatus.timedOut => throw const SyncQrScanException('Scan timed out'),
+      QrScanStatus.permissionDenied =>
+        throw const SyncQrScanException('Camera access denied'),
+      QrScanStatus.unavailable || QrScanStatus.error =>
+        throw const SyncQrScanException('Camera unavailable'),
+    };
   }
 
   Future<void> _openSyncModal(AppPalette p) async {
@@ -5386,13 +5383,21 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       if(!mounted||_syncEngine==null)return;
       final completedCount=_progressMap.values.where((r)=>r.isCompleted||(!_useWeb&&r.progressPct>=95)).length;
       final totalCount=_lessons.length;
-      final canScan=_syncEngine!.platform!='web'&&!syncIsWeb&&
-          (widget.qrScanner!=null||await detectSyncQrCapability());
+      var canScan = false;
+      if (!syncIsWeb && _syncEngine!.platform != 'web') {
+        try {
+          canScan = widget.qrScanner != null || await detectSyncQrCapability();
+        } on PlatformException catch (error) {
+          // Camera discovery is optional. Keep manual pairing available and
+          // report the bridge error without logging any QR contents.
+          debugPrint('QR camera capability check failed (${error.code})');
+        }
+      }
       if(!mounted)return;
       notifyHarmonySyncModalVisible(true);
       await showProgressSyncModal(context:context,engine:_syncEngine!,tokens:_syncTokensFor(p),
         completedCount:completedCount,totalCount:totalCount,
-          onScanQr:!canScan||syncIsWeb?null:(widget.qrScanner??_scanQrWithSystemPermission));
+          onScanQr: canScan ? (widget.qrScanner ?? _scanQrWithSystemPermission) : null);
     }finally{
       notifyHarmonySyncModalVisible(false);
       _syncModalOpening=false;

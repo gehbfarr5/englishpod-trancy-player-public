@@ -1,4 +1,3 @@
-import AVFoundation
 import Flutter
 import MediaPlayer
 import UIKit
@@ -14,148 +13,11 @@ private final class SystemAppearanceObserverView: UIView {
   }
 }
 
-private final class EpQrScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
-  var onComplete: ((String?) -> Void)?
-
-  private let session = AVCaptureSession()
-  private var previewLayer: AVCaptureVideoPreviewLayer?
-  private var hasCompleted = false
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    view.backgroundColor = .black
-
-    guard let videoDevice = AVCaptureDevice.default(for: .video),
-          let videoInput = try? AVCaptureDeviceInput(device: videoDevice),
-          session.canAddInput(videoInput) else {
-      finish(with: nil)
-      return
-    }
-    session.addInput(videoInput)
-
-    let metadataOutput = AVCaptureMetadataOutput()
-    guard session.canAddOutput(metadataOutput) else {
-      finish(with: nil)
-      return
-    }
-    session.addOutput(metadataOutput)
-    metadataOutput.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
-    if metadataOutput.availableMetadataObjectTypes.contains(.qr) {
-      metadataOutput.metadataObjectTypes = [.qr]
-    }
-
-    let preview = AVCaptureVideoPreviewLayer(session: session)
-    preview.videoGravity = .resizeAspectFill
-    preview.frame = view.bounds
-    view.layer.addSublayer(preview)
-    previewLayer = preview
-
-    setupOverlay()
-
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      self?.session.startRunning()
-    }
-  }
-
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    previewLayer?.frame = view.bounds
-  }
-
-  override func viewWillDisappear(_ animated: Bool) {
-    super.viewWillDisappear(animated)
-    if session.isRunning {
-      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-        self?.session.stopRunning()
-      }
-    }
-  }
-
-  private func setupOverlay() {
-    let finderBox = UIView()
-    finderBox.translatesAutoresizingMaskIntoConstraints = false
-    finderBox.backgroundColor = .clear
-    finderBox.layer.borderColor = UIColor(red: 217/255.0, green: 119/255.0, blue: 87/255.0, alpha: 1).cgColor
-    finderBox.layer.borderWidth = 2.5
-    finderBox.layer.cornerRadius = 20
-    view.addSubview(finderBox)
-
-    let hintLabel = UILabel()
-    hintLabel.translatesAutoresizingMaskIntoConstraints = false
-    hintLabel.text = "将同步二维码放入框内"
-    hintLabel.textColor = .white
-    hintLabel.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-    hintLabel.textAlignment = .center
-    view.addSubview(hintLabel)
-
-    let cancelButton = UIButton(type: .system)
-    cancelButton.translatesAutoresizingMaskIntoConstraints = false
-    cancelButton.setTitle("取消", for: .normal)
-    cancelButton.setTitleColor(.white, for: .normal)
-    cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .bold)
-    cancelButton.backgroundColor = UIColor(white: 0.15, alpha: 0.85)
-    cancelButton.layer.cornerRadius = 22
-    cancelButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 28, bottom: 10, right: 28)
-    cancelButton.addTarget(self, action: #selector(handleCancelTap), for: .touchUpInside)
-    view.addSubview(cancelButton)
-
-    NSLayoutConstraint.activate([
-      finderBox.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      finderBox.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -24),
-      finderBox.widthAnchor.constraint(equalToConstant: 240),
-      finderBox.heightAnchor.constraint(equalToConstant: 240),
-
-      hintLabel.topAnchor.constraint(equalTo: finderBox.bottomAnchor, constant: 20),
-      hintLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-
-      cancelButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -36),
-      cancelButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      cancelButton.heightAnchor.constraint(equalToConstant: 44),
-    ])
-  }
-
-  @objc private func handleCancelTap() {
-    finish(with: nil)
-  }
-
-  func metadataOutput(
-    _ output: AVCaptureMetadataOutput,
-    didOutput metadataObjects: [AVMetadataObject],
-    from connection: AVCaptureConnection
-  ) {
-    guard !hasCompleted,
-          let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-          let value = readable.stringValue,
-          !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      return
-    }
-    finish(with: value)
-  }
-
-  private func finish(with value: String?) {
-    guard !hasCompleted else { return }
-    hasCompleted = true
-    if session.isRunning {
-      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-        self?.session.stopRunning()
-      }
-    }
-    let callback = onComplete
-    onComplete = nil
-    if presentingViewController != nil {
-      dismiss(animated: true) {
-        callback?(value)
-      }
-    } else {
-      callback?(value)
-    }
-  }
-}
-
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var wakelockChannel: FlutterMethodChannel?
   private var qrScannerChannel: FlutterMethodChannel?
+  private var activeScanner: PairingScanner?
   private var appearanceObserverView: SystemAppearanceObserverView?
   private var darkArtworkImage: UIImage?
   private var lightArtworkImage: UIImage?
@@ -191,7 +53,7 @@ private final class EpQrScannerViewController: UIViewController, AVCaptureMetada
           self.handleScanQrCode(result: result)
         }
       } else if call.method == "supportsQrScan" {
-        result(AVCaptureDevice.default(for: .video) != nil)
+        result(PairingScanner.hasCamera)
       } else if call.method == "deviceDisplayName" {
         result(UIDevice.current.model)
       } else {
@@ -272,58 +134,20 @@ private final class EpQrScannerViewController: UIViewController, AVCaptureMetada
   }
 
   private func handleScanQrCode(result: @escaping FlutterResult) {
-    let status = AVCaptureDevice.authorizationStatus(for: .video)
-    switch status {
-    case .authorized:
-      presentQrScanner(result: result)
-    case .notDetermined:
-      AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-        DispatchQueue.main.async {
-          guard let self = self else {
-            result(nil)
-            return
-          }
-          if granted {
-            self.presentQrScanner(result: result)
-          } else {
-            result(FlutterError(
-              code: "CAMERA_PERMISSION_DENIED",
-              message: "Camera permission denied",
-              details: nil
-            ))
-          }
-        }
-      }
-    case .denied, .restricted:
-      result(FlutterError(
-        code: "CAMERA_PERMISSION_DENIED",
-        message: "Camera permission denied",
-        details: nil
-      ))
-    @unknown default:
-      result(FlutterError(
-        code: "CAMERA_UNAVAILABLE",
-        message: "Camera authorization unavailable",
-        details: nil
-      ))
-    }
-  }
-
-  private func presentQrScanner(result: @escaping FlutterResult) {
-    guard let root = topMostViewController() else {
-      result(FlutterError(
-        code: "CAMERA_UNAVAILABLE",
-        message: "No active presenter view controller",
-        details: nil
-      ))
+    guard activeScanner == nil else {
+      result(FlutterError(code: "SCAN_IN_PROGRESS", message: "Scan already active", details: nil))
       return
     }
-    let scanner = EpQrScannerViewController()
-    scanner.modalPresentationStyle = .fullScreen
-    scanner.onComplete = { payload in
-      result(payload)
+    guard let presenter = topMostViewController() else {
+      result(PairingScanner.Outcome.unavailable.flutterValue)
+      return
     }
-    root.present(scanner, animated: true)
+    let scanner = PairingScanner { [weak self] outcome in
+      self?.activeScanner = nil
+      result(outcome.flutterValue)
+    }
+    activeScanner = scanner
+    scanner.start(from: presenter)
   }
 
   private func topMostViewController() -> UIViewController? {
@@ -361,6 +185,7 @@ private final class EpQrScannerViewController: UIViewController, AVCaptureMetada
   }
 
   @objc private func handleDidEnterBackground() {
+    activeScanner?.cancel()
     backgroundSnapshotGuardUntil = ProcessInfo.processInfo.systemUptime + 0.75
     pendingAppearanceWorkItem?.cancel()
   }

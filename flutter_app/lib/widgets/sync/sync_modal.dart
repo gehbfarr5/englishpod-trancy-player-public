@@ -317,11 +317,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final scanner=widget.onScanQr;
     if(scanner==null){_enterManualCodeMode();return;}
     final epoch=++_scanEpoch,source=_mode;
-    _scanActive=true;
-    setState((){_localError=null;});
+    bool isCurrentScan() => mounted && epoch == _scanEpoch && _mode == source &&
+        !_busy && ModalRoute.of(context)?.isCurrent == true;
+    setState(() {
+      _scanActive = true;
+      _localError = null;
+    });
     try{
       final scanned=await scanner(context);
-      if(!mounted||epoch!=_scanEpoch||_mode!=source||ModalRoute.of(context)?.isCurrent!=true)return;
+      if (!isCurrentScan()) return;
       if(scanned==null||scanned.trim().isEmpty)return;
       final code = normalizePairingCode(scanned);
       if(code==null){_showScanFailure('Invalid pairing QR code');return;}
@@ -329,11 +333,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _codeInputController.text = code;
       await _submitPairingInput(code);
     } on SyncQrScanException catch (error) {
-      if(mounted&&epoch==_scanEpoch&&_mode==source)_showScanFailure(error.message);
+      if (isCurrentScan()) _showScanFailure(error.message);
     }catch(_){
-      if(mounted&&epoch==_scanEpoch&&_mode==source)_showScanFailure('Camera unavailable');
+      if (isCurrentScan()) _showScanFailure('Camera unavailable');
     }finally{
-      if(mounted&&epoch==_scanEpoch)_scanActive=false;
+      // A cancellation otherwise has no frame to restore the native Paste slot.
+      if (mounted && epoch == _scanEpoch) setState(() => _scanActive = false);
     }
   }
 
@@ -593,10 +598,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final inline=keepOnEntry&&previous==_ModalViewMode.enterCode;
     final epoch=++_pairFlowEpoch;
     _pasteEpoch++;
+    _transientNoticeTimer?.cancel();
     _codeFocusNode.unfocus();
     setState((){
       _busy=true;_pairFlowActive=true;
       if(!inline)_mode=_ModalViewMode.result;
+      _transientNotice = null;
+      _codeInputInvalid = false;
       _localError=null;
     });
     if(!inline)_focusAfterFrame(_resultFocus,_ModalViewMode.result);

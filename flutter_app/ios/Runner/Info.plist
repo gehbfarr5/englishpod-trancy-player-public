@@ -27,7 +27,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>用于扫描另一台设备上的同步二维码，快速完成多端学习进度配对。</string>
+	<string>Scan a pairing QR code on another device to sync your lesson progress.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

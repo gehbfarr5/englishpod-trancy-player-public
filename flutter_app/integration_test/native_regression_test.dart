@@ -85,7 +85,7 @@ void main() {
       await prefs.remove('ep_last_lesson_id');
       await prefs.setString('user_theme_preference', 'dark');
       await app.main();
-      if (Platform.isAndroid) {
+      if (Platform.isAndroid || Platform.isIOS) {
         // A host with no camera may return false. A missing scanner plugin
         // must fail this build instead of silently hiding Scan on all phones.
         const scanner = MethodChannel('com.englishpod.trancy/qr_scanner');

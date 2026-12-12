@@ -29,6 +29,7 @@ Future<SyncEngine> openSync(
   String platform = 'harmonyos',
   SyncApiClient? api,
   QrScannerCallback? scanner,
+  bool useHostScanner = false,
   bool scaleModalOnly = false,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -51,7 +52,7 @@ Future<SyncEngine> openSync(
     webPlayer: player,
     initialPreference: AppThemePreference.dark,
     syncEngine: engine,
-    qrScanner: scanner ?? (_) async => null,
+    qrScanner: useHostScanner ? null : scanner ?? (_) async => null,
   );
   // The modal uses the root Navigator. This lets us exercise its text scale
   // independently of the player and lesson list beneath the barrier.
@@ -107,6 +108,51 @@ Future<void> systemBack(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a native timeout appears inside Connect and accepts a retry', (tester) async {
+    const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var attempts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'supportsQrScan') return true;
+      expect(call.method, 'scanQrCode');
+      if (++attempts == 1) throw PlatformException(code: 'SCAN_TIMEOUT');
+      return 'epsync://v1/pair?c=K7M9P2XR';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = await openSync(tester, platform: 'android', useHostScanner: true);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Scan timed out'), findsOneWidget);
+    await tester.tap(scan);
+    await tester.pumpAndSettle();
+    expect(find.text('Devices (2)'), findsOneWidget);
+    expect(attempts, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('camera discovery failure keeps code entry available', (tester) async {
+    const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      throw PlatformException(code: 'UNAVAILABLE');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = await openSync(tester, platform: 'ios', useHostScanner: true);
+    expect(calls, ['supportsQrScan']);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_scan_qr_btn')), findsNothing);
+    expect(find.byKey(const ValueKey('sync_code_text_field')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   group('linked sheet', () {
     final surface = find.byKey(const ValueKey('sync_modal_surface'));
     final viewport = find.byKey(const ValueKey('sync_device_scroll'));
@@ -311,23 +357,109 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('scanner fills the code while connecting then opens devices directly', (tester) async {
+  testWidgets('scanner retry clears the old error, fills the code and opens devices directly', (tester) async {
     final api = _DelayedApi();
+    var scans = 0;
     final engine = await openSync(tester, api: api,
-      scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+      scanner: (_) async => ++scans == 1 ? 'invalid' : 'epsync://v1/pair?c=K7M9P2XR');
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Invalid pairing QR code'), findsOneWidget);
+    // Retry before the 2.4s feedback timer can dismiss the previous error.
+    await tester.tap(scan);
+    await pumpSheet(tester);
+    expect(capsuleLabel('Invalid pairing QR code'), findsNothing);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field'))).controller!.text.replaceAll('-', ''), 'K7M9P2XR');
     expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
     expect(capsuleLabel('Connecting…'), findsOneWidget);
     api.gate.complete();
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(api.claimCalls, 1);
     expect(find.text('Devices (2)'), findsOneWidget);
     expect(find.text('Connected · Done'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  for (final platform in ['android', 'ios']) {
+    testWidgets('$platform scanner ignores duplicate taps and restores retry and Paste on cancel', (tester) async {
+      final api = FakeSyncApiClient();
+      final scans = <Completer<String?>>[];
+      final engine = await openSync(tester, platform: platform, api: api, scanner: (_) {
+        final scan = Completer<String?>();
+        scans.add(scan);
+        return scan.future;
+      });
+      await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+      await pumpSheet(tester);
+      final qrScan = find.byKey(const ValueKey('sync_qr_to_scan_btn'));
+      await tester.tap(qrScan);
+      await tester.tap(qrScan);
+      expect(scans, hasLength(1));
+      scans.single.complete(null);
+      await pumpSheet(tester);
+      expect(find.text('Pairing code'), findsOneWidget);
+      await systemBack(tester);
+      await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+      await pumpSheet(tester);
+      final field = find.byKey(const ValueKey('sync_code_text_field'));
+      await tester.enterText(field, 'K7M9');
+      await tester.pump();
+      for (final count in [2, 3]) {
+        await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
+        expect(scans, hasLength(count));
+        scans.last.complete(null);
+        await pumpSheet(tester);
+        expect(tester.widget<TextField>(field).controller!.text, 'K7M9');
+        expect(capsuleLabel('Connect'), findsOneWidget);
+      }
+
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': 'K7M9-P2XR'};
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+      await pumpSheet(tester);
+      expect(tester.widget<TextField>(field).controller!.text, 'K7M9-P2XR');
+      expect(api.claimCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+  }
+
+  testWidgets('scanner callbacks from a previous visit or a closed sheet are ignored', (tester) async {
+    final api = FakeSyncApiClient();
+    final oldScan = Completer<String?>();
+    final currentScan = Completer<String?>();
+    var calls = 0;
+    final engine = await openSync(tester, api: api,
+        scanner: (_) => ++calls == 1 ? oldScan.future : currentScan.future);
+    final enter = find.byKey(const ValueKey('sync_enter_code_btn'));
+    final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
+    await tester.tap(enter);
+    await pumpSheet(tester);
+    await tester.tap(scan);
+    await systemBack(tester);
+    await tester.tap(enter);
+    await pumpSheet(tester);
+    await tester.tap(scan);
+    oldScan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await pumpSheet(tester);
+    expect(api.claimCalls, 0);
+    await tester.tap(scan);
+    expect(calls, 2, reason: 'the old result must not unlock the active scanner');
+    await tester.tapAt(const Offset(12, 40));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+    currentScan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await tester.pump();
+    expect(api.claimCalls, 0);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
