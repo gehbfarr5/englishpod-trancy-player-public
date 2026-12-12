@@ -6,7 +6,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import deviceInfo from '@ohos.deviceInfo';
 import { AvSessionController, BackgroundAudioKeeper } from '@englishpod/ep_audio';
-import { PairingClipboard, PasteBounds } from './PairingClipboard';
+import { HapticEngine } from '@englishpod/ep_design';
+import { isPlayerPage, PairingClipboard, PasteBounds } from './PairingClipboard';
 
 const LOG_DOMAIN = 0xE001;
 const LOG_TAG = 'EpFlutterHost';
@@ -198,6 +199,18 @@ export class PlayerStore {
   }
 
   handleWebConsole(msg: string): void {
+    // Flutter sends this only after a button action takes effect. Media state
+    // updates also arrive for autoplay and OS controls and must stay silent.
+    if (msg === '[EP_PLAYBACK_HAPTIC]tick') {
+      try {
+        if (isPlayerPage(this.webController.getUrl())) {
+          void HapticEngine.pulseTick();
+        }
+      } catch {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'Playback feedback could not verify the active Web view');
+      }
+      return;
+    }
     if (msg === '[EP_SYNC_MODAL]open' || msg === '[EP_SYNC_MODAL]closed') {
       this.syncModalVisible = msg === '[EP_SYNC_MODAL]open';
       if (!this.syncModalVisible) this.scanEpoch++;

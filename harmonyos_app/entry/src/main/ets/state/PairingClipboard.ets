@@ -20,7 +20,7 @@ export interface PasteBounds {
   dark: boolean;
 }
 
-function isPlayerPage(value: string): boolean {
+export function isPlayerPage(value: string): boolean {
   return value === PAGE || value.startsWith(PAGE + '?') || value.startsWith(PAGE + '#');
 }
 
