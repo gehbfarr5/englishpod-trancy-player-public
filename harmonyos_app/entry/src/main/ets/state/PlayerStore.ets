@@ -6,6 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import deviceInfo from '@ohos.deviceInfo';
 import { AvSessionController, BackgroundAudioKeeper } from '@englishpod/ep_audio';
+import { PairingClipboard, PasteBounds } from './PairingClipboard';
 
 const LOG_DOMAIN = 0xE001;
 const LOG_TAG = 'EpFlutterHost';
@@ -65,6 +66,11 @@ export class PlayerStore {
   @Trace splashDismissed: boolean = false;
 
   readonly webController: webview.WebviewController = new webview.WebviewController();
+  @Trace pasteBounds: PasteBounds | null = null;
+  readonly pairingClipboard: PairingClipboard = new PairingClipboard(this.webController,
+    (bounds: PasteBounds | null) => {
+      this.pasteBounds = bounds;
+    });
 
   private abilityContext?: common.UIAbilityContext;
   private mainWindow?: window.Window;
@@ -192,6 +198,7 @@ export class PlayerStore {
   handleWebConsole(msg: string): void {
     if (msg === '[EP_SYNC_MODAL]open' || msg === '[EP_SYNC_MODAL]closed') {
       this.syncModalVisible = msg === '[EP_SYNC_MODAL]open';
+      this.pairingClipboard.setSheetVisible(this.syncModalVisible);
       return;
     }
     if (msg.startsWith('[EP_BRIDGE]')) {
@@ -566,6 +573,7 @@ export class PlayerStore {
   }
 
   dispose(): void {
+    this.pairingClipboard.setSheetVisible(false);
     this.cachedAudioPath = '';
     this.cachedAudioBuf = undefined;
     void this.avSession.release();

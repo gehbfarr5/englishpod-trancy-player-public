@@ -29,7 +29,7 @@ def stage_clean_flutter(source_root: Path, output: Path) -> None:
     app = source_root / 'flutter_app'
     fallback_app = REPO_ROOT / 'flutter_app'
     output.mkdir(parents=True)
-    for folder in ('lib', 'test', 'web', 'assets/branding', 'assets/fonts', 'assets/lessons_safe'):
+    for folder in ('lib', 'test', 'web', 'packages/ep_android_qr', 'assets/branding', 'assets/fonts', 'assets/lessons_safe'):
         src = app / folder
         if not src.exists() and folder == 'assets/lessons_safe':
             src = fallback_app / folder
