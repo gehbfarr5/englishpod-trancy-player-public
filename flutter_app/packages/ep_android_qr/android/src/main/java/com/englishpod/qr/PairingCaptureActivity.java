@@ -2,10 +2,12 @@ package com.englishpod.qr;
 
 import android.app.Activity;
 import android.graphics.Insets;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.TextView;
 
@@ -40,17 +42,32 @@ public final class PairingCaptureActivity extends Activity {
     private void positionPrompt(TextView prompt) {
         // Keep the camera surface and the decoder's crop rectangle aligned.
         // Only the instruction needs to clear the navigation bar and cutout.
-        int gap = Math.round(16 * getResources().getDisplayMetrics().density);
+        float density = getResources().getDisplayMetrics().density;
+        int gap = Math.round(12 * density);
+        int vertical = Math.round(4 * density);
         prompt.setGravity(Gravity.CENTER);
-        prompt.setPadding(gap, 0, gap, gap);
+        // In landscape the white prompt can cross the unshaded viewfinder.
+        GradientDrawable backdrop = new GradientDrawable();
+        backdrop.setColor(0xA6000000);
+        backdrop.setCornerRadius(8 * density);
+        prompt.setBackground(backdrop);
+        prompt.setPadding(gap, vertical, gap, vertical);
+        setPromptMargins(prompt, gap, gap);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             prompt.setOnApplyWindowInsetsListener((view, insets) -> {
                 Insets safe = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                view.setPadding(gap + safe.left, 0, gap + safe.right, gap + safe.bottom);
+                setPromptMargins(prompt, gap + Math.max(safe.left, safe.right), gap + safe.bottom);
                 return insets;
             });
         }
+    }
+
+    private static void setPromptMargins(TextView prompt, int side, int bottom) {
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) prompt.getLayoutParams();
+        if (params.leftMargin == side && params.rightMargin == side && params.bottomMargin == bottom) return;
+        params.setMargins(side, 0, side, bottom);
+        prompt.setLayoutParams(params);
     }
 
     @Override protected void onResume() {
