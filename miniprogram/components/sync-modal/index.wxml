@@ -3,7 +3,7 @@
   <view class="sync-scrim ep-panel-scrim" aria-hidden="true"></view>
   <view
     id="sync-capsule-target"
-    class="sync-sheet ep-panel-reveal {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
+    class="sync-sheet ep-panel-reveal {{subView === 'home' && hasLinkedPeers ? 'sync-sheet--devices' : ''}} {{visible ? 'is-open' : ''}} {{dragging ? 'is-dragging' : ''}} capsule-{{capsuleStage}}"
     style="{{capsuleStage!=='idle' ? 'transform:'+capsuleTransform+';' : (dragging ? 'transform: translate3d(0, ' + dragOffsetPx + 'px, 0);' : '')}}"
     bindtransitionend="onCapsuleTransitionEnd" catchtap="noop"
     bindtouchstart="onSheetTouchStart" bindtouchmove="onSheetTouchMove"
@@ -205,7 +205,7 @@
 
     <!-- 视图 4：已加入同步组（参考微信输入法 342.jpg，无右上角关闭按钮） -->
     <view wx:if="{{(subView === 'home' && hasLinkedPeers) || departingPage === 'devices'}}"
-      class="sync-page {{subView === 'home' && hasLinkedPeers ? 'is-current' : 'is-departing'}}"
+      class="sync-page sync-page--devices {{subView === 'home' && hasLinkedPeers ? 'is-current' : 'is-departing'}}"
       aria-hidden="{{subView !== 'home' || !hasLinkedPeers}}">
     <view class="sync-panel">
       <view class="sync-head">
@@ -221,10 +221,17 @@
 
       <text class="sync-section-label">Devices ({{deviceCount}})</text>
 
-      <view class="sync-devices-card">
+      <!-- Native scroll-view needs a definite height. Each 56px row adds a
+           1px separator except the last. Flex shrinks only this card. -->
+      <view class="sync-devices-card {{removingId ? 'is-folding' : ''}}"
+        style="height:{{deviceCount > 0 ? (deviceCount - (removingId ? 1 : 0)) * 57 - 1 : 0}}px">
         <scroll-view
           class="sync-devices-scroll"
-          scroll-y="{{deviceCount > 3}}"
+          scroll-y
+          enhanced="{{true}}"
+          bounces="{{false}}"
+          mark:devices="{{true}}"
+          bindscroll="onDeviceListScroll"
           show-scrollbar="{{false}}"
         >
           <view wx:for="{{devices}}" wx:key="deviceId"

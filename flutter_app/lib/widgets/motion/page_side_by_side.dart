@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'panel_reveal.dart';
 
-/// Fixed viewport with simultaneous incoming and outgoing pages. A rapid
+/// Only the active page sizes the viewport during the crossfade. A rapid
 /// reversal reuses the mounted page and starts from its current paint values.
 class EpPageSideBySide extends StatefulWidget {
   const EpPageSideBySide({
@@ -114,31 +114,39 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
 
   Widget _buildPage(Object id, _PageFlight flight) {
     final active = widget.page == id;
-    return ExcludeFocus(
+    // Retain the same keyed subtree when a transition reverses. The outgoing
+    // page paints in the available space without imposing its previous height.
+    return Positioned(
       key: ValueKey(id),
-      excluding: !active,
-      child: ExcludeSemantics(
+      left: active ? null : 0,
+      top: active ? null : 0,
+      right: active ? null : 0,
+      bottom: active ? null : 0,
+      child: ExcludeFocus(
         excluding: !active,
-        child: IgnorePointer(
-          ignoring: !active,
-          child: AnimatedBuilder(
-            animation: _controller,
-            child: TickerMode(
-              enabled: active,
-              child: RepaintBoundary(
-                child: active ? widget.child : flight.child,
+        child: ExcludeSemantics(
+          excluding: !active,
+          child: IgnorePointer(
+            ignoring: !active,
+            child: AnimatedBuilder(
+              animation: _controller,
+              child: TickerMode(
+                enabled: active,
+                child: RepaintBoundary(
+                  child: active ? widget.child : flight.child,
+                ),
               ),
+              builder: (context, child) {
+                final t = epRevealCurve.transform(_controller.value);
+                final opacity = flight.opacityAt(t);
+                return EpRevealFrame(
+                  opacity: opacity,
+                  offset: Offset(flight.xAt(t), 0),
+                  blur: 3 * (1 - opacity),
+                  child: child!,
+                );
+              },
             ),
-            builder: (context, child) {
-              final t = epRevealCurve.transform(_controller.value);
-              final opacity = flight.opacityAt(t);
-              return EpRevealFrame(
-                opacity: opacity,
-                offset: Offset(flight.xAt(t), 0),
-                blur: 3 * (1 - opacity),
-                child: child!,
-              );
-            },
           ),
         ),
       ),
@@ -147,7 +155,7 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
 
   @override
   Widget build(BuildContext context) => Stack(
-        fit: StackFit.expand,
+        fit: StackFit.passthrough,
         children: _flights.isEmpty
             ? [_buildPage(widget.page, _PageFlight.resting(widget.child))]
             : [

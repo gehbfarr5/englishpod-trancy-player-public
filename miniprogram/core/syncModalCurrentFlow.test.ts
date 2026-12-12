@@ -65,6 +65,46 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
     service.removeDevice=async()=>{removals++;return false;};
     service.leaveGroup=async()=>{leaves++;service.getSnapshot=()=>unlinked;modal.applySnapshot(unlinked);};
 
+    await t.test('only a new pull from the top of the device list can dismiss the sheet',()=>{
+      let closes=0;
+      const view={...modal,data:{...modal.data},triggerEvent(name:string){if(name==='close')closes++;}};
+      const touch=(clientY:number,devices=true)=>({mark:{devices},touches:[{clientX:40,clientY}]});
+      const scroll=(scrollTop:number)=>view.onDeviceListScroll({detail:{scrollTop}});
+      const pull=()=>{
+        view.onSheetTouchMove(touch(215));
+        view.onSheetTouchEnd();
+      };
+      scroll(80);
+      view.applySnapshot(current);
+      view.onSheetTouchStart(touch(100));
+      scroll(0);
+      pull();
+      assert.equal(view.data.dragging,false);
+      assert.equal(closes,0);
+      view.onSheetTouchStart(touch(100));
+      view.onSheetTouchMove(touch(65));
+      pull();
+      assert.equal(closes,0);
+      view.onSheetTouchStart(touch(100));
+      pull();
+      assert.equal(closes,1);
+      view.onSheetTouchCancel();
+
+      // The header and footer remain draggable even when the list has scrolled.
+      scroll(80);
+      view.onSheetTouchStart(touch(100,false));
+      pull();
+      assert.equal(closes,2);
+      view.onSheetTouchCancel();
+      view.setPanelData({subView:'code'});
+      view.resetPageMotion();
+      view.setPanelData({subView:'home'});
+      view.onSheetTouchStart(touch(100));
+      pull();
+      assert.equal(closes,3);
+      view.handleCloseCleanup();
+    });
+
     await t.test('first tap only arms one row and cancel sends no request',()=>{
       tap('b');
       assert.equal(modal.data.confirmRemovalId,'b');

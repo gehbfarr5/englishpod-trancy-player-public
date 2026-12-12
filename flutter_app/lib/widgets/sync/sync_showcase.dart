@@ -38,17 +38,20 @@ class _PlatformPainter extends CustomPainter{
       final fill=Paint()..color=color;c.drawCircle(const Offset(8.5,11.5),.8,fill);c.drawCircle(const Offset(15.5,11.5),.8,fill);
     }else if(platform=='harmonyos'){
       c.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(2,2,20,20),const Radius.circular(5)),p);
-      // Original HMOS mark from the Progress Sync preview, 24 × 24 viewBox.
-      // M5 7v6m0-3h5m0-3v6m3 0V7l3 3 3-3v6M5 17h5m3 0q6-3 6 1
-      // Absolute coordinates keep every subpath inside the 24px viewBox.
+      // Keep the original 24 x 24 frame. Leave a clear counter in O and
+      // space between both curves in S even at the 17px showcase size.
+      p.strokeWidth = 1.5;
       final hmos = Path()
-        ..moveTo(5, 7)..lineTo(5, 13)
-        ..moveTo(5, 10)..lineTo(10, 10)
-        ..moveTo(10, 7)..lineTo(10, 13)
-        ..moveTo(13, 13)..lineTo(13, 7)
-        ..lineTo(16, 10)..lineTo(19, 7)..lineTo(19, 13)
-        ..moveTo(5, 17)..lineTo(10, 17)
-        ..moveTo(13, 17)..quadraticBezierTo(19, 14, 19, 18);
+        ..moveTo(5.5, 5.5)..lineTo(5.5, 10.75)
+        ..moveTo(5.5, 8.1)..lineTo(10.25, 8.1)
+        ..moveTo(10.25, 5.5)..lineTo(10.25, 10.75)
+        ..moveTo(13.5, 10.75)..lineTo(13.5, 5.5)
+        ..lineTo(16, 8.25)..lineTo(18.5, 5.5)..lineTo(18.5, 10.75)
+        ..addOval(const Rect.fromLTRB(5.5, 13.4, 10.25, 18.8))
+        ..moveTo(18.2, 14)
+        ..cubicTo(16.9, 12.9, 13.65, 13.2, 13.65, 14.65)
+        ..cubicTo(13.65, 16.6, 18.5, 15.35, 18.5, 17.4)
+        ..cubicTo(18.5, 19.05, 15.15, 19.35, 13.55, 18.15);
       c.drawPath(hmos, p);
     }else{
       c.drawCircle(const Offset(12,12),9,p);

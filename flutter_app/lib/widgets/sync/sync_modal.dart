@@ -133,6 +133,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   int _codeErrorRevision = 0;
   bool _dissolvingCode = false;
   Timer? _clearDissolveTimer;
+  final _deviceScroll = ScrollController(keepScrollOffset: false);
+  int? _scrollPointer;
   int? _sheetPointer;
   Offset? _sheetPointerStart;
   double _sheetDragOffset = 0;
@@ -214,6 +216,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _mergeDecision = null;
     if (decision != null && !decision.isCompleted) decision.complete(false);
     widget.engine.removeListener(_onEngineChanged);
+    _deviceScroll.dispose();
     _codeInputController.dispose();
     _codeFocusNode.dispose();
     _resultFocus.dispose();
@@ -391,6 +394,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _onSheetPointerDown(PointerDownEvent event) {
+    // A drag that started below the top belongs to the list all the way
+    // through lift-off, even if that same gesture reaches the first row.
+    if (_scrollPointer == event.pointer) {
+      _scrollPointer = null;
+      return;
+    }
     if (_sheetPointer != null || event.kind == PointerDeviceKind.mouse) return;
     _sheetPointer = event.pointer;
     _sheetPointerStart = event.position;
@@ -997,11 +1006,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final availableHeight = media.size.height - bottomInset - reservedTop;
     final sheetHeight = math.min(620.0, math.max(0.0, availableHeight));
 
+    final linkedHome = _mode == _ModalViewMode.home &&
+        (engine.hasLinkedPeers || _departingDevice != null);
     final Widget body = switch (_mode) {
       _ModalViewMode.showCode => _buildShowCodeBody(t, sheetHeight),
       _ModalViewMode.enterCode => _buildEnterCodeBody(t),
       _ModalViewMode.result => _buildPairResult(t),
-      _ModalViewMode.home => engine.hasLinkedPeers || _departingDevice!=null
+      _ModalViewMode.home => linkedHome
           ? _buildLinkedHomeBody(t)
           : _buildUnlinkedHomeBody(t),
     };
@@ -1025,20 +1036,22 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               ),
             ),
           ),
-        Expanded(
+        Flexible(
           child: ClipRect(
             child: LayoutBuilder(builder: (context, constraints) {
               return EpPageSideBySide(
                 page: _mode,
                 forward: _pageDirection > 0,
                 reducedMotion: media.disableAnimations,
-                child: SingleChildScrollView(
-                  physics: const ClampingScrollPhysics(),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: body,
-                  ),
-                ),
+                child: linkedHome
+                    ? body
+                    : SingleChildScrollView(
+                        physics: const ClampingScrollPhysics(),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                          child: body,
+                        ),
+                      ),
               );
             }),
           ),
@@ -1050,7 +1063,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         child: Container(
           key: const ValueKey('sync_modal_surface'),
           width: double.infinity,
-          height: sheetHeight,
+          constraints: BoxConstraints(maxHeight: sheetHeight),
           decoration: BoxDecoration(
             color: isMobile ? t.mobileSheetBg : t.dialogBg,
             borderRadius: isMobile
@@ -1064,7 +1077,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             18,
             (isMobile ? (18 + safeBottom) : 18),
           ),
-          child: surfaceContents,
+          child: media.disableAnimations
+              ? surfaceContents
+              : AnimatedSize(
+                  alignment: Alignment.topCenter,
+                  duration: const Duration(milliseconds: 250),
+                  curve: epRevealCurve,
+                  child: surfaceContents,
+                ),
         ),
     );
 
@@ -1625,7 +1645,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final syncLabel = manualSyncStatusLabel(freshness,
       manualActive: presentation.manualSyncActive, lastSyncedLabel: _formatSyncTime(presentation.lastSuccessfulSyncAtMs));
 
-    return Column(
+    final header = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1687,33 +1707,77 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
           ),
         ),
-        Container(
-          decoration: BoxDecoration(
-            color: t.cardFill,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: t.border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 204),
-            child: SingleChildScrollView(
-              physics: devices.length > 3
-                  ? const ClampingScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var index = 0; index < devices.length; index++)
-                    _buildDeviceRow(devices[index], t, divider: index > 0),
-                ],
-              ),
-            ),
+      ],
+    );
+    final rows = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = 0; index < devices.length; index++)
+          _buildDeviceRow(devices[index], t, divider: index > 0),
+      ],
+    );
+    final actions = _pairingActions(t,
+        linked: true, enabled: engine.isConfigured && !_busy);
+
+    Widget card(Widget child) => Container(
+      key: const ValueKey('sync_device_card'),
+      decoration: BoxDecoration(
+        color: t.cardFill,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+
+    return LayoutBuilder(builder: (context, constraints) {
+      // A very short landscape viewport or large accessibility text can
+      // leave less than one row between the fixed heading and actions.
+      // In that case use one scroller for the entire page, never nested ones.
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      // Allow 220 logical pixels for the heading and both actions, plus
+      // one 56px device row and the card borders. Banners can wrap freely.
+      final minViewport = 280 * math.max(1.0, scale);
+      final scrollPage = constraints.maxHeight < minViewport ||
+          _localError != null ||
+          !engine.isConfigured;
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          if (scrollPage)
+            card(rows)
+          else
+            Flexible(child: card(_scrollDevices(rows))),
+          const SizedBox(height: 12),
+          actions,
+        ],
+      );
+      return scrollPage ? _scrollDevices(content) : content;
+    });
+  }
+
+  Widget _scrollDevices(Widget child) {
+    return Listener(
+      onPointerDown: (event) {
+        if (_deviceScroll.hasClients && _deviceScroll.position.extentBefore > 0) {
+          _scrollPointer = event.pointer;
+        }
+      },
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: Scrollbar(
+          controller: _deviceScroll,
+          child: SingleChildScrollView(
+            key: const ValueKey('sync_device_scroll'),
+            controller: _deviceScroll,
+            physics: const ClampingScrollPhysics(),
+            child: child,
           ),
         ),
-        const SizedBox(height: 12),
-        _pairingActions(t,linked:true,enabled:engine.isConfigured&&!_busy),
-      ],
+      ),
     );
   }
 
@@ -1722,6 +1786,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     SyncPaletteTokens t, {
     required bool divider,
   }) {
+    final platform = _markPlatform(dev);
     final pending = _departingDevice?.deviceId == dev.deviceId;
     final folding = pending && _departureStarted;
     final open = _confirmRemovalId == dev.deviceId;
@@ -1768,9 +1833,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         ),
                         child: Center(
                           child: SyncPlatformMark(
-                            _markPlatform(dev),
+                            platform,
                             key: ValueKey('sync_device_mark_${dev.deviceId}'),
-                            size: syncPlatformIcon(_markPlatform(dev)) == 'harmonyos' ? 22 : 17,
+                            size: syncPlatformIcon(platform) == 'harmonyos' ? 22 : 17,
                             color: dev.isCurrent ? t.accent : t.textSecondary,
                           ),
                         ),

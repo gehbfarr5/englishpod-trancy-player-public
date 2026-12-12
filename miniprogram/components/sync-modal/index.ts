@@ -50,6 +50,7 @@ interface ModalRuntime {
   touchStartX: number | null;
   touchStartY: number | null;
   touchDeltaY: number;
+  deviceListScrolled?: boolean;
   manualGeneration: number;
   copyGeneration: number;
   menuGeneration: number;
@@ -265,6 +266,9 @@ Component({
       const previous = pageFor(this.data.subView, this.data.hasLinkedPeers);
       const next = pageFor(changes.subView ?? this.data.subView,
         changes.hasLinkedPeers ?? this.data.hasLinkedPeers);
+      if (next === 'devices' && previous !== 'devices' && this.data.departingPage !== 'devices') {
+        getModalRuntime(this).deviceListScrolled = false;
+      }
       if (!this.data.visible || previous === next) {
         this.setData(changes, done);
         return;
@@ -581,11 +585,21 @@ Component({
 
     // -------------------------------------------------------------- 下滑关闭手势
 
+    onDeviceListScroll(event: WechatMiniprogram.ScrollViewScroll): void {
+      getModalRuntime(this).deviceListScrolled = event.detail.scrollTop > 0;
+    },
+
     onSheetTouchStart(event: WechatMiniprogram.TouchEvent): void {
       if (this.data.busy&&!this.data.pairFlowActive&&!this.data.qrRequestActive) return;
       const touch = event.touches && event.touches.length === 1 && event.touches[0];
       if (!touch) return;
       const rt = getModalRuntime(this);
+      // A pull that starts below the first row belongs to the list until
+      // release, even if the list reaches its top before the finger lifts.
+      if (event.mark?.devices && rt.deviceListScrolled) {
+        this.onSheetTouchCancel();
+        return;
+      }
       rt.touchStartX = touch.clientX;
       rt.touchStartY = touch.clientY;
       rt.touchDeltaY = 0;
