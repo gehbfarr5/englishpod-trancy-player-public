@@ -20,7 +20,10 @@ void main() {
     final panels = find.byType(SyncPairingPanel);
     final skeletons = find.byType(SyncQrSkeleton);
     final qr = find.byType(SyncQrCodeWidget);
-    final arrival = find.byKey(const ValueKey('sync_qr_arrival'));
+    final loadingLabel = find.text('Generating code…');
+    final readyLabel = find.textContaining('Expires in');
+    final loadingStyle = tester.widget<Text>(loadingLabel.first).style;
+    final loadingCenter = tester.getCenter(loadingLabel.first);
     final frames = [tester.getRect(panels.first), tester.getRect(panels.last)];
     expect(skeletons, findsNWidgets(2));
     expect(qr, findsNothing);
@@ -31,20 +34,25 @@ void main() {
     expect(tester.widget<SyncQrCodeWidget>(qr).payload,
         isNot(startsWith('epsync:')));
     expect(tester.getRect(panels.first), frames.first);
-    double scale() => tester.widget<Transform>(arrival).transform.entry(0, 0);
-    expect(scale(), lessThan(1));
+    expect(tester.widget<Text>(readyLabel).style, loadingStyle);
+    expect(tester.getCenter(readyLabel), loadingCenter);
+    final fastWave = tester.state(qr) as dynamic;
+    expect(fastWave.debugActiveWaveCount, 1);
     await tester.pump(const Duration(milliseconds: 220));
-    expect(scale(), greaterThan(1));
+    expect(fastWave.debugActiveWaveCount, 1);
     await tester.pump(const Duration(milliseconds: 2329));
-    expect(scale(), 1);
+    expect(fastWave.debugActiveWaveCount, 0);
     expect(skeletons, findsOneWidget);
     final fastState = tester.state(qr);
     await tester.pump(const Duration(milliseconds: 1));
     expect(skeletons, findsNothing);
     expect(qr, findsNWidgets(2));
     expect(tester.getRect(panels.last), frames.last);
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump();
+    final slowWave = tester.state(qr.last) as dynamic;
+    expect(slowWave.debugActiveWaveCount, 1);
+    expect(fastWave.debugActiveWaveCount, 0);
+    await tester.pumpAndSettle();
+    expect(slowWave.debugActiveWaveCount, 0);
     expect(tester.hasRunningAnimations, isFalse);
 
     final replaySlow = find.byKey(const ValueKey('preview_replay_2800'));
@@ -77,7 +85,8 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(SyncQrCodeWidget), findsOneWidget);
-    expect(find.byKey(const ValueKey('sync_qr_arrival')), findsNothing);
+    final state = tester.state(find.byType(SyncQrCodeWidget)) as dynamic;
+    expect(state.debugActiveWaveCount, 0);
     expect(tester.hasRunningAnimations, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);

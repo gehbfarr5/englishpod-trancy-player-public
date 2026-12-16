@@ -31,6 +31,7 @@ import 'services/sync/sync_storage_bridge.dart';
 import 'widgets/player_transport_icons.dart';
 import 'widgets/motion/panel_reveal.dart';
 import 'widgets/motion/library_reveal.dart';
+import 'widgets/motion/transcript_motion.dart';
 import 'widgets/motion/player_motion.dart';
 import 'widgets/motion/page_side_by_side.dart';
 import 'widgets/optical_capsule.dart';
@@ -306,7 +307,6 @@ class _M3Motion {
   static const Duration durQuick = Duration(milliseconds: 160);
   static const Duration durFast = Duration(milliseconds: 250);
   static const Duration durMedium = Duration(milliseconds: 320);
-  static const Duration durScroll = Duration(milliseconds: 380);
 }
 
 /// Fixed controls can react on press; draggable areas can wait for a confirmed
@@ -4552,7 +4552,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool _showReturnBanner = false;
   int _returnCountdown = 5;
   Timer? _returnCountdownTimer;
-  int _programmaticScrollUntilMs = 0;
+  bool _manualTranscriptScroll = false;
+  int _scrollRevision = 0;
   int _lastDiskFlushMs = 0;
 
   StreamSubscription<Duration>? _posSub;
@@ -5176,6 +5177,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool get _useWeb => (kIsWeb && !isHarmonyHost) || widget.webPlayer != null;
 
   void _resetTranscriptScrollController() {
+    _scrollRevision++;
+    _manualTranscriptScroll = false;
+    _returnCountdownTimer?.cancel();
+    _showReturnBanner = false;
     _itemPositionsListener.itemPositions
         .removeListener(_onTranscriptPositionsChanged);
     _itemScrollController = ItemScrollController();
@@ -5561,10 +5566,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (identityChanged || (_playerTab == 'vocab' && w.tab != 'vocab')) {
       // Outgoing transcripts remain mounted for the original page-slide animation.
       // Give a new media identity its own list controller, never a resized window.
-      _itemPositionsListener.itemPositions.removeListener(_onTranscriptPositionsChanged);
-      _itemScrollController = ItemScrollController();
-      _itemPositionsListener = ItemPositionsListener.create();
-      _itemPositionsListener.itemPositions.addListener(_onTranscriptPositionsChanged);
+      _resetTranscriptScrollController();
     }
     if (identityChanged) {
       _vocabHighlightRegex = w.lesson == null ? null : _compileVocabRegex(w.lesson!.vocabulary);
@@ -5600,12 +5602,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       });
     });
     if (startedPlaying) _webTouch();
-    if ((identityChanged || changedSentence) && !_showReturnBanner && !_webRestoringAnchor && w.tab != 'vocab') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_showReturnBanner && !_webRestoringAnchor) {
-          _safeScrollTranscriptToIndex(_activeSegIndex, isJump: identityChanged);
-        }
-      });
+    // The new list already mounts at initialScrollIndex. Only follow
+    // subsequent changes within the same track.
+    if (!identityChanged && changedSentence && !_webRestoringAnchor) {
+      _followPlayback();
     }
   }
 
@@ -6374,31 +6374,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _collapsedStageBoxIds.clear();
     });
 
-    if (_activeScreen == 'player' &&
-        _playerTab != 'vocab' &&
-        _itemScrollController.isAttached &&
-        segs.isNotEmpty) {
-      _programmaticScrollUntilMs =
-          DateTime.now().millisecondsSinceEpoch + 900;
-      _itemScrollController.scrollTo(
-        index: 0,
-        duration: _M3Motion.durScroll,
-        curve: _M3Motion.easeSmoothOut,
-        alignment: 0.0,
-      );
-    } else if (_activeScreen == 'player' && _playerTab != 'vocab') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_itemScrollController.isAttached && _activeSegments.isNotEmpty) {
-          _programmaticScrollUntilMs =
-              DateTime.now().millisecondsSinceEpoch + 900;
-          _itemScrollController.scrollTo(
-            index: 0,
-            duration: _M3Motion.durScroll,
-            curve: _M3Motion.easeSmoothOut,
-            alignment: 0.0,
-          );
-        }
-      });
+    if (_activeScreen == 'player' && _playerTab != 'vocab') {
+      _queueTranscriptScroll(0);
     }
 
     try {
@@ -6486,9 +6463,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           _playerTab = _currentTrack;
         }
       });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpToActiveSentenceImmediate();
-      });
+      // A retained player can be behind after background playback.
+      _queueTranscriptScroll(_activeSegIndex, immediate: true);
       if (autoPlayIfPaused && !_globalPlayer.playing) {
         unawaited(_safePlay());
       }
@@ -6832,9 +6808,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _setNativeAudioLoading(false);
       await _saveProgressSnapshot(forceDiskFlush: true);
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpToActiveSentenceImmediate();
-      });
+      // Audio can resolve well after the list has mounted. A seek clamped
+      // away from the saved position needs correction; a normal load does not.
+      if (mounted && myToken == _audioLoadToken &&
+          targetSegIdx != resolvedInitialIdx && _activeSegIndex == targetSegIdx) {
+        _followPlayback();
+      }
 
       final bool canStartPlayback = autoPlay &&
           myToken == _audioLoadToken &&
@@ -7031,38 +7010,57 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _onTranscriptPositionsChanged() {
-    if (_useWeb) { _captureWebReadAnchor(); return; }
     if (!mounted || _isInteractivePopActive) return;
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (nowMs < _programmaticScrollUntilMs) return;
-
-    if (_isActiveSegmentVisibleInViewport()) {
-      if (_showReturnBanner) {
-        _hideReturnBanner();
-      }
+    if (_useWeb) {
+      _captureWebReadAnchor();
+    } else if (!_manualTranscriptScroll &&
+        _showReturnBanner &&
+        _isActiveSegmentVisibleInViewport()) {
+      _hideReturnBanner();
     }
   }
 
-  void _onUserScrollInteraction() {
+  void _beginTranscriptReading() {
+    if (_isInteractivePopActive ||
+        _activeScreen != 'player' ||
+        _playerTab == 'vocab') {
+      return;
+    }
+    _scrollRevision++;
     if (_useWeb) {
       _webTouch();
       if (!_showReturnBanner) setState(() => _showReturnBanner = true);
       _captureWebReadAnchor();
-      return;
-    }
-    if (_isInteractivePopActive || _screenTransitionController.value < 0.999) {
-      return;
-    }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (nowMs < _programmaticScrollUntilMs) return;
-
-    if (_isActiveSegmentVisibleInViewport()) {
-      if (_showReturnBanner) {
-        _hideReturnBanner();
-      }
     } else {
-      _start5sReturnBanner();
+      _manualTranscriptScroll = true;
+      _returnCountdownTimer?.cancel();
     }
+  }
+
+  bool _onTranscriptScroll(ScrollNotification event) {
+    if (event.depth != 0 || event.metrics.axis != Axis.vertical) return false;
+    // Driven scroll updates have no drag details. A real drag can therefore
+    // take control even one frame after an automatic follow has begun.
+    if ((event is ScrollStartNotification && event.dragDetails != null) ||
+        (event is ScrollUpdateNotification && event.dragDetails != null) ||
+        (event is UserScrollNotification &&
+            event.direction != ScrollDirection.idle)) {
+      if (!_manualTranscriptScroll || event is ScrollStartNotification) {
+        _beginTranscriptReading();
+      }
+    } else if (event is ScrollEndNotification && _manualTranscriptScroll) {
+      final revision = _scrollRevision;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || revision != _scrollRevision) return;
+        _manualTranscriptScroll = false;
+        if (_isActiveSegmentVisibleInViewport()) {
+          _hideReturnBanner();
+        } else {
+          _start5sReturnBanner();
+        }
+      });
+    }
+    return false;
   }
 
   void _start5sReturnBanner() {
@@ -7090,6 +7088,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _hideReturnBanner() {
+    _manualTranscriptScroll = false;
+    _scrollRevision++;
     _returnCountdownTimer?.cancel();
     _returnCountdownTimer = null;
     if (_showReturnBanner && mounted) {
@@ -7101,13 +7101,48 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
   }
 
-  void _safeScrollTranscriptToIndex(
-    int targetIndex, {
-    Duration duration = const Duration(milliseconds: 500),
-    Curve curve = _M3Motion.easeSmoothOut,
-    bool isJump = false,
-  }) {
-    if (!_itemScrollController.isAttached) return;
+  double _transcriptAlignment(int index, int count) {
+    if (index == 0) return 0;
+    if (index == count - 1) return .85;
+    if (index == count - 2) return .65;
+    if (index == count - 3) return .50;
+    return _useWeb ? .28 : .32;
+  }
+
+  void _followPlayback() {
+    if (_manualTranscriptScroll ||
+        _showReturnBanner ||
+        _activeScreen != 'player' ||
+        _playerTab == 'vocab' ||
+        _isInteractivePopActive) {
+      return;
+    }
+    _queueTranscriptScroll(_activeSegIndex, automatic: true);
+  }
+
+  // Coalesce rapid seeks and measure only after updated lines have laid out.
+  // A gesture, tab switch or newer cue invalidates an outstanding request.
+  void _queueTranscriptScroll(int index,
+      {bool automatic = false, bool immediate = false}) {
+    final revision = ++_scrollRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          revision != _scrollRevision ||
+          !_itemScrollController.isAttached ||
+          _activeScreen != 'player' ||
+          _playerTab == 'vocab' ||
+          _isInteractivePopActive ||
+          _manualTranscriptScroll ||
+          (automatic && (_showReturnBanner || _webRestoringAnchor))) {
+        return;
+      }
+      _scrollTranscript(index, automatic: automatic, immediate: immediate);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _scrollTranscript(int targetIndex,
+      {required bool automatic, required bool immediate}) {
     final segs = _activeSegments;
     if (segs.isEmpty) return;
     final int totalCount = segs.length;
@@ -7135,20 +7170,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       return; // Apple Podcasts Docked Mode: 0px scroll, 0 bounce, 100% visible
     }
 
-    // 2. Base alignment calculation:
-    // Tail zone items naturally sit lower in the viewport rather than forcing top 0.32
-    double targetAlignment;
-    if (clampedIndex == 0) {
-      targetAlignment = 0.0;
-    } else if (clampedIndex >= totalCount - 1) {
-      targetAlignment = 0.85;
-    } else if (clampedIndex >= totalCount - 2) {
-      targetAlignment = 0.65;
-    } else if (clampedIndex >= totalCount - 3) {
-      targetAlignment = 0.50;
-    } else {
-      targetAlignment = _useWeb ? 0.28 : 0.32;
-    }
+    var targetAlignment = _transcriptAlignment(clampedIndex, totalCount);
 
     // 3. Dynamic Clamped Alignment if approaching bottom:
     if (lastPos != null && targetPos != null) {
@@ -7166,42 +7188,38 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
     }
 
-    if (isJump || MediaQuery.disableAnimationsOf(context)) {
+    final distance = targetPos == null
+        ? 1.0
+        : (targetPos.itemLeadingEdge - targetAlignment).abs();
+    if (immediate || MediaQuery.disableAnimationsOf(context)) {
+      if (distance < .003 ||
+          (clampedIndex == 0 &&
+              targetPos != null &&
+              targetPos.itemLeadingEdge >= 0)) {
+        return;
+      }
       _itemScrollController.jumpTo(
-        index: clampedIndex,
-        alignment: targetAlignment,
-      );
-    } else {
-      _itemScrollController.scrollTo(
-        index: clampedIndex,
-        duration: duration,
-        curve: curve,
-        alignment: targetAlignment,
-      );
+          index: clampedIndex, alignment: targetAlignment);
+      return;
     }
-  }
 
-  void _jumpToActiveSentenceImmediate() {
-    _hideReturnBanner();
-    _programmaticScrollUntilMs = DateTime.now().millisecondsSinceEpoch + 350;
-    if (_itemScrollController.isAttached) {
-      _safeScrollTranscriptToIndex(
-        _activeSegIndex,
-        isJump: true,
-      );
-    }
+    final next = automatic ? nextTranscriptCue(segs, clampedIndex) : null;
+    unawaited(_itemScrollController.scrollTo(
+      index: clampedIndex,
+      alignment: targetAlignment,
+      curve: TranscriptMotion.curve,
+      duration: TranscriptMotion.travel(
+        distance: distance,
+        automatic: automatic,
+        secondsUntilNext: next == null ? null : next - _currentPositionSec,
+        speed: _currentSpeed,
+      ),
+    ));
   }
 
   void _snapBackToActiveSentence() {
     _hideReturnBanner();
-    _programmaticScrollUntilMs = DateTime.now().millisecondsSinceEpoch + 950;
-    if (_itemScrollController.isAttached) {
-      _safeScrollTranscriptToIndex(
-        _activeSegIndex,
-        duration: _M3Motion.durScroll,
-        curve: _M3Motion.easeSmoothOut,
-      );
-    }
+    _queueTranscriptScroll(_activeSegIndex);
   }
 
   void _onPositionTick(double sec) {
@@ -7249,18 +7267,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // Always keep in-memory progress up to date on every tick
     _saveProgressSnapshot(forceDiskFlush: false);
 
-    if (_activeScreen == 'player' &&
-        _playerTab != 'vocab' &&
-        changedSeg &&
-        !_showReturnBanner &&
-        _itemScrollController.isAttached) {
-      _programmaticScrollUntilMs = DateTime.now().millisecondsSinceEpoch + 550;
-      _safeScrollTranscriptToIndex(
-        foundIdx,
-        duration: _M3Motion.durScroll,
-        curve: _M3Motion.easeSmoothOut,
-      );
-    }
+    if (changedSeg) _followPlayback();
   }
 
   Future<void> _jumpToSegment(int index) async {
@@ -7276,14 +7283,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _ensureStageBoxExpandedForSegment(index);
     });
 
-    _programmaticScrollUntilMs = DateTime.now().millisecondsSinceEpoch + 750;
-    if (_itemScrollController.isAttached) {
-      _safeScrollTranscriptToIndex(
-        index,
-        duration: _M3Motion.durMedium,
-        curve: _M3Motion.easeSmoothOut,
-      );
-    }
+    _queueTranscriptScroll(index);
 
     if (_useWeb) { await _web?.seek(targetSec); return; }
     final targetMs = (targetSec * 1000).round();
@@ -8445,30 +8445,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         ]).createShader(bounds);
                   },
                   child: NotificationListener<ScrollNotification>(
-                    onNotification: (notification) {
-                      if (_useWeb
-                          ? (notification is UserScrollNotification &&
-                                  notification.direction !=
-                                      ScrollDirection.idle ||
-                              notification is ScrollUpdateNotification &&
-                                  notification.dragDetails != null)
-                          : (notification is UserScrollNotification ||
-                              notification is ScrollUpdateNotification)) {
-                        _onUserScrollInteraction();
-                      }
-                      return false;
-                    },
+                    onNotification: _onTranscriptScroll,
                     child: Listener(
                         onPointerSignal: (_) {
-                          if (_useWeb) _onUserScrollInteraction();
+                          if (_useWeb) _beginTranscriptReading();
                         },
                         child: ScrollablePositionedList.builder(
                           itemScrollController: _itemScrollController,
                           itemPositionsListener: _itemPositionsListener,
                           initialScrollIndex: clampedInitialIdx,
-                          initialAlignment: clampedInitialIdx > 0
-                              ? (_useWeb ? 0.28 : 0.32)
-                              : 0.0,
+                          initialAlignment: _transcriptAlignment(clampedInitialIdx, segs.length),
                           padding: _useWeb
                               ? const EdgeInsets.fromLTRB(32, 24, 32, 80)
                               : const EdgeInsets.fromLTRB(18, 16, 18, 6),
@@ -8645,15 +8631,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
         // 2. Clicking 'Podcast' ('pb') or 'Dialogue' ('dg'):
         // If this track is ALREADY the active audio source (e.g. returning from 'vocab' to 'pb'),
-        // do NOT reload audio! Simply switch view back and jump immediately to the active sentence!
+        // Keep the audio playing. The newly mounted list starts at the active sentence.
         if (_currentTrack == tabKey) {
           _resetTranscriptScrollController();
           setState(() {
             _tabSlideDirection = dir;
             _playerTab = tabKey;
-          });
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _jumpToActiveSentenceImmediate();
           });
           return;
         }
@@ -9721,13 +9704,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                               _playerTab != 'vocab' &&
                               _itemScrollController.isAttached &&
                               segs.isNotEmpty) {
-                            _programmaticScrollUntilMs =
-                                DateTime.now().millisecondsSinceEpoch + 850;
-                            _safeScrollTranscriptToIndex(
-                              targetIdx,
-                              duration: _M3Motion.durMedium,
-                              curve: _M3Motion.easeSmoothOut,
-                            );
+                            _queueTranscriptScroll(targetIdx);
                           }
                           await _globalPlayer.seek(
                             Duration(milliseconds: (targetSec * 1000).round()),

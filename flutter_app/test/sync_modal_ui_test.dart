@@ -79,6 +79,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byKey(const ValueKey('sync_qr_skeleton')), findsOneWidget);
+      final loadingLabel = find.text('Generating code…');
+      final labelCenter = tester.getCenter(loadingLabel);
+      final labelStyle = tester.widget<Text>(loadingLabel).style;
       expect(tester.getRect(surface), originalBounds);
       api.createGate!.complete();
       await tester.pump();
@@ -93,7 +96,18 @@ void main() {
       final code = find.byKey(const ValueKey('sync_display_pairing_code'));
       final copy = find.byKey(const ValueKey('sync_copy_code_btn'));
       expect(tester.getTopLeft(copy).dy, greaterThan(tester.getBottomLeft(code).dy));
-      expect(find.textContaining('Expires in'), findsOneWidget);
+      final countdown = find.textContaining('Expires in');
+      expect(tester.getCenter(countdown), labelCenter);
+      expect(tester.widget<Text>(countdown).style, labelStyle);
+      final initialCountdown = tester.widget<Text>(countdown).data;
+      final arrival = tester.state(qr) as dynamic;
+      expect(arrival.debugActiveWaveCount, 1);
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(tester.widget<Text>(countdown).data, isNot(initialCountdown));
+      expect(tester.state(qr), same(arrival));
+      expect(arrival.debugActiveWaveCount, 0,
+          reason: 'A countdown tick must not restart the arrival');
 
       now = now.add(const Duration(minutes: 6));
       await tester.pump(const Duration(seconds: 1));
@@ -110,6 +124,8 @@ void main() {
       await tester.tap(refresh);
       await tester.pump();
       expect(qr, findsNothing);
+      expect(code, findsNothing);
+      expect(tester.widget<InlineCopyFeedback>(copy).enabled, isFalse);
       expect(find.byKey(const ValueKey('sync_qr_skeleton')), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(tester.getRect(surface), originalBounds);
@@ -118,6 +134,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pump();
       expect(tester.widget<InlineCopyFeedback>(copy).enabled, isTrue);
+      final refreshed = tester.state(qr) as dynamic;
+      expect(refreshed.debugActiveWaveCount, 1);
 
       await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
       await pumpShowcaseTransition(tester);

@@ -27,6 +27,15 @@ class SyncPaletteTokens {
   final Color qrBg;
   final Color qrFg;
 
+  // Shared by the label under the skeleton and the live countdown. Resolve
+  // alpha before the shimmer so the same text can catch the highlight.
+  TextStyle get pairingStatusStyle => TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        color: Color.alphaBlend(textSecondary, mobileSheetBg),
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
   const SyncPaletteTokens({
     required this.isDark,
     required this.scrimColor,

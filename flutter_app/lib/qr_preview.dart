@@ -145,7 +145,8 @@ class _Scenario extends StatefulWidget {
 
 class _ScenarioState extends State<_Scenario> {
   Timer? _timer;
-  bool _loading = true;
+  DateTime? _expires;
+  bool _expired = false;
 
   @override
   void initState() {
@@ -156,8 +157,18 @@ class _ScenarioState extends State<_Scenario> {
   void _start() {
     _timer?.cancel();
     _timer = Timer(Duration(milliseconds: widget.delayMs), () {
-      setState(() => _loading = false);
+      setState(() {
+        _expires = DateTime.now().add(const Duration(minutes: 5));
+      });
     });
+  }
+
+  void _replay() {
+    setState(() {
+      _expires = null;
+      _expired = false;
+    });
+    _start();
   }
 
   @override
@@ -170,6 +181,7 @@ class _ScenarioState extends State<_Scenario> {
   Widget build(BuildContext context) {
     final t = widget.tokens;
     final fast = widget.delayMs == 250;
+    final expires = _expires;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: t.mobileSheetBg,
@@ -195,23 +207,25 @@ class _ScenarioState extends State<_Scenario> {
           SyncPairingPanel(
             tokens: t,
             size: widget.size,
-            loading: _loading,
+            loading: expires == null,
             // A genuine QR with a deliberately non-pairable, offline payload.
             payload: 'EnglishPod demo • DEM0-0NLY',
             displayCode: 'DEM0-0NLY',
-            status: Text('Sample code',
-                style: TextStyle(
-                    color: t.textSecondary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11.5)),
+            status: PairingCountdownText(
+              remainingMs: () =>
+                  expires?.difference(DateTime.now()).inMilliseconds ?? 0,
+              forceExpired: _expired,
+              tokens: t,
+              onExpired: () => setState(() => _expired = true),
+            ),
+            retry: _expired
+                ? FilledButton(onPressed: _replay, child: const Text('Replay'))
+                : null,
           ),
           const SizedBox(height: 8),
           TextButton.icon(
             key: ValueKey('preview_replay_${widget.delayMs}'),
-            onPressed: () {
-              setState(() => _loading = true);
-              _start();
-            },
+            onPressed: _replay,
             style: TextButton.styleFrom(foregroundColor: t.textPrimary),
             icon: const Icon(Icons.replay_rounded, size: 17),
             label: const Text('Replay'),

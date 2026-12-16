@@ -15,14 +15,12 @@ class SyncQrCodeWidget extends StatefulWidget {
     required this.tokens,
     this.size = 152,
     this.active = true,
-    this.animateArrival = true,
   });
 
   final String payload;
   final SyncPaletteTokens tokens;
   final double size;
   final bool active;
-  final bool animateArrival;
 
   @override
   State<SyncQrCodeWidget> createState() => _SyncQrCodeWidgetState();
@@ -100,7 +98,7 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
     super.didChangeDependencies();
     if (!_initialized) {
       _initialized = true;
-      if (widget.animateArrival) _startWave(arrival: true, notify: false);
+      _startWave(arrival: true, notify: false);
     } else if (!_canAnimate && _waves.isNotEmpty) {
       _stopWaves();
     }
@@ -112,7 +110,7 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
     if (oldWidget.payload != widget.payload) {
       _makeCode();
       _stopWaves();
-      if (widget.animateArrival) _startWave(arrival: true, notify: false);
+      _startWave(arrival: true, notify: false);
     } else if (!widget.active && oldWidget.active) {
       // Expiry is immediate: never play or retain a transition on the code.
       _stopWaves();

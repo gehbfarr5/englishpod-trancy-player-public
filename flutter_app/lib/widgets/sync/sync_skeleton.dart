@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'sync_theme.dart';
+
 /// A shimmering placeholder that occupies the same geometry as loaded content.
 class SyncSkeleton extends StatefulWidget {
   const SyncSkeleton(
@@ -99,20 +101,17 @@ class _SyncSkeletonState extends State<SyncSkeleton>
       );
 }
 
-/// The QR, status capsule and slots share a clock and a single paint layer.
+/// All three rows are painted underneath one moving highlight. In particular,
+/// spacing and text scaling do not change the x coordinate of the band.
 class SyncQrSkeleton extends StatefulWidget {
   const SyncQrSkeleton({
     super.key,
     required this.size,
-    required this.color,
-    required this.isDark,
-    this.accent,
+    required this.tokens,
   });
 
   final double size;
-  final Color color;
-  final bool isDark;
-  final Color? accent;
+  final SyncPaletteTokens tokens;
 
   @override
   State<SyncQrSkeleton> createState() => _SyncQrSkeletonState();
@@ -166,7 +165,31 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
 
   @override
   Widget build(BuildContext context) {
-    final ink = widget.isDark ? Colors.white : const Color(0xFF141413);
+    final t = widget.tokens;
+    final ink = t.isDark ? Colors.white : const Color(0xFF141413);
+    // Resolve translucent white against the sheet once. Otherwise white
+    // source-atop translucent white would be invisible in the dark theme.
+    final placeholder = CustomPaint(
+      painter: _QrSkeletonPainter(
+        color: Color.alphaBlend(t.surfaceInset, t.mobileSheetBg),
+        ink: ink,
+        slotColor:
+            Color.alphaBlend(ink.withValues(alpha: .13), t.mobileSheetBg),
+      ),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 36),
+          child: SizedBox(
+            height: 18,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('Generating code…', style: t.pairingStatusStyle),
+            ),
+          ),
+        ),
+      ),
+    );
     return Semantics(
       liveRegion: true,
       label: 'Generating pairing code',
@@ -175,34 +198,27 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
         width: widget.size,
         height: widget.size + 62,
         child: RepaintBoundary(
-          child: CustomPaint(
-            painter: _QrSkeletonPainter(
-              color: widget.color,
-              ink: ink,
-              accent: widget.accent ?? ink,
-              motion: _motion,
-              reduced: MediaQuery.disableAnimationsOf(context),
-            ),
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 36),
-                child: SizedBox(
-                  height: 18,
-                  width: 104,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('Generating code…',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: ink.withValues(alpha: .76),
-                        )),
+          child: MediaQuery.disableAnimationsOf(context)
+              ? placeholder
+              : AnimatedBuilder(
+                  animation: _motion,
+                  child: placeholder,
+                  builder: (_, child) => ShaderMask(
+                    blendMode: BlendMode.srcATop,
+                    shaderCallback: (bounds) {
+                      final width = bounds.width * .76;
+                      final left =
+                          (bounds.width + width) * _motion.value - width;
+                      return LinearGradient(colors: [
+                        const Color(0x00FFFFFF),
+                        Colors.white.withValues(alpha: t.isDark ? .25 : .48),
+                        const Color(0x00FFFFFF),
+                      ]).createShader(
+                          Rect.fromLTWH(left, 0, width, bounds.height));
+                    },
+                    child: child,
                   ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -210,20 +226,15 @@ class _SyncQrSkeletonState extends State<SyncQrSkeleton>
 }
 
 class _QrSkeletonPainter extends CustomPainter {
-  _QrSkeletonPainter({
+  const _QrSkeletonPainter({
     required this.color,
     required this.ink,
-    required this.accent,
-    required this.motion,
-    required this.reduced,
-  }) : super(repaint: motion);
+    required this.slotColor,
+  });
 
-  final Color color, ink, accent;
-  final Animation<double> motion;
-  final bool reduced;
+  final Color color, ink, slotColor;
 
-  // A decorative 23 × 23 grid, never a stale ticket. Build the paths once,
-  // then only move the local shader and the indeterminate arc during loading.
+  // A decorative grid with no pairing data. Build both paths only once.
   static final _matrix = _buildMatrix();
   static final _slots = Path()
     ..addRRect(RRect.fromRectAndRadius(
@@ -255,7 +266,6 @@ class _QrSkeletonPainter extends CustomPainter {
       for (var x = 0; x < 23; ++x) {
         if ((x < 6 && (y < 6 || y >= 17)) || (x >= 17 && y < 6)) continue;
         final center = Offset(x + .5, y + .5);
-        if ((center - const Offset(11.5, 11.5)).distance < 4.2) continue;
         if (pattern.nextBool()) {
           path.addOval(Rect.fromCircle(center: center, radius: .43));
         }
@@ -271,15 +281,8 @@ class _QrSkeletonPainter extends CustomPainter {
     final center = Offset(q / 2, q / 2);
     final panel = RRect.fromRectAndRadius(
         Rect.fromLTWH(0, 0, q, q), const Radius.circular(14));
-    final capsule = RRect.fromRectAndRadius(
-        Rect.fromCenter(
-            center: Offset(center.dx, q + 17),
-            width: math.min(122, q),
-            height: 20),
-        const Radius.circular(10));
     final paint = Paint()..color = color;
     canvas.drawRRect(panel, paint);
-    canvas.drawRRect(capsule, paint..color = accent.withValues(alpha: .13));
 
     canvas.save();
     canvas.scale(q / 27);
@@ -291,53 +294,11 @@ class _QrSkeletonPainter extends CustomPainter {
     canvas.save();
     canvas.translate(center.dx, q);
     canvas.scale(slotScale, 1);
-    canvas.drawPath(_slots, paint..color = ink.withValues(alpha: .13));
+    canvas.drawPath(_slots, paint..color = slotColor);
     canvas.restore();
-
-    if (!reduced) {
-      final phase = Curves.easeInOut.transform(motion.value);
-      final band = Rect.fromCenter(
-          center: Offset(q * (phase * 1.8 - .4), 0),
-          width: q * .84,
-          height: size.height);
-      paint.color = Colors.white;
-      paint.shader = LinearGradient(colors: [
-        Colors.white.withValues(alpha: 0),
-        Colors.white.withValues(alpha: ink == Colors.white ? .12 : .60),
-        Colors.white.withValues(alpha: 0),
-      ]).createShader(band);
-      canvas.drawRRect(panel, paint);
-      canvas.drawRRect(capsule, paint);
-      canvas.save();
-      canvas.translate(center.dx, q);
-      canvas.scale(slotScale, 1);
-      paint.shader = LinearGradient(colors: [
-        accent.withValues(alpha: 0),
-        accent.withValues(alpha: .45),
-        accent.withValues(alpha: 0),
-      ]).createShader(band.shift(Offset(-center.dx, 0)));
-      canvas.drawPath(_slots, paint);
-      canvas.restore();
-    }
-
-    final angle = motion.value * 2 * math.pi;
-    final orbit = Rect.fromCircle(center: center, radius: q * .088);
-    paint
-      ..shader = null
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = q * .014
-      ..strokeCap = StrokeCap.round
-      ..color = accent.withValues(alpha: .2);
-    canvas.drawOval(orbit, paint);
-    canvas.drawArc(orbit, angle - math.pi / 2,
-        math.pi * (.9 - .45 * math.cos(angle)), false, paint..color = accent);
   }
 
   @override
   bool shouldRepaint(covariant _QrSkeletonPainter old) =>
-      old.color != color ||
-      old.ink != ink ||
-      old.accent != accent ||
-      old.motion != motion ||
-      old.reduced != reduced;
+      old.color != color || old.ink != ink || old.slotColor != slotColor;
 }

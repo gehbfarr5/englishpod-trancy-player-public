@@ -262,7 +262,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     setState(() {
       _qrRequestActive = true;
       _confirmRemovalId = null;
-      if (opening) _lastVisibleTicket = null;
+      _lastVisibleTicket = null;
       _qrVerifiedCode = null;
       _qrSettled = true;
       if (opening) _pageDirection = 1;
@@ -661,7 +661,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           final ticket=widget.engine.activeTicket;
           final verified=widget.engine.ticketVerified&&widget.engine.pairingRemainingMs>0;
           setState((){
-            if(ticket!=null&&verified){_mode=_ModalViewMode.showCode;_qrSettled=true;_ticketExpired=false;_qrVerifiedCode=ticket.code;}
+            if (ticket != null && verified) {
+              _mode = _ModalViewMode.showCode;
+              _qrSettled = true;
+              _ticketExpired = false;
+              _qrVerifiedCode = ticket.code;
+              _lastVisibleTicket = ticket;
+            }
             else{_mode=_ModalViewMode.home;}
           });
         }
@@ -1335,7 +1341,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               payload: display?.qrPayload,
               displayCode: display?.displayCode,
               status: display != null && ticket?.code == display.code
-                  ? _PairingCountdownText(
+                  ? PairingCountdownText(
                       key: ValueKey('countdown_${display.code}'),
                       remainingMs: () => widget.engine.pairingRemainingMs,
                       forceExpired: expired,
@@ -1346,7 +1352,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         }
                       },
                     )
-                  : Text('Code unavailable', style: TextStyle(color: t.textSecondary, fontSize: 11.5)),
+                  : Text('Code unavailable', style: t.pairingStatusStyle),
               retry: valid ? null : FilledButton.icon(
                 key: const ValueKey('sync_regenerate_code_btn'),
                 onPressed: _busy ? null : _handleGenerateCode,
@@ -1915,77 +1921,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   static String _formatRelativeTime(int tsMs)=>_formatSyncTime(tsMs);
-}
-
-/// Isolated 1-second countdown widget so ticking NEVER rebuilds the modal or QR code.
-class _PairingCountdownText extends StatefulWidget {
-  final int Function() remainingMs;
-  final bool forceExpired;
-  final SyncPaletteTokens tokens;
-  final VoidCallback onExpired;
-
-  const _PairingCountdownText({
-    super.key,
-    required this.remainingMs,
-    required this.forceExpired,
-    required this.tokens,
-    required this.onExpired,
-  });
-
-  @override
-  State<_PairingCountdownText> createState() => _PairingCountdownTextState();
-}
-
-class _PairingCountdownTextState extends State<_PairingCountdownText> {
-  Timer? _timer;
-  late int _remainingSec;
-
-  @override
-  void initState() {
-    super.initState();
-    _remainingSec = _computeRemainingSec();
-    if (!widget.forceExpired && _remainingSec > 0) {
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) return;
-        final next = _computeRemainingSec();
-        if (next != _remainingSec) {
-          setState(() => _remainingSec = next);
-        }
-        if (next <= 0) {
-          _timer?.cancel();
-          widget.onExpired();
-        }
-      });
-    }
-  }
-
-  int _computeRemainingSec() {
-    final remMs = widget.remainingMs();
-    if (remMs <= 0) return 0;
-    return (remMs / 1000).ceil().clamp(0, 300);
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final expired = widget.forceExpired || _remainingSec <= 0;
-    final mm = (_remainingSec ~/ 60).toString().padLeft(2, '0');
-    final ss = (_remainingSec % 60).toString().padLeft(2, '0');
-    return Text(
-      expired ? 'Code expired' : 'Expires in $mm:$ss',
-      style: TextStyle(
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        color: expired ? widget.tokens.warning : widget.tokens.textSecondary,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
-  }
 }
 
 class _OtpProcessing extends StatefulWidget {

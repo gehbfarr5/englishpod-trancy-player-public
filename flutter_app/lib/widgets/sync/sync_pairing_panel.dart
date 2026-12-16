@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'sync_qr_code.dart';
@@ -34,9 +36,7 @@ class SyncPairingPanel extends StatelessWidget {
       return SyncQrSkeleton(
         key: const ValueKey('sync_qr_skeleton'),
         size: size,
-        color: t.surfaceInset,
-        isDark: t.isDark,
-        accent: t.accent,
+        tokens: t,
       );
     }
     final valid = retry == null;
@@ -50,9 +50,6 @@ class SyncPairingPanel extends StatelessWidget {
             tokens: t,
             size: size,
             active: valid,
-            // The panel scales the cached QR as a unit. Reserve the more
-            // expensive per-module waves for explicit taps on the code.
-            animateArrival: false,
           );
     if (!valid) {
       qr = Stack(fit: StackFit.expand, children: [
@@ -86,19 +83,6 @@ class SyncPairingPanel extends StatelessWidget {
         ),
         Center(child: retry),
       ]);
-    } else if (!MediaQuery.disableAnimationsOf(context)) {
-      qr = TweenAnimationBuilder<double>(
-        key: ValueKey(payload),
-        tween: Tween(begin: .82, end: 1),
-        curve: Curves.easeOutBack,
-        duration: const Duration(milliseconds: 360),
-        builder: (_, scale, child) => Transform.scale(
-          key: const ValueKey('sync_qr_arrival'),
-          scale: scale,
-          child: child,
-        ),
-        child: qr,
-      );
     }
 
     return SizedBox(
@@ -134,6 +118,75 @@ class SyncPairingPanel extends StatelessWidget {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// Isolated 1-second countdown widget so ticking NEVER rebuilds the modal or QR code.
+class PairingCountdownText extends StatefulWidget {
+  final int Function() remainingMs;
+  final bool forceExpired;
+  final SyncPaletteTokens tokens;
+  final VoidCallback onExpired;
+
+  const PairingCountdownText({
+    super.key,
+    required this.remainingMs,
+    required this.forceExpired,
+    required this.tokens,
+    required this.onExpired,
+  });
+
+  @override
+  State<PairingCountdownText> createState() => _PairingCountdownTextState();
+}
+
+class _PairingCountdownTextState extends State<PairingCountdownText> {
+  Timer? _timer;
+  late int _remainingSec;
+
+  @override
+  void initState() {
+    super.initState();
+    _remainingSec = _computeRemainingSec();
+    if (!widget.forceExpired && _remainingSec > 0) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        final next = _computeRemainingSec();
+        if (next != _remainingSec) {
+          setState(() => _remainingSec = next);
+        }
+        if (next <= 0) {
+          _timer?.cancel();
+          widget.onExpired();
+        }
+      });
+    }
+  }
+
+  int _computeRemainingSec() {
+    final remMs = widget.remainingMs();
+    if (remMs <= 0) return 0;
+    return (remMs / 1000).ceil().clamp(0, 300);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final expired = widget.forceExpired || _remainingSec <= 0;
+    final mm = (_remainingSec ~/ 60).toString().padLeft(2, '0');
+    final ss = (_remainingSec % 60).toString().padLeft(2, '0');
+    return Text(
+      expired ? 'Code expired' : 'Expires in $mm:$ss',
+      style: expired
+          ? widget.tokens.pairingStatusStyle
+              .copyWith(color: widget.tokens.warning)
+          : widget.tokens.pairingStatusStyle,
     );
   }
 }
