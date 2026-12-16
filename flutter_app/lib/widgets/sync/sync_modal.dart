@@ -52,6 +52,7 @@ Future<void> showProgressSyncModal({
     barrierColor: tokens.scrimColor,
     pageBuilder: (context, animation, secondaryAnimation) {
       final content = _ProgressSyncDialog(
+        entrance: animation,
         engine: engine,
         tokens: tokens,
         completedCount: completedCount,
@@ -75,6 +76,7 @@ Future<void> showProgressSyncModal({
 }
 
 class _ProgressSyncDialog extends StatefulWidget {
+  final Animation<double> entrance;
   final SyncEngine engine;
   final SyncPaletteTokens tokens;
   final int completedCount;
@@ -83,6 +85,7 @@ class _ProgressSyncDialog extends StatefulWidget {
   final QrScannerCallback? onScanQr;
 
   const _ProgressSyncDialog({
+    required this.entrance,
     required this.engine,
     required this.tokens,
     required this.completedCount,
@@ -181,14 +184,35 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
     }
     if (widget.engine.isLinked && widget.engine.isConfigured) {
-      unawaited(widget.engine.refreshDevices().catchError((Object error) {
-        debugPrint('Device refresh failed (${error.runtimeType})');
-      }));
+      // ArkWeb shares the UI thread with storage and response decoding.
+      // Slide in the cached devices first. Only the extra list request on
+      // opening waits; progress, pairing and live changes remain connected.
+      if (widget.engine.platform == 'harmonyos' && !widget.entrance.isCompleted) {
+        widget.entrance.addStatusListener(_afterEntrance);
+      } else {
+        _refreshDevices();
+      }
     }
+  }
+
+  void _afterEntrance(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    widget.entrance.removeStatusListener(_afterEntrance);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.entrance.isCompleted) _refreshDevices();
+    });
+  }
+
+  void _refreshDevices() {
+    if (!widget.engine.isLinked || !widget.engine.isConfigured) return;
+    unawaited(widget.engine.refreshDevices().catchError((Object error) {
+      debugPrint('Device refresh failed (${error.runtimeType})');
+    }));
   }
 
   @override
   void dispose() {
+    widget.entrance.removeStatusListener(_afterEntrance);
     PairingClipboard.host?.hidePaste();
     _pairFlowEpoch++;
     final decision = _mergeDecision;

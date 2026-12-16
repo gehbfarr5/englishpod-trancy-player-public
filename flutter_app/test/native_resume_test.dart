@@ -23,6 +23,24 @@ void main() {
         dg: dg == null ? null : point(dg),
       );
 
+  test('cold start restores a duration only from the requested track', () {
+    final saved = before.copyWith(lastTrack: 'dg');
+    expect(saved.cachedDurationFor('pb', 38), 954);
+    expect(saved.cachedDurationFor('dg', 7), 60);
+    expect(saved.cachedDurationFor('dg', 60), 60);
+    expect(saved.copyWith(dgDurSec: 0).cachedDurationFor('dg', 7), 0);
+    expect(saved.cachedDurationFor('pb', 0), 954);
+  });
+
+  test('unknown, placeholder and inconsistent totals stay unknown', () {
+    for (final invalid in [0.0, -1.0, 1.0, 37.9, double.nan, double.infinity]) {
+      final saved = before.copyWith(pbDurSec: invalid);
+      expect(saved.cachedDurationFor('pb', 38), 0);
+      expect(saved.cachedDurationFor('dg', 7), 60);
+    }
+    expect(before.copyWith(pbDurSec: 1).cachedDurationFor('pb', 0), 0);
+  });
+
   test('a remote change cannot flash over the active Podcast row', () {
     final newer = mergeRemoteLesson(before, delta(pb: 114000));
     expect(newer.progressPct, 11);
