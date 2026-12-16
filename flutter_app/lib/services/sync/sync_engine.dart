@@ -616,8 +616,11 @@ class SyncEngine extends ChangeNotifier {
     } catch (e) {
       if (!membershipCommitted) {
         if (await _attempts.read() != null) {
-          if (PairAttemptJournal.definitive(e)) await _attempts.clear();
-          else _pairOutcome = SyncPairOutcome.unknownOutcome;
+          if (PairAttemptJournal.definitive(e)) {
+            await _attempts.clear();
+          } else {
+            _pairOutcome = SyncPairOutcome.unknownOutcome;
+          }
         }
         _status = _state.isLinked ? prevStatus : SyncStatus.unlinked;
         if (_activeTicket != null && _state.isLinked) startPairingPoll();

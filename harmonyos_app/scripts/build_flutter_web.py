@@ -380,25 +380,6 @@ def patch_staged_app(stage_dir: Path) -> None:
         "    );",
         'register_js_command_bridge',
     )
-    # Remove scroll setState storm in _start5sReturnBanner
-    src = replace_once(
-        src,
-        "  void _start5sReturnBanner() {\n"
-        "    _returnCountdownTimer?.cancel();\n"
-        "    setState(() {\n"
-        "      _showReturnBanner = true;\n"
-        "      _returnCountdown = 5;\n"
-        "    });",
-        "  void _start5sReturnBanner() {\n"
-        "    _returnCountdownTimer?.cancel();\n"
-        "    if (!_showReturnBanner || _returnCountdown != 5) {\n"
-        "      setState(() {\n"
-        "        _showReturnBanner = true;\n"
-        "        _returnCountdown = 5;\n"
-        "      });\n"
-        "    }",
-        'avoid_scroll_setstate_storm',
-    )
     src = replace_once(
         src,
         "  AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;\n"

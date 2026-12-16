@@ -19,10 +19,9 @@ import '../motion/panel_reveal.dart';
 import '../motion/page_side_by_side.dart';
 import '../optical_capsule.dart';
 import '../player_transport_icons.dart';
-import 'sync_qr_code.dart';
+import 'sync_pairing_panel.dart';
 import 'sync_code_keypad.dart';
 import 'sync_code_sound.dart';
-import 'sync_skeleton.dart';
 import 'sync_showcase.dart';
 import 'sync_theme.dart';
 
@@ -734,7 +733,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ])),
         if(devices.length>2)Text('${devices.length} connected devices',textAlign:TextAlign.center,style:TextStyle(color:t.textSecondary,fontSize:11)),
       ],
-      if(_localError!=null)...[const SizedBox(height:8),_buildBanners(t)],
+      _buildBanners(t, top: 8),
       const SizedBox(height:12),
       if(retry)_PrimaryButton(key:const ValueKey('sync_pair_retry_btn'),label:'Try again',icon:Icons.refresh_rounded,
         tokens:t,loading:_busy,onPressed:_busy?null:_retryPairResult),
@@ -1125,7 +1124,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     );
   }
 
-  Widget _buildBanners(SyncPaletteTokens t) {
+  // The linked header moves into the scroller while an error is visible.
+  // Keep the disclosure mounted across that change in layout.
+  final _linkedBanners = GlobalKey();
+
+  Widget _buildBanners(SyncPaletteTokens t, {Key? key, double top = 0}) {
     final engine = widget.engine;
     final items = <Widget>[];
     if (_localError != null && _localError!.isNotEmpty) {
@@ -1149,10 +1152,34 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
       );
     }
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: items,
+    return AnimatedSwitcher(
+      key: key ?? const ValueKey('sync_banner'),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => SizeTransition(
+        sizeFactor: animation,
+        alignment: Alignment.topCenter,
+        child: FadeTransition(opacity: animation, child: child),
+      ),
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          for (final old in previous)
+            ExcludeSemantics(child: IgnorePointer(child: old)),
+          current ?? const SizedBox.shrink(),
+        ],
+      ),
+      child: items.isEmpty ? null : Padding(
+        key: ValueKey((_localError, engine.isConfigured)),
+        padding: EdgeInsets.only(top: top),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: items,
+        ),
+      ),
     );
   }
 
@@ -1301,50 +1328,39 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           key: const ValueKey('sync_qr_outer'),
           padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
           child: Column(mainAxisSize:MainAxisSize.min,children:[
-            if (loading)
-              SyncQrSkeleton(key:const ValueKey('sync_qr_skeleton'),size:qrSize,color:t.surfaceInset,isDark:t.isDark)
-            else ...[
-            SizedBox(width:qrSize,height:qrSize,child:Stack(alignment:Alignment.center,children:[
-              if(display!=null)
-                ExcludeSemantics(excluding:!valid,child:ColorFiltered(
-                  key: const ValueKey('sync_qr_expiry_filter'),
-                  colorFilter: valid ? const ColorFilter.mode(Colors.transparent, BlendMode.dst)
-                    : const ColorFilter.matrix(<double>[
-                      .2126, .7152, .0722, 0, 0,
-                      .2126, .7152, .0722, 0, 0,
-                      .2126, .7152, .0722, 0, 0,
-                      0, 0, 0, .38, 0,
-                    ]),
-                  child:SyncQrCodeWidget(key:const ValueKey('sync_pairing_qr_widget'),payload:display.qrPayload,tokens:t,size:qrSize,active:valid)))
-              else
-                Container(width:qrSize,height:qrSize,decoration:BoxDecoration(color:t.surfaceInset,borderRadius:BorderRadius.circular(14))),
-              if(!valid)
-                FilledButton.icon(
-                  key:const ValueKey('sync_regenerate_code_btn'),
-                  onPressed:_busy?null:_handleGenerateCode,
-                  style:FilledButton.styleFrom(backgroundColor:t.accent,foregroundColor:t.accentFg,
-                    shape:const StadiumBorder(),
-                    padding:const EdgeInsets.symmetric(horizontal:12),visualDensity:VisualDensity.compact),
-                  icon:const Icon(Icons.refresh_rounded,size:17),
-                  label:Text(expired?'Refresh':'Try again'),
+            SyncPairingPanel(
+              tokens: t,
+              size: qrSize,
+              loading: loading,
+              payload: display?.qrPayload,
+              displayCode: display?.displayCode,
+              status: display != null && ticket?.code == display.code
+                  ? _PairingCountdownText(
+                      key: ValueKey('countdown_${display.code}'),
+                      remainingMs: () => widget.engine.pairingRemainingMs,
+                      forceExpired: expired,
+                      tokens: t,
+                      onExpired: () {
+                        if (mounted && _mode == _ModalViewMode.showCode && !_ticketExpired) {
+                          setState(() => _ticketExpired = true);
+                        }
+                      },
+                    )
+                  : Text('Code unavailable', style: TextStyle(color: t.textSecondary, fontSize: 11.5)),
+              retry: valid ? null : FilledButton.icon(
+                key: const ValueKey('sync_regenerate_code_btn'),
+                onPressed: _busy ? null : _handleGenerateCode,
+                style: FilledButton.styleFrom(
+                  backgroundColor: t.accent,
+                  foregroundColor: t.accentFg,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  visualDensity: VisualDensity.compact,
                 ),
-            ])),
-            const SizedBox(height:8),
-            SizedBox(height:18,child:Center(child:
-              display!=null&&!loading&&ticket?.code==display.code
-                ? _PairingCountdownText(key:ValueKey('countdown_${display.code}'),remainingMs:()=>widget.engine.pairingRemainingMs,
-                    forceExpired:expired,tokens:t,onExpired:(){
-                      if(mounted&&_mode==_ModalViewMode.showCode&&!_ticketExpired)setState(()=>_ticketExpired=true);
-                    })
-                : Text('Code unavailable',style:TextStyle(color:t.textSecondary,fontSize:11.5)),
-            )),
-            const SizedBox(height:6),
-            SizedBox(height:30,child:Center(child:display!=null
-              ? Opacity(opacity:valid?1:.45,child:Text(display.displayCode,key:const ValueKey('sync_display_pairing_code'),
-                  style:TextStyle(fontSize:22,fontWeight:FontWeight.w900,letterSpacing:2.5,color:t.textPrimary,
-                    fontFeatures:const [FontFeature.tabularFigures()])))
-              : Text('— — — —',style:TextStyle(color:t.textMuted,fontSize:18)))),
-            ],
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(expired ? 'Refresh' : 'Try again'),
+              ),
+            ),
             const SizedBox(height:8),
             SizedBox(height:32,child:Center(child:InlineCopyFeedback(
               key:const ValueKey('sync_copy_code_btn'),payload:display?.code??'',enabled:valid,
@@ -1453,7 +1469,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                           _CodeBoxCell(
                             tokens: t,
                             char: i < cleanCode.length ? cleanCode[i] : '',
-                            isActive: i == cleanCode.length.clamp(0, 7),
+                            isActive: !inputLocked && i == cleanCode.length,
                             invalid: _codeInputInvalid,
                             processingOpacity: progress(i),
                             dissolving: _dissolvingCode,
@@ -1678,7 +1694,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
           ],
         ),
         const SizedBox(height: 12),
-        _buildBanners(t),
+        _buildBanners(t, key: _linkedBanners),
         Padding(
           padding: const EdgeInsets.only(bottom: 7),
           child: Text(
@@ -1972,104 +1988,6 @@ class _PairingCountdownTextState extends State<_PairingCountdownText> {
   }
 }
 
-class _DirectionTile extends StatelessWidget {
-  final SyncPaletteTokens tokens;
-  final bool isPrimary;
-  final bool loading;
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback? onTap;
-
-  const _DirectionTile({
-    super.key,
-    required this.tokens,
-    required this.isPrimary,
-    this.loading = false,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = tokens;
-    return Material(
-      color: isPrimary ? t.accentSoft : t.cardFill,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(10, 16, 10, 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isPrimary
-                  ? t.accent.withValues(alpha: 0.55)
-                  : t.border,
-              width: 1.2,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: isPrimary ? t.accent : t.surfaceInset,
-                  borderRadius: BorderRadius.circular(13),
-                  border: isPrimary ? null : Border.all(color: t.border),
-                ),
-                child: loading
-                    ? Center(
-                        child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: isPrimary ? t.accentFg : t.accent,
-                          ),
-                        ),
-                      )
-                    : Icon(
-                        icon,
-                        size: 21,
-                        color: isPrimary ? t.accentFg : t.accent,
-                      ),
-              ),
-              const SizedBox(height: 9),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: t.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: t.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _OtpProcessing extends StatefulWidget {
   const _OtpProcessing({required this.active, required this.builder});
   final bool active;
@@ -2161,35 +2079,61 @@ class _CodeBoxCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = tokens;
     final filled = char.isNotEmpty;
-    return Container(
-      width: 34,
-      height: 44,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: isActive ? t.accentSoft : t.cardFill,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: invalid
-              ? (t.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
-              : isActive
-              ? t.accent
-              : (filled ? t.accent.withValues(alpha: 0.45) : t.border),
-          width: isActive ? 1.5 : 1.2,
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      key: ValueKey('sync_code_focus_$slotIndex'),
+      scale: isActive && !invalid && !reduced ? 1.065 : 1,
+      duration: reduced ? Duration.zero : const Duration(milliseconds: 170),
+      curve: Curves.easeOutBack,
+      child: Container(
+        width: 34,
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isActive ? t.accentSoft : t.cardFill,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: invalid
+                ? (t.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
+                : isActive
+                    ? t.accent
+                    : (filled ? t.accent.withValues(alpha: 0.45) : t.border),
+            width: isActive ? 1.5 : 1.2,
+          ),
+        ),
+        child: Opacity(
+          key: ValueKey('sync_code_opacity_$slotIndex'),
+          opacity: processingOpacity,
+          child: AnimatedSwitcher(
+            duration: reduced ? Duration.zero : Duration(milliseconds: dissolving ? 400 : 240),
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: .64, end: 1)
+                    .chain(CurveTween(curve: Curves.easeOutBack))
+                    .animate(animation),
+                child: dissolving
+                    ? AnimatedBuilder(
+                        animation: animation,
+                        child: child,
+                        builder: (context, child) {
+                          final blur = 2 * (1 - animation.value);
+                          return ImageFiltered(
+                            imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                            child: child,
+                          );
+                        },
+                      )
+                    : child,
+              ),
+            ),
+            child: Text(char, key: ValueKey(char), style: TextStyle(
+              fontSize: 18, fontWeight: FontWeight.w800, color: t.textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            )),
+          ),
         ),
       ),
-      child: Opacity(key: ValueKey('sync_code_opacity_$slotIndex'), opacity: processingOpacity, child: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: dissolving ? 400 : 240),
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(position: Tween(begin: const Offset(0, .25), end: Offset.zero).animate(animation),
-            child: dissolving ? AnimatedBuilder(animation: animation, child: child, builder: (context, child) =>
-              ImageFiltered(imageFilter: ImageFilter.blur(sigmaX: 2 * (1-animation.value), sigmaY: 2 * (1-animation.value)), child: child)) : child),
-        ),
-        child: Text(char, key: ValueKey(char), style: TextStyle(
-          fontSize: 18, fontWeight: FontWeight.w800, color: t.textPrimary,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        )),
-      )),
     );
   }
 }
@@ -2245,45 +2189,6 @@ class _NoticeBanner extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _SheetMenuOption extends StatelessWidget {
-  final String label;
-  final Color textColor;
-  final Color bgColor;
-  final VoidCallback onTap;
-
-  const _SheetMenuOption({
-    super.key,
-    required this.label,
-    required this.textColor,
-    required this.bgColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          height: 44,
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: textColor,
-            ),
-          ),
-        ),
       ),
     );
   }

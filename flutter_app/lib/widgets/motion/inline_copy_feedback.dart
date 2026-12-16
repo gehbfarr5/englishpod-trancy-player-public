@@ -134,8 +134,9 @@ class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
               child: InkWell(
             onTap: widget.enabled ? _activate : null,
             onHighlightChanged: (pressed) {
-              if (mounted && _pressed != pressed)
+              if (mounted && _pressed != pressed) {
                 setState(() => _pressed = pressed);
+              }
             },
             borderRadius: BorderRadius.circular(999),
             child: AnimatedScale(

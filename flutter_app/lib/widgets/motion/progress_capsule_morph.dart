@@ -82,7 +82,9 @@ class _CapsulePaint extends RenderProxyBox {
     context.canvas.drawRRect(shell,Paint()..style=PaintingStyle.stroke..strokeWidth=1..color=spec.border);
     final content=((p-.5)/.5).clamp(0.0,1.0).toDouble();
     if(content>0){
-      final matrix=Matrix4.identity()..translate(delta.dx,delta.dy)..scale(moving.width/size.width,moving.height/size.height);
+      final matrix = Matrix4.identity()
+        ..translateByDouble(delta.dx, delta.dy, 0, 1)
+        ..scaleByDouble(moving.width / size.width, moving.height / size.height, 1, 1);
       context.pushClipRRect(needsCompositing,offset,delta&moving.size,
         RRect.fromRectAndRadius(delta&moving.size,radius),(ctx,o){
           ctx.pushTransform(needsCompositing,o,matrix,(ctx,o){

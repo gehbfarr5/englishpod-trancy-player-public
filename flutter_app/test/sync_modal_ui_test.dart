@@ -11,7 +11,6 @@ import 'package:englishpod_trancy/widgets/motion/device_row_motion.dart';
 import 'package:englishpod_trancy/widgets/motion/inline_copy_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'sync_engine_test.dart' show FakeSyncApiClient;
@@ -249,7 +248,7 @@ void main() {
     expect(tester.getSemantics(find.descendant(
         of: find.byKey(const ValueKey('sync_code_text_field')),
         matching: find.byType(EditableText)))
-        .hasFlag(SemanticsFlag.isTextField), isTrue);
+        .flagsCollection.isTextField, isTrue);
     semantics.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
