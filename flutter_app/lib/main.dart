@@ -7059,6 +7059,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           _start5sReturnBanner();
         }
       });
+      // A slow drag can finish at rest with no ballistic frame. Paused
+      // playback also has no pending ticks to flush the callback above.
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
     return false;
   }
