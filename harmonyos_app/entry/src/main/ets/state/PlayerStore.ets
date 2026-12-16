@@ -166,7 +166,23 @@ export class PlayerStore {
   }
 
   buildInitialWebUrl(): string {
-    const model = encodeURIComponent(deviceInfo.marketName);
+    // Only public product information crosses the ArkWeb bridge. Some
+    // manufacturers leave the marketing name empty or supply a platform name.
+    const market = deviceInfo.marketName.trim();
+    const lower = market.toLowerCase();
+    const usable = market.length > 0 && lower !== 'unknown' &&
+      lower !== 'harmonyos' && lower !== 'harmonyos device';
+    let name = usable ? market : '';
+    if (!usable) {
+      const modelNumber = deviceInfo.productModel.trim();
+      if (modelNumber.length > 0 && modelNumber.toLowerCase() !== 'unknown') {
+        const brand = deviceInfo.brand.trim();
+        name = brand.length === 0 || brand.toLowerCase() === 'unknown' ||
+          modelNumber.toLowerCase().startsWith(brand.toLowerCase())
+          ? modelNumber : brand + ' ' + modelNumber;
+      }
+    }
+    const model = encodeURIComponent(name);
     const qrBridge = canIUse('SystemCapability.Multimedia.Scan.ScanBarcode') ? 2 : 0;
     return `${LOCAL_ORIGIN}index.html?topInset=${this.topSafeInsetVp}&bottomInset=${this.bottomSafeInsetVp}&theme=${this.isDark ? 'dark' : 'light'}&epHost=harmonyos&epQrBridge=${qrBridge}&epDeviceName=${model}`;
   }

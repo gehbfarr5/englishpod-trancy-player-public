@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'sync_api_client.dart';
 import 'pair_attempt_journal.dart';
 import 'sync_models.dart';
+import 'sync_platform_types.dart';
 import 'sync_sse_client.dart';
 import 'sync_storage_bridge.dart';
 
@@ -40,6 +41,8 @@ class SyncEngine extends ChangeNotifier {
   bool _pairMutationInProgress = false;
   bool _ticketVerified = false;
   int _membershipGeneration = 0;
+  int _devicesRequest = 0;
+  Future<void>? _nameWrite;
   SyncPairOutcome _pairOutcome = SyncPairOutcome.none;
   bool _remoteChecked = false;
   SyncSseClient? _realtimeClient;
@@ -133,6 +136,8 @@ class SyncEngine extends ChangeNotifier {
     }
     if (_state.deviceName.isEmpty) {
       _state.deviceName = defaultDeviceName;
+    } else if (!isLinked) {
+      _state.deviceName = _modelUpgrade ?? _state.deviceName;
     }
     if (_state.platform.isEmpty) {
       _state.platform = platform;
@@ -221,6 +226,7 @@ class SyncEngine extends ChangeNotifier {
         deviceId: ticket.deviceId,
         deviceToken: ticket.deviceToken!,
         deviceName: devName,
+        deviceNameIsCustom: _state.deviceNameIsCustom,
         platform: platform,
         clockOffsetMs: _state.clockOffsetMs,
         devices: [
@@ -571,6 +577,7 @@ class SyncEngine extends ChangeNotifier {
         deviceId: res.deviceId,
         deviceToken: effectiveToken,
         deviceName: deviceName,
+        deviceNameIsCustom: _state.deviceNameIsCustom,
         platform: platform,
         lastServerSeq: 0, // Bootstrap pulls from 0 for complete merge.
         clockOffsetMs: _state.clockOffsetMs,
@@ -860,7 +867,9 @@ class SyncEngine extends ChangeNotifier {
       }
     }
     if (shouldRefreshDevices) {
-      unawaited(refreshDevices().catchError((_) {}));
+      unawaited(refreshDevices().catchError((Object error) {
+        debugPrint('Device list refresh failed (${error.runtimeType}).');
+      }));
     }
   }
 
@@ -1164,20 +1173,97 @@ class SyncEngine extends ChangeNotifier {
     }
   }
 
+  SyncDeviceSummary? get _currentDevice => _state.devices
+      .where(
+          (d) => d.isCurrent && d.deviceId == deviceId && deviceId.isNotEmpty)
+      .firstOrNull;
+
+  String? get _modelUpgrade {
+    if (_state.deviceNameIsCustom) return null;
+    final model = sanitizeSyncDisplayName(defaultDeviceName, '');
+    if (model.isEmpty ||
+        !hasDeviceModelPlatform(platform) ||
+        isDefaultDeviceLabel(platform, model)) {
+      return null;
+    }
+    // A non-default saved name could be a legacy user choice. The one
+    // exception is the same model already present in the local cache.
+    if (deviceName != model && !isDefaultDeviceLabel(platform, deviceName)) {
+      return null;
+    }
+    final row = _currentDevice;
+    if (row != null && !isDefaultDeviceLabel(platform, row.deviceName)) {
+      return null;
+    }
+    return model;
+  }
+
+  /// A Harmony long poll can take 25 seconds to deliver its first event.
+  /// Check the live member list first when an older install needs repair.
+  Future<void> refreshModelIfNeeded() async {
+    if (_modelUpgrade != null && isConfigured && isLinked) {
+      await refreshDevices();
+    }
+  }
+
+  bool _sameMembership(int generation, String group, String id) =>
+      !_disposed &&
+      !_pairMutationInProgress &&
+      isLinked &&
+      generation == _membershipGeneration &&
+      group == groupId &&
+      id == deviceId;
+
   Future<void> refreshDevices() async {
-    if (!_state.isLinked || _pairMutationInProgress) return;
+    if (_disposed || !isLinked || _pairMutationInProgress) return;
     final generation = _membershipGeneration;
-    final expectedGroup = _state.groupId;
+    final group = groupId;
+    final id = deviceId;
+    final request = ++_devicesRequest;
+    bool current() => _sameMembership(generation, group, id);
     try {
       final (serverTimeMs, list) =
           await apiClient.listDevices(bearerToken: _state.deviceToken);
-      if (generation != _membershipGeneration || expectedGroup != _state.groupId) return;
+      if (!current() || request != _devicesRequest) return;
       _updateClockOffset(serverTimeMs);
       _state.devices = list;
+      final self = _currentDevice;
+      if (hasDeviceModelPlatform(platform) &&
+          self != null &&
+          self.deviceName.isNotEmpty &&
+          !isDefaultDeviceLabel(platform, self.deviceName)) {
+        // Reconcile a remote rename and the local name used on future pairing.
+        if (self.deviceName != _state.deviceName) {
+          _state.deviceName = self.deviceName;
+          _state.deviceNameIsCustom = false;
+        }
+      }
       await _persistState();
+      if (!current() || request != _devicesRequest) return;
       _safeNotify();
+      // Never derive another member's name from this phone. A local fallback
+      // alone cannot authorize a rename: check the fresh, authenticated row.
+      final model = _modelUpgrade;
+      if (self == null ||
+          model == null ||
+          _nameWrite != null ||
+          !isConfigured ||
+          _pairCommandActive ||
+          !current()) {
+        return;
+      }
+      try {
+        await _writeDeviceName(model, custom: false);
+      } on SyncApiException catch (error) {
+        if (error.code == 'DEVICE_REVOKED' || error.code == 'UNAUTHORIZED') {
+          rethrow;
+        }
+        // The list is valid even if this optional update failed. Retry on
+        // the next refresh, without rolling back any learning progress.
+        debugPrint('Device model update failed (${error.statusCode}).');
+      }
     } on SyncApiException catch (e) {
-      if (generation != _membershipGeneration || expectedGroup != _state.groupId) return;
+      if (!current()) return;
       if (e.code == 'DEVICE_REVOKED' || e.code == 'UNAUTHORIZED') {
         await _handleRevoked();
         return;
@@ -1187,19 +1273,54 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> renameCurrentDevice(String newName) async {
-    if (!_state.isLinked) return;
-    final (serverTimeMs, updated) = await apiClient.renameDevice(
-      bearerToken: _state.deviceToken,
-      deviceName: newName,
-    );
-    _updateClockOffset(serverTimeMs);
-    _state.deviceName = updated.deviceName;
-    _state.devices = [
-      for (final d in _state.devices)
-        d.deviceId == updated.deviceId ? updated : d,
-    ];
-    await _persistState();
-    _safeNotify();
+    if (_disposed || !isLinked || _pairMutationInProgress) return;
+    final generation = _membershipGeneration;
+    final group = groupId;
+    final id = deviceId;
+    // An explicit choice must be sent last, even during an automatic upgrade.
+    while (_nameWrite != null) {
+      await _nameWrite;
+      if (!_sameMembership(generation, group, id)) return;
+    }
+    await _writeDeviceName(newName, custom: true);
+  }
+
+  Future<void> _writeDeviceName(String name, {required bool custom}) async {
+    final generation = _membershipGeneration;
+    final group = groupId;
+    final id = deviceId;
+    final done = Completer<void>();
+    _nameWrite = done.future;
+    try {
+      final (serverTimeMs, updated) = await apiClient.renameDevice(
+        bearerToken: _state.deviceToken,
+        deviceName: name,
+      );
+      if (!_sameMembership(generation, group, id)) return;
+      if (updated.deviceId != id ||
+          !updated.isCurrent ||
+          updated.deviceName.isEmpty ||
+          (!custom && updated.deviceName != name)) {
+        throw const SyncApiException(
+            statusCode: 502,
+            code: 'INVALID_RENAME',
+            message: 'Invalid device name response.');
+      }
+      // An older GET may still be on its way back from the server.
+      _devicesRequest++;
+      _updateClockOffset(serverTimeMs);
+      _state.deviceName = updated.deviceName;
+      _state.deviceNameIsCustom = custom;
+      _state.devices = [
+        for (final d in _state.devices)
+          d.deviceId == updated.deviceId ? updated : d,
+      ];
+      await _persistState();
+      _safeNotify();
+    } finally {
+      _nameWrite = null;
+      done.complete();
+    }
   }
 
   Future<void> revokeDevice(String targetDeviceId) async {
@@ -1274,6 +1395,7 @@ class SyncEngine extends ChangeNotifier {
     _statusMessage = message;
     _state = SyncStateSnapshot(
       deviceName: deviceName,
+      deviceNameIsCustom: _state.deviceNameIsCustom,
       platform: platform,
     );
     _status = nextStatus;

@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, PointerDeviceKind;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +46,7 @@ Future<void> showProgressSyncModal({
   final navigator = Navigator.of(context, rootNavigator: true);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
   final route = EpPanelRoute<void>(
+    centered: !isMobileSheet,
     reducedMotion: MediaQuery.disableAnimationsOf(context),
     barrierLabel: 'Close progress sync modal',
     barrierColor: tokens.scrimColor,
@@ -106,11 +107,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   bool _dissolvingCode = false;
   Timer? _clearDissolveTimer;
   final _deviceScroll = ScrollController(keepScrollOffset: false);
-  int? _scrollPointer;
-  int? _sheetPointer;
-  Offset? _sheetPointerStart;
-  double _sheetDragOffset = 0;
-  bool _sheetDragging = false;
   final TextEditingController _codeInputController = TextEditingController();
   final FocusNode _codeFocusNode = FocusNode();
   final _resultFocus=FocusNode(debugLabel:'Pairing result');
@@ -185,7 +181,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
     }
     if (widget.engine.isLinked && widget.engine.isConfigured) {
-      unawaited(widget.engine.refreshDevices().catchError((_) {}));
+      unawaited(widget.engine.refreshDevices().catchError((Object error) {
+        debugPrint('Device refresh failed (${error.runtimeType})');
+      }));
     }
   }
 
@@ -381,45 +379,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     });
   }
 
-  void _onSheetPointerDown(PointerDownEvent event) {
-    // A drag that started below the top belongs to the list all the way
-    // through lift-off, even if that same gesture reaches the first row.
-    if (_scrollPointer == event.pointer) {
-      _scrollPointer = null;
-      return;
-    }
-    if (_sheetPointer != null || event.kind == PointerDeviceKind.mouse) return;
-    _sheetPointer = event.pointer;
-    _sheetPointerStart = event.position;
-  }
-
-  void _onSheetPointerMove(PointerMoveEvent event) {
-    if (event.pointer != _sheetPointer || _sheetPointerStart == null) return;
-    final delta = event.position - _sheetPointerStart!;
-    if (!_sheetDragging) {
-      if (delta.dy > 10 && delta.dy > delta.dx.abs() * 1.2) {
-        _sheetDragging = true;
-      } else if (delta.dy < -10 || delta.dx.abs() > 18) {
-        _sheetPointer = null;
-        _sheetPointerStart = null;
-        return;
-      }
-    }
-    if (_sheetDragging) setState(() => _sheetDragOffset = math.max(0, delta.dy));
-  }
-
-  void _onSheetPointerEnd(PointerEvent event, {bool cancelled = false}) {
-    if (event.pointer != _sheetPointer) return;
-    final close = !cancelled && _sheetDragging && _sheetDragOffset > 68;
-    _sheetPointer = null;
-    _sheetPointerStart = null;
-    if (close) {
-      Navigator.of(context).pop();
-    } else if (_sheetDragging || _sheetDragOffset != 0) {
-      setState(() { _sheetDragging = false; _sheetDragOffset = 0; });
-    }
-  }
-
   void _focusPairingInput(){
     if(mounted&&_mode==_ModalViewMode.enterCode&&!_busy)_codeFocusNode.requestFocus();
   }
@@ -451,7 +410,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final box = anchor?.findRenderObject();
     final route = ModalRoute.of(context);
     if (_mode != _ModalViewMode.enterCode || !_nativePasteEnabled ||
-        _busy || _sheetDragging || _scanActive || _pasteConfirmed ||
+        _busy || _scanActive || _pasteConfirmed ||
         route?.isCurrent != true || route?.animation?.isCompleted != true ||
         box is! RenderBox || !box.attached || !box.hasSize) {
       bridge.hidePaste();
@@ -1041,9 +1000,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                   ? body
                   : SingleChildScrollView(
                       physics: const ClampingScrollPhysics(),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                        child: body,
+                      child: EpPanelScrollContent(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                          child: body,
+                        ),
                       ),
                     ),
             );
@@ -1074,21 +1035,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
     );
 
-    final draggableSurface = Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onSheetPointerDown,
-      onPointerMove: _onSheetPointerMove,
-      onPointerUp: (event) => _onSheetPointerEnd(event),
-      onPointerCancel: (event) => _onSheetPointerEnd(event, cancelled: true),
-      child: AnimatedContainer(
-        duration: _sheetDragging || media.disableAnimations
-            ? Duration.zero : const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        transform: Matrix4.translationValues(0, _sheetDragOffset, 0),
-        child: rawSurface,
-      ),
-    );
-    final revealedSurface = EpPanelReveal(child: draggableSurface);
+    final revealedSurface = EpPanelReveal(child: rawSurface);
     // Web / Tesla retains its centered dialog and close button.
     final Widget modal = isMobile ? revealedSurface : AnimatedPadding(
       duration: const Duration(milliseconds: 140),
@@ -1765,22 +1712,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   Widget _scrollDevices(Widget child) {
-    return Listener(
-      onPointerDown: (event) {
-        if (_deviceScroll.hasClients && _deviceScroll.position.extentBefore > 0) {
-          _scrollPointer = event.pointer;
-        }
-      },
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: Scrollbar(
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: Scrollbar(
+        controller: _deviceScroll,
+        child: SingleChildScrollView(
+          key: const ValueKey('sync_device_scroll'),
           controller: _deviceScroll,
-          child: SingleChildScrollView(
-            key: const ValueKey('sync_device_scroll'),
-            controller: _deviceScroll,
-            physics: const ClampingScrollPhysics(),
-            child: child,
-          ),
+          physics: const ClampingScrollPhysics(),
+          child: EpPanelScrollContent(child: child),
         ),
       ),
     );

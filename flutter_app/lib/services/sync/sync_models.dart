@@ -660,6 +660,8 @@ class SyncStateSnapshot {
   String deviceId;
   String deviceToken;
   String deviceName;
+  // Persist explicit choices even if the text happens to be a default label.
+  bool deviceNameIsCustom;
   String platform;
   int lastServerSeq;
   int lastOpenedBaseSeq;
@@ -677,6 +679,7 @@ class SyncStateSnapshot {
     this.deviceId = '',
     this.deviceToken = '',
     this.deviceName = '',
+    this.deviceNameIsCustom = false,
     this.platform = 'web',
     this.lastServerSeq = 0,
     this.lastOpenedBaseSeq = 0,
@@ -700,6 +703,7 @@ class SyncStateSnapshot {
         'deviceId': deviceId,
         'deviceToken': deviceToken,
         'deviceName': deviceName,
+        if (deviceNameIsCustom) 'deviceNameIsCustom': true,
         'platform': platform,
         'lastServerSeq': lastServerSeq,
         'lastOpenedBaseSeq': lastOpenedBaseSeq,
@@ -748,6 +752,7 @@ class SyncStateSnapshot {
       deviceId: (json['deviceId'] as String?) ?? '',
       deviceToken: (json['deviceToken'] as String?) ?? '',
       deviceName: (json['deviceName'] as String?) ?? '',
+      deviceNameIsCustom: json['deviceNameIsCustom'] == true,
       platform: (json['platform'] as String?) ?? 'web',
       lastServerSeq: (json['lastServerSeq'] as num?)?.toInt() ?? 0,
       lastOpenedBaseSeq: (json['lastOpenedBaseSeq'] as num?)?.toInt() ?? 0,

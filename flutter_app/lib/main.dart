@@ -5422,6 +5422,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (mounted) setState(() {});
     if (engine.isLinked && engine.isConfigured) {
       engine.startRealtime();
+      unawaited(engine.refreshModelIfNeeded().catchError((Object error) {
+        debugPrint('Initial device refresh failed (${error.runtimeType}).');
+      }));
       unawaited(engine.pullIfDue().catchError((_) {}));
     }
   }
@@ -5892,10 +5895,14 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         animation: w,
                         builder: (context, _) => SafeArea(
                           child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(24),
-                            child: _webOptions(p,
-                              onSpeed: () => update(() => speed = true),
-                              showImmersive: MediaQuery.sizeOf(context).width < 1000,
+                            child: EpPanelScrollContent(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: _webOptions(p,
+                                  onSpeed: () => update(() => speed = true),
+                                  showImmersive: MediaQuery.sizeOf(context).width < 1000,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -9981,7 +9988,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 physics: const ClampingScrollPhysics(),
               ),
               child: SingleChildScrollView(
-                child: EpSpeedOptions(
+                child: EpPanelScrollContent(child: EpSpeedOptions(
                   count: _speedOptions.length,
                   initialIndex: _speedOptions.indexWhere(
                     (opt) => (opt.$1 - _currentSpeed).abs() < 0.01,
@@ -10034,7 +10041,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                       ),
                     );
                   },
-                ),
+                )),
               ),
             ),
           ),
