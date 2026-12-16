@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/lesson_models.dart';
 import 'services/audio_error_policy.dart';
+import 'services/native_resume.dart';
 import 'services/playback_contract_policy.dart';
 import 'services/sentence_audio_handler.dart';
 import 'services/transcript_navigation.dart';
@@ -3796,6 +3797,39 @@ class LessonProgressRecord {
 }
 
 
+/// Merge the accepted positions, independently of the decoder's current
+/// session. A backwards seek and an explicit zero are both valid checkpoints.
+LessonProgressRecord mergeRemoteLesson(
+  LessonProgressRecord previous,
+  SyncLessonDelta delta, {
+  double? pbDuration,
+}) {
+  final pb = delta.pb;
+  final dg = delta.dg;
+  final pbSec = pb == null ? previous.pbPosSec : pb.positionMs / 1000;
+  final dgSec = dg == null ? previous.dgPosSec : dg.positionMs / 1000;
+  final duration = (pb?.durationMs ?? 0) > 0
+      ? pb!.durationMs! / 1000
+      : (pbDuration ?? previous.pbDurSec);
+  final completed = previous.isCompleted || delta.lessonCompleted;
+  final pct = pb != null && duration > 1
+      ? (pbSec < 3 ? 0 : (pbSec * 100 / duration).floor().clamp(0, 100))
+      : (completed && duration <= 1 ? 100 : previous.progressPct);
+  return previous.copyWith(
+    isCompleted: completed,
+    hasStarted: previous.hasStarted || completed || pbSec > .5 || dgSec > .5,
+    progressPct: pct,
+    pbPosSec: pbSec,
+    pbSegIdx: pb?.segmentIndex,
+    pbDurSec: duration,
+    dgPosSec: dgSec,
+    dgSegIdx: dg?.segmentIndex,
+    dgDurSec: (dg?.durationMs ?? 0) > 0 ? dg!.durationMs! / 1000 : null,
+    updatedAtMs: math.max(previous.updatedAtMs, math.max(delta.completedAtMs,
+        math.max(pb?.updatedAtMs ?? 0, dg?.updatedAtMs ?? 0))),
+  );
+}
+
 /// Pure regression seam for the real player's in-memory PB/DG progress updates.
 /// Keeps the existing persisted ep_study_progress_v1 wire format unchanged.
 LessonProgressRecord nextLessonProgressSnapshot({
@@ -3808,6 +3842,7 @@ LessonProgressRecord nextLessonProgressSnapshot({
   required bool viewingPlayer,
   required bool markPbComplete,
   required int nowMs,
+  bool isSeeking = false,
 }) {
   final evaluated = PlaybackContractPolicy.evaluateProgress(
     wasPreviouslyCompleted: prev.isCompleted,
@@ -3817,7 +3852,7 @@ LessonProgressRecord nextLessonProgressSnapshot({
     currentPositionSec: currentPositionSec,
     durationSec: durationSec,
     naturalEnded: markPbComplete,
-    isSeeking: false,
+    isSeeking: isSeeking,
   );
 
   return prev.copyWith(
@@ -4424,6 +4459,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool _nativeShowAudioLoading = false;
   bool _isDraggingSlider = false;
   int _audioLoadToken = 0;
+  final _resume = NativeResume();
+  Completer<void>? _loadingAudio;
+  Future<void>? _startingSync;
+  int _seekRequest = 0;
+  bool _userSeeking = false;
+  bool _audioLoadFailed = false;
   int _transportTap = 0;
   ({int source, double position})? _pendingPlayTap;
 
@@ -4446,6 +4487,106 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// Audio load timeout: a stalled request must fail like any other failure
   /// instead of leaving the player half-loaded forever.
   static const Duration _audioLoadTimeout = Duration(seconds: 20);
+
+  bool get _idleLibrary => mounted && !_useWeb && _activeScreen == 'library' &&
+      !_isPlaying && !_globalPlayer.playing && !_isAudioLoading &&
+      !_isDraggingSlider && !_userSeeking && !_audioLoadFailed;
+
+  void _showNativePosition(int millis) {
+    final seconds = millis / 1000;
+    final index = _findSegmentIndexForSec(_activeSegments, seconds);
+    setState(() {
+      _currentPositionSec = seconds;
+      _activeSegIndex = index;
+    });
+  }
+
+  Future<bool> _alignLibrary() async {
+    if (_resume.pendingMs == null && !_resume.aligning) return true;
+    if (!_idleLibrary) return false;
+    try {
+      return await _resume.align(
+        canSeek: () => _idleLibrary,
+        seek: (ms) async {
+          if (_globalPlayer.position.inMilliseconds != ms) {
+            await _globalPlayer.seek(Duration(milliseconds: ms));
+          }
+        },
+        onAligned: _showNativePosition,
+      );
+    } catch (error) {
+      debugPrint('Could not apply playback checkpoint: $error');
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Could not resume. Tap play to retry.')),
+        );
+      }
+      return false;
+    }
+  }
+
+  // Wait for an existing pull only. A tap should never start a network round
+  // trip or prevent offline listening once a failed pull has finished.
+  Future<bool> _libraryReady({String? lessonId}) async {
+    if (_activeScreen != 'library' || _isPlaying) return true;
+    try {
+      await _startingSync;
+      await _syncEngine?.pendingSync;
+    } catch (error) {
+      // The engine reports offline/error to the sync pill and retains edits.
+      debugPrint('Resuming from the last saved checkpoint (${error.runtimeType}).');
+    }
+    if (!mounted || _activeScreen != 'library') return false;
+    // A different lesson can start its own load, even if the old source failed.
+    if (lessonId != null && lessonId != _currentLesson?.lessonId) return true;
+    if (_audioLoadFailed && _currentLesson != null) {
+      await _loadLesson(_currentLesson!.lessonId);
+    }
+    while (mounted && _loadingAudio != null) {
+      await _loadingAudio!.future;
+    }
+    if (!_idleLibrary || _currentLesson == null) return false;
+    return _alignLibrary();
+  }
+
+  Future<void> _flushPendingSync() async {
+    try {
+      await _syncEngine?.flushPending();
+    } catch (error) {
+      debugPrint('Progress queued for retry (${error.runtimeType}).');
+    }
+  }
+
+  Future<void> _systemPlay() async {
+    final tap = ++_transportTap;
+    if (await _libraryReady() && mounted && tap == _transportTap) {
+      await _safePlay();
+    }
+  }
+
+  Future<void> _systemPause() async {
+    ++_transportTap;
+    _pendingPlayTap = null;
+    await _globalPlayer.pause();
+  }
+
+  Future<void> _seekFromUser(Duration position) async {
+    if (_isAudioLoading || _currentLesson == null) return;
+    final token = _audioLoadToken;
+    final request = ++_seekRequest;
+    if (_resume.aligning) await _alignLibrary();
+    if (!mounted || token != _audioLoadToken || request != _seekRequest) return;
+    _userSeeking = true;
+    final ms = position.inMilliseconds.clamp(0, (_durationSec * 1000).round());
+    try {
+      await _globalPlayer.seek(Duration(milliseconds: ms));
+      if (!mounted || token != _audioLoadToken || request != _seekRequest) return;
+      _showNativePosition(ms);
+      await _saveProgressSnapshot(forceDiskFlush: true, userSeek: true);
+    } finally {
+      if (request == _seekRequest) _userSeeking = false;
+    }
+  }
 
   /// Starts playback and swallows the rejection.
   ///
@@ -4495,7 +4636,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       final source = w?.generation ?? _audioLoadToken;
       final wasPlaying = w?.playing ?? _globalPlayer.playing;
       final paused = w?.setPlaying(false) ?? _globalPlayer.pause();
-      if (w == null) unawaited(_saveProgressSnapshot(forceDiskFlush: true));
       await paused;
       if (mounted && wasPlaying && tap == _transportTap &&
           source == (w?.generation ?? _audioLoadToken) &&
@@ -4513,6 +4653,17 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
       await pending;
     } else if (!_globalPlayer.playing) {
+      if (!await _libraryReady() || !mounted || tap != _transportTap ||
+          _globalPlayer.playing) {
+        return;
+      }
+      if (_activeScreen == 'library' && _currentTrack == 'dg') {
+        final record = _progressMap[_currentLesson!.lessonId];
+        _currentTrack = _playerTab = 'pb';
+        await _loadTrackAudio('pb', autoPlay: false,
+            initialSeekSec: record?.pbPosSec ?? 0, initialSegIndex: record?.pbSegIdx ?? 0);
+        if (!mounted || tap != _transportTap || _audioLoadFailed) return;
+      }
       _pendingPlayTap = (
         source: _audioLoadToken,
         position: _globalPlayer.position.inMilliseconds / 1000,
@@ -5032,9 +5183,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _pendingPlayTap = null;
       // Only flush & pause realtime once when leaving resumed state (avoids 3x duplicate flush on inactive->hidden->paused).
       if (prevState == AppLifecycleState.resumed) {
+        if (!_useWeb && _resume.hasLocalChange) {
+          unawaited(_saveProgressSnapshot(forceDiskFlush: true));
+        }
         _syncEngine?.stopRealtime();
         _syncEngine?.stopPairingPoll();
-        unawaited(_syncEngine?.flushPending().catchError((_) {}));
+        unawaited(_flushPendingSync());
       }
     } else {
       unawaited(_syncSystemAppearanceFromPlatform());
@@ -5165,6 +5319,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       value: 1.0,
     );
     if (!_useWeb) {
+      _audioHandler.onPlay = _systemPlay;
+      _audioHandler.onPause = _systemPause;
+      _audioHandler.onSeek = _seekFromUser;
       _audioHandler.onSkipToPreviousSentence = _prevSentence;
       _audioHandler.onSkipToNextSentence = _nextSentence;
     }
@@ -5269,88 +5426,41 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         );
       },
       onApplyRemote: (lessons, lastOpened) async {
-        final guard = (_currentLesson != null &&
-                (_isPlaying || _activeScreen == 'player'))
-            ? ActivePlaybackGuard(
-                lessonId: _currentLesson!.lessonId,
-                track: _currentTrack,
-                isActive: true,
-              )
-            : null;
+        if (!mounted) return;
+        final idle = _activeScreen == 'library' && !_isPlaying &&
+            !_globalPlayer.playing && !_userSeeking;
         var changed = false;
         for (final item in lessons) {
           if (!isValidCanonicalLessonId(item.lessonId)) continue;
-          final prev =
-              _progressMap[item.lessonId] ?? const LessonProgressRecord();
-          final completed = prev.isCompleted || item.lessonCompleted;
-
-          final skipPb = guard != null &&
-              guard.lessonId == item.lessonId &&
-              guard.track == 'pb';
-          final skipDg = guard != null &&
-              guard.lessonId == item.lessonId &&
-              guard.track == 'dg';
-
-          double pbPos = prev.pbPosSec;
-          int pbSeg = prev.pbSegIdx;
-          double pbDur = prev.pbDurSec;
-          if (!skipPb && item.pb != null) {
-            pbPos = item.pb!.positionMs / 1000.0;
-            if (item.pb!.segmentIndex != null) pbSeg = item.pb!.segmentIndex!;
-            if (item.pb!.durationMs != null && item.pb!.durationMs! > 0) {
-              pbDur = item.pb!.durationMs! / 1000.0;
-            }
-          }
-
-          double dgPos = prev.dgPosSec;
-          int dgSeg = prev.dgSegIdx;
-          double dgDur = prev.dgDurSec;
-          if (!skipDg && item.dg != null) {
-            dgPos = item.dg!.positionMs / 1000.0;
-            if (item.dg!.segmentIndex != null) dgSeg = item.dg!.segmentIndex!;
-            if (item.dg!.durationMs != null && item.dg!.durationMs! > 0) {
-              dgDur = item.dg!.durationMs! / 1000.0;
-            }
-          }
-
-          final pct = pbDur > 1.0
-              ? ((pbPos / pbDur) * 100).floor().clamp(0, 100)
-              : (completed ? 100 : prev.progressPct);
-          final started = prev.hasStarted || completed || pbPos > 0.5 || dgPos > 0.5;
-          _progressMap[item.lessonId] = prev.copyWith(
-            isCompleted: completed,
-            hasStarted: started,
-            progressPct: pct,
-            pbPosSec: pbPos,
-            pbSegIdx: pbSeg,
-            pbDurSec: pbDur,
-            dgPosSec: dgPos,
-            dgSegIdx: dgSeg,
-            dgDurSec: dgDur,
-            updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+          final current = item.lessonId == _currentLesson?.lessonId;
+          final previous = _progressMap[item.lessonId] ?? const LessonProgressRecord();
+          final record = mergeRemoteLesson(previous, item,
+            pbDuration: current && _currentTrack == 'pb' && !_isAudioLoading &&
+                _durationSec > 1 ? _durationSec : null,
           );
+          _progressMap[item.lessonId] = record;
+          // Never discard a checkpoint just because this screen protects its
+          // playhead. The cursor can advance once the record is on disk.
+          if (current) {
+            final point = _currentTrack == 'pb' ? item.pb : item.dg;
+            if (point != null) _resume.acceptRemote(point.positionMs);
+          }
           changed = true;
         }
 
-        String? newAnchor;
-        if (guard == null &&
-            lastOpened != null &&
-            _lessons.any((l) => l.lessonId == lastOpened.lessonId) &&
-            lastOpened.lessonId != _lastPlayedLessonId) {
-          _lastPlayedLessonId = lastOpened.lessonId;
-          newAnchor = lastOpened.lessonId;
-          changed = true;
+        final switchLesson = idle && lastOpened != null &&
+            lastOpened.lessonId != _lastPlayedLessonId &&
+            _lessons.any((l) => l.lessonId == lastOpened.lessonId);
+        if (switchLesson) _lastPlayedLessonId = lastOpened.lessonId;
+        if (!changed && !switchLesson) return;
+        final persisted = _flushProgressToPrefs(_lastPlayedLessonId, strict: true);
+        setState(() {});
+        if (switchLesson) {
+          unawaited(_loadLesson(_lastPlayedLessonId));
+        } else if (idle) {
+          unawaited(_alignLibrary());
         }
-        if (changed) {
-          await _flushProgressToPrefs(_lastPlayedLessonId);
-          if (mounted) setState(() {});
-          if (newAnchor != null &&
-              !_isPlaying &&
-              !_isAudioLoading &&
-              _activeScreen == 'library') {
-            unawaited(_loadLesson(newAnchor, track: 'pb', autoPlay: false));
-          }
-        }
+        await persisted;
       },
     );
   }
@@ -5946,6 +6056,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _stateSub = _globalPlayer.playerStateStream.listen((st) {
       final bool nowPlaying =
           st.playing && st.processingState != ProcessingState.completed;
+      final wasPlaying = _isPlaying;
       if (!nowPlaying) _pendingPlayTap = null;
       final bool nowBuffering =
           st.processingState == ProcessingState.loading ||
@@ -5960,13 +6071,27 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         _isPlaying = nowPlaying;
       }
       _syncKeepScreenOn();
-      if (!_isAudioLoading && st.processingState == ProcessingState.completed) {
+      if (!_isAudioLoading && !_resume.aligning && !_userSeeking &&
+          st.processingState == ProcessingState.completed && wasPlaying) {
         _onTrackPlaybackCompleted();
+      } else if (wasPlaying && !nowPlaying && !_isAudioLoading) {
+        unawaited(_saveProgressSnapshot(forceDiskFlush: true));
+        unawaited(_alignLibrary());
       }
     });
   }
 
   void _setNativeAudioLoading(bool loading) {
+    if (loading) {
+      _loadingAudio ??= Completer<void>();
+      _audioLoadFailed = false;
+      _resume.resetSource();
+      ++_seekRequest;
+      _userSeeking = false;
+    } else {
+      _loadingAudio?.complete();
+      _loadingAudio = null;
+    }
     _isAudioLoading = loading;
     _syncNativeAudioLoadingIndicator();
   }
@@ -6104,16 +6229,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _filterScrollOffsets[_libraryFilter] = initialOffset;
     });
 
-    unawaited(_initSyncEngine(prefs: prefs));
+    _startingSync = _initSyncEngine(prefs: prefs);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _centerActiveLessonInLibrary(animate: false);
     });
 
     if (lessons.isNotEmpty) {
-      final savedTrack = loadedProgress[targetId]?.lastTrack ?? 'pb';
-      final validTrack = (savedTrack == 'dg') ? 'dg' : 'pb';
-      await _loadLesson(targetId, track: validTrack, autoPlay: false);
+      // The library resumes Podcast. Dialogue retains its own checkpoint.
+      await _loadLesson(targetId);
       if (mounted && _activeScreen == 'library') {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _centerActiveLessonInLibrary(animate: false);
@@ -6200,84 +6324,84 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// call time, so a later tick cannot retroactively change what an earlier write
   /// persists. Writes therefore land in revision order even when the platform
   /// store is slow, and a failure is recorded instead of breaking the queue.
-  Future<void> _flushProgressToPrefs(String lastLessonId) {
+  Future<void> _flushProgressToPrefs(String lastLessonId, {bool strict = false}) {
     _lastDiskFlushMs = DateTime.now().millisecondsSinceEpoch;
     final int revision = ++_progressRevision;
     final String lessonSnapshot = lastLessonId;
     final String encoded =
         jsonEncode(_progressMap.map((k, v) => MapEntry(k, v.toJson())));
-    _progressWrites = _progressWrites.then((_) async {
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('ep_last_lesson_id', lessonSnapshot);
-        await prefs.setString('ep_study_progress_v1', encoded);
-        _progressSaved = true;
-      } catch (error) {
-        _progressSaved = false;
-        debugPrint('Progress snapshot $revision not persisted: $error');
+    final write = _progressWrites.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setString('ep_last_lesson_id', lessonSnapshot) ||
+          !await prefs.setString('ep_study_progress_v1', encoded)) {
+        throw StateError('Progress storage refused snapshot $revision');
       }
+      _progressSaved = true;
     });
-    return _progressWrites;
+    _progressWrites = write.catchError((Object error) {
+      _progressSaved = false;
+      debugPrint('Progress snapshot $revision not persisted: $error');
+    });
+    return strict ? write : _progressWrites;
   }
 
-  /// Updates in-memory `_progressMap` immediately (so switching tabs NEVER loses state)
-  /// and flushes to `SharedPreferences` either periodically or immediately when `forceDiskFlush` is true.
-  /// - `progressPct` (`0..100`) always reflects the real-time current position of Podcast (`pb`),
-  ///   using `.floor()` (and `0%` for the first 3 seconds) so entering from zero and exiting stays `0%`.
-  /// - `isCompleted` permanently records whether Podcast (`pb`) has ever reached completion (`>= 95%`).
-  /// - `hasStarted` permanently records that the user has opened/started this lesson so it never reverts to `New`.
+  // Passive navigation may flush an earlier play event, but never samples
+  // the decoder as a fresh local edit. It can still hold a protected position.
   Future<void> _saveProgressSnapshot({
     bool forceDiskFlush = false,
     bool markPbComplete = false,
+    bool advanced = false,
+    bool userSeek = false,
   }) async {
     if (_useWeb) { await _web?.checkpoint(); return; }
     final lesson = _currentLesson;
-    if (lesson == null) return;
-    if (_isAudioLoading && !markPbComplete) {
-      if (forceDiskFlush) {
-        await _flushProgressToPrefs(lesson.lessonId);
+    if (lesson == null || _isAudioLoading) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final lid = lesson.lessonId;
+    if (advanced || userSeek || markPbComplete) {
+      _resume.recordLocalChange();
+      _progressMap[lid] = nextLessonProgressSnapshot(
+        prev: _progressMap[lid] ?? const LessonProgressRecord(),
+        track: _currentTrack,
+        currentPositionSec: _currentPositionSec,
+        currentSegmentIndex: _activeSegIndex,
+        durationSec: _durationSec,
+        playing: _isPlaying,
+        viewingPlayer: _activeScreen == 'player',
+        markPbComplete: markPbComplete,
+        nowMs: nowMs,
+        isSeeking: userSeek,
+      );
+      _lastPlayedLessonId = lid;
+    }
+
+    if (!_resume.hasLocalChange) {
+      if (forceDiskFlush && (_syncEngine?.pendingCount ?? 0) > 0) {
+        unawaited(_flushPendingSync());
       }
       return;
     }
-
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final lid = lesson.lessonId;
-    final prev = _progressMap[lid] ?? const LessonProgressRecord();
-
-    final nextRec = nextLessonProgressSnapshot(
-      prev: prev,
-      track: _currentTrack,
-      currentPositionSec: _currentPositionSec,
-      currentSegmentIndex: _activeSegIndex,
-      durationSec: _durationSec,
-      playing: _isPlaying,
-      viewingPlayer: _activeScreen == 'player',
-      markPbComplete: markPbComplete,
-      nowMs: nowMs,
-    );
-
-    _progressMap[lid] = nextRec;
-    _lastPlayedLessonId = lid;
-
     if (!forceDiskFlush && nowMs - _lastDiskFlushMs < 2500) return;
-    await _flushProgressToPrefs(lid);
-    if (_currentPositionSec > 1.0 || markPbComplete) {
-      _syncEngine?.recordLocalCommit(
-        lessonId: lid,
-        track: _currentTrack,
-        positionMs: (_currentPositionSec * 1000).round().clamp(0, 7200000),
-        segmentIndex: _activeSegIndex,
-        durationMs: _durationSec > 1.0
-            ? (_durationSec * 1000).round().clamp(0, 7200000)
-            : null,
-        lessonCompleted: nextRec.isCompleted,
-        trigger: markPbComplete
-            ? SyncCommitTrigger.completion
-            : (forceDiskFlush
-                ? SyncCommitTrigger.pause
-                : SyncCommitTrigger.periodic),
-      );
-    }
+    final record = _progressMap[lid]!;
+    final pb = _currentTrack == 'pb';
+    final seconds = pb ? record.pbPosSec : record.dgPosSec;
+    final duration = pb ? record.pbDurSec : record.dgDurSec;
+    _resume.didFlush();
+    // Queue the exact snapshot and mark the matching track dirty in the
+    // same turn. Never read the player again after awaiting storage.
+    final persisted = _flushProgressToPrefs(lid);
+    _syncEngine?.recordLocalCommit(
+      lessonId: lid,
+      track: _currentTrack,
+      positionMs: (seconds * 1000).round().clamp(0, 7200000),
+      segmentIndex: pb ? record.pbSegIdx : record.dgSegIdx,
+      durationMs: duration > 1 ? (duration * 1000).round().clamp(0, 7200000) : null,
+      lessonCompleted: record.isCompleted,
+      trigger: markPbComplete ? SyncCommitTrigger.completion
+          : userSeek ? SyncCommitTrigger.userSeek
+          : forceDiskFlush ? SyncCommitTrigger.pause : SyncCommitTrigger.periodic,
+    );
+    await persisted;
   }
 
   /// Restarts the active (or specified) audio track of the current lesson from `00:00`,
@@ -6285,7 +6409,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Future<void> _restartCurrentTrackFromBeginning({
     String? forceTrack,
     bool switchToPlayer = false,
-    bool resetBothTracks = false,
+    bool explicitRestart = false,
     bool showToast = true,
     bool autoPlay = true,
     bool allowBackgroundAutoPlay = false,
@@ -6308,27 +6432,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final String targetTrack =
         (forceTrack == 'dg' || forceTrack == 'pb') ? forceTrack! : _currentTrack;
 
-    final lid = lesson.lessonId;
-    final prevRec = _progressMap[lid] ?? const LessonProgressRecord();
-    final bool wasCompleted =
-        prevRec.isCompleted || prevRec.progressPct >= 95;
-
-    final bool resetPb = targetTrack == 'pb' || resetBothTracks;
-    final bool resetDg = targetTrack == 'dg' || resetBothTracks;
-
-    _progressMap[lid] = prevRec.copyWith(
-      isCompleted: wasCompleted,
-      hasStarted: true,
-      progressPct: resetPb ? 0 : prevRec.progressPct,
-      lastTrack: targetTrack,
-      pbPosSec: resetPb ? 0.0 : prevRec.pbPosSec,
-      pbSegIdx: resetPb ? 0 : prevRec.pbSegIdx,
-      dgPosSec: resetDg ? 0.0 : prevRec.dgPosSec,
-      dgSegIdx: resetDg ? 0 : prevRec.dgSegIdx,
-      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    unawaited(_flushProgressToPrefs(lid));
-
+    // Seeking to the start of one track must not clear the other track.
+    // Keep the persisted position until the seek succeeds or playback advances.
     if (targetTrack != _currentTrack) {
       // AnimatedSwitcher keeps the outgoing transcript mounted during the
       // transition. Give the incoming track its own controller so both lists
@@ -6356,6 +6461,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         autoPlay: autoPlay,
         initialSeekSec: 0.0,
         initialSegIndex: 0,
+        explicitSeek: explicitRestart,
         allowBackgroundAutoPlay: allowBackgroundAutoPlay || !switchToPlayer,
       );
       return;
@@ -6396,7 +6502,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
       }
       _setNativeAudioLoading(false);
-      await _saveProgressSnapshot(forceDiskFlush: true);
+      if (explicitRestart) {
+        await _saveProgressSnapshot(forceDiskFlush: true, userSeek: true);
+      } else if (_idleLibrary) {
+        await _alignLibrary();
+      }
       final bool canAutoPlayNow = autoPlay &&
           (allowBackgroundAutoPlay ||
               !switchToPlayer ||
@@ -6432,12 +6542,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
       return;
     }
+    final request = ++_transportTap;
+    if (!startFromBeginning && _activeScreen == 'library' && !_isPlaying) {
+      if (!await _libraryReady(lessonId: lessonId) || !mounted ||
+          request != _transportTap) {
+        return;
+      }
+    }
     _hideReturnBanner();
+    if (_currentLesson?.lessonId != lessonId || _currentTrack != 'pb') {
+      await _saveProgressSnapshot(forceDiskFlush: true);
+      if (!mounted || request != _transportTap) return;
+    }
 
     final rec = _progressMap[lessonId];
     // Per EP-PBC-001 Section 2: Completed lessons re-enter PB at 00:00; uncompleted restore PB breakpoint.
     final bool isFinishedOrCompleted =
-        rec != null && (rec.isCompleted || rec.progressPct >= 95);
+        rec?.isCompleted ?? false;
     final bool shouldStartAtZero =
         startFromBeginning || isFinishedOrCompleted;
 
@@ -6447,22 +6568,31 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         await _restartCurrentTrackFromBeginning(
           forceTrack: 'pb',
           switchToPlayer: true,
-          resetBothTracks: startFromBeginning,
+          explicitRestart: startFromBeginning,
           showToast: startFromBeginning,
           autoPlay: startFromBeginning ? true : autoPlayIfPaused,
         );
         return;
       }
-      // Mark lesson as started even on direct entry so returning at 0% shows Resume 0% / Replay 0%
-      final prevRec = _progressMap[lessonId] ?? const LessonProgressRecord();
-      _progressMap[lessonId] = prevRec.copyWith(
-        hasStarted: true,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      unawaited(_flushProgressToPrefs(lessonId));
-      _syncEngine?.recordLocalLastOpened(lessonId);
-
-      // Zero-Reload Direct Entry: preserve _currentTrack, _currentPositionSec, and _activeSegIndex!
+      if (rec?.hasStarted != true) {
+        _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
+          hasStarted: true,
+        );
+        unawaited(_flushProgressToPrefs(lessonId));
+      }
+      if (!resume) _syncEngine?.recordLocalLastOpened(lessonId);
+      if (_currentTrack != 'pb') {
+        final play = autoPlayIfPaused || _isPlaying;
+        _resetTranscriptScrollController();
+        setState(() {
+          _animateToPlayerScreen();
+          _currentTrack = _playerTab = 'pb';
+        });
+        await _loadTrackAudio('pb', autoPlay: play,
+            initialSeekSec: rec?.pbPosSec ?? 0, initialSegIndex: rec?.pbSegIdx ?? 0);
+        return;
+      }
+      // Same Podcast source: keep the live player after reconciliation.
       setState(() {
         _animateToPlayerScreen();
         // If user was on Vocab tab, show the active audio track tab ('pb' or 'dg')
@@ -6478,41 +6608,17 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       return;
     }
 
-    // Switching to a different lesson:
-    // 1. Flush outgoing lesson progress BEFORE locking or changing lesson state
-    await _saveProgressSnapshot(forceDiskFlush: true);
-
-    // 2. Immediately lock _isAudioLoading and pause the outgoing player BEFORE loading new JSON
-    //    so stale position ticks from the old lesson can NEVER pollute the new lesson!
+    // Lock the outgoing source before loading the target lesson.
     _setNativeAudioLoading(true);
     ++_audioLoadToken;
     unawaited(_globalPlayer.pause());
 
-    final targetTrack =
-        shouldStartAtAtZeroTrack(rec, shouldStartAtZero: shouldStartAtZero);
-    final bool wasCompleted =
-        (rec?.isCompleted ?? false) || (rec?.progressPct ?? 0) >= 95;
-
-    if (shouldStartAtZero) {
-      final prevRec = rec ?? const LessonProgressRecord();
-      _progressMap[lessonId] = prevRec.copyWith(
-        isCompleted: wasCompleted,
-        hasStarted: true,
-        progressPct: 0,
-        lastTrack: 'pb',
-        pbPosSec: 0.0,
-        pbSegIdx: 0,
-        dgPosSec: startFromBeginning ? 0.0 : prevRec.dgPosSec,
-        dgSegIdx: startFromBeginning ? 0 : prevRec.dgSegIdx,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
-    } else {
-      final prevRec = rec ?? const LessonProgressRecord();
-      _progressMap[lessonId] = prevRec.copyWith(
-        hasStarted: true,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
-    }
+    const targetTrack = 'pb';
+    // A replay can start at zero without erasing either committed checkpoint.
+    // Only a real seek or playback advance will publish the new position.
+    _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
+      hasStarted: true,
+    );
     unawaited(_flushProgressToPrefs(lessonId));
     _syncEngine?.recordLocalLastOpened(lessonId);
 
@@ -6533,16 +6639,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       track: targetTrack,
       autoPlay: startFromBeginning ? true : autoPlayIfPaused,
       resumeSavedPosition: !shouldStartAtZero,
+      explicitSeek: startFromBeginning,
       allowBackgroundAutoPlay: false,
     );
-  }
-
-  String shouldStartAtAtZeroTrack(
-    LessonProgressRecord? rec, {
-    required bool shouldStartAtZero,
-  }) {
-    // Per EP-PBC-001 Section 2: Library entry always targets 'pb'
-    return 'pb';
   }
 
   Future<void> _switchEpisode(
@@ -6587,22 +6686,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     unawaited(_globalPlayer.pause());
 
     final rec = _progressMap[targetLessonId];
-    final bool isCompleted = (rec?.isCompleted ?? false) || (rec?.progressPct ?? 0) >= 95;
-    if (isCompleted) {
+    final bool isCompleted = rec?.isCompleted ?? false;
+    if (_activeScreen == 'player' || autoPlay) {
       _progressMap[targetLessonId] = (rec ?? const LessonProgressRecord()).copyWith(
-        isCompleted: true,
         hasStarted: true,
-        progressPct: 0,
-        lastTrack: 'pb',
-        pbPosSec: 0.0,
-        pbSegIdx: 0,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
-    } else if (_activeScreen == 'player' || autoPlay) {
-      final prevRec = rec ?? const LessonProgressRecord();
-      _progressMap[targetLessonId] = prevRec.copyWith(
-        hasStarted: true,
-        updatedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
     }
     unawaited(_flushProgressToPrefs(targetLessonId));
@@ -6643,13 +6730,25 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     String track = 'pb',
     bool autoPlay = false,
     bool resumeSavedPosition = true,
+    bool explicitSeek = false,
     bool allowBackgroundAutoPlay = false,
   }) async {
+    final token = ++_audioLoadToken;
     _setNativeAudioLoading(true);
-    final rawJson =
-        await rootBundle.loadString('assets/lessons_safe/lesson_$lessonId.json');
-    final detail =
-        LessonDetail.fromJson(jsonDecode(rawJson) as Map<String, dynamic>);
+    final LessonDetail detail;
+    try {
+      final rawJson =
+          await rootBundle.loadString('assets/lessons_safe/lesson_$lessonId.json');
+      if (!mounted || token != _audioLoadToken) return;
+      detail = LessonDetail.fromJson(jsonDecode(rawJson) as Map<String, dynamic>);
+    } catch (error) {
+      if (mounted && token == _audioLoadToken) {
+        _audioLoadFailed = true;
+        _setNativeAudioLoading(false);
+        debugPrint('Lesson load failed: $error');
+      }
+      return;
+    }
     final compiledRegex = _compileVocabRegex(detail.vocabulary);
 
     final rec = _progressMap[lessonId];
@@ -6695,6 +6794,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       autoPlay: autoPlay,
       initialSeekSec: savedSec,
       initialSegIndex: initialIdx,
+      explicitSeek: explicitSeek,
       allowBackgroundAutoPlay: allowBackgroundAutoPlay,
     );
   }
@@ -6704,6 +6804,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     required bool autoPlay,
     required double initialSeekSec,
     required int initialSegIndex,
+    bool explicitSeek = false,
     bool allowBackgroundAutoPlay = false,
   }) async {
     if (_useWeb) {
@@ -6780,7 +6881,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       );
 
       double targetSeekSec = 0.0;
-      if (initialSeekSec > 0.2) {
+      if (initialSeekSec > 0) {
         // If previously stopped before the very end, resume at initialSeekSec;
         // if at the very end (>= durSec - 1.5s) and autoPlay is requested, start from 0.0 for replay.
         if (durSec <= 2.0 || initialSeekSec < durSec - 1.5 || !autoPlay) {
@@ -6813,7 +6914,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       if (myToken != _audioLoadToken) return;
 
       _setNativeAudioLoading(false);
-      await _saveProgressSnapshot(forceDiskFlush: true);
+      if (explicitSeek) {
+        await _saveProgressSnapshot(forceDiskFlush: true, userSeek: true);
+      } else if (_idleLibrary && !await _alignLibrary()) {
+        return;
+      }
 
       // Audio can resolve well after the list has mounted. A seek clamped
       // away from the saved position needs correction; a normal load does not.
@@ -6830,6 +6935,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
     } catch (e) {
       if (myToken == _audioLoadToken) {
+        _audioLoadFailed = true;
         _setNativeAudioLoading(false);
       }
       debugPrint('Audio load warning: $e');
@@ -7233,8 +7339,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _onPositionTick(double sec) {
-    if (!mounted || _isAudioLoading || _isDraggingSlider) return;
-    if (_isPlaying && sec.isFinite) _audioPulse.value = (sec * 3).floor();
+    if (!mounted || _isAudioLoading || _isDraggingSlider || _userSeeking ||
+        _resume.aligning || !_globalPlayer.playing || !_isPlaying ||
+        _globalPlayer.processingState != ProcessingState.ready ||
+        !sec.isFinite || sec == _currentPositionSec) {
+      return;
+    }
+    // A delayed event from before a seek must not move the playhead back.
+    if ((_globalPlayer.position.inMilliseconds - sec * 1000).abs() > 250) return;
+    _audioPulse.value = (sec * 3).floor();
     final segs = _activeSegments;
     if (segs.isEmpty) {
       setState(() => _currentPositionSec = sec);
@@ -7262,7 +7375,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final changedSeg = foundIdx != _activeSegIndex;
     final posDelta = (sec - _currentPositionSec).abs();
     final minPosDelta = _activeScreen == 'player' ? 0.16 : 0.45;
-    if (changedSeg || posDelta >= minPosDelta) {
+    if (changedSeg || posDelta >= minPosDelta ||
+        sec.floor() != _currentPositionSec.floor()) {
       setState(() {
         _currentPositionSec = sec;
         _activeSegIndex = foundIdx;
@@ -7274,8 +7388,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _currentPositionSec = sec;
     }
 
-    // Always keep in-memory progress up to date on every tick
-    _saveProgressSnapshot(forceDiskFlush: false);
+    unawaited(_saveProgressSnapshot(advanced: true));
 
     if (changedSeg) _followPlayback();
   }
@@ -7297,11 +7410,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     if (_useWeb) { await _web?.seek(targetSec); return; }
     final targetMs = (targetSec * 1000).round();
-    await _globalPlayer.seek(Duration(milliseconds: targetMs));
-    if (!_globalPlayer.playing) {
+    final token = _audioLoadToken;
+    await _seekFromUser(Duration(milliseconds: targetMs));
+    if (mounted && token == _audioLoadToken && !_globalPlayer.playing) {
       unawaited(_safePlay());
     }
-    await _saveProgressSnapshot(forceDiskFlush: true);
   }
 
   void _prevSentence() {
@@ -7357,6 +7470,17 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _webIdleTimer?.cancel();
     _webLoadingIndicatorTimer?.cancel();
     _nativeLoadingIndicatorTimer?.cancel();
+    if (!_useWeb) {
+      _audioHandler.onPlay = null;
+      _audioHandler.onPause = null;
+      _audioHandler.onSeek = null;
+      _audioHandler.onSkipToPreviousSentence = null;
+      _audioHandler.onSkipToNextSentence = null;
+      _resume.resetSource();
+      _loadingAudio?.complete();
+      _loadingAudio = null;
+      ++_audioLoadToken;
+    }
     _web?.onSyncCommit = null;
     _web?.onSyncLastOpened = null;
     _web?.removeListener(_syncWebPlayer);
@@ -7588,10 +7712,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     return _lessons.where((item) {
       final rec = _progressMap[item.lessonId];
       final pct = rec?.progressPct ?? 0;
-      final isCompleted = (rec?.isCompleted ?? false) || (!_useWeb && pct >= 95);
+      final isCompleted = rec?.isCompleted ?? false;
       final hasStarted = (rec?.hasStarted ?? false) || isCompleted || pct > 0;
       if (filterKey == 'completed') return isCompleted;
-      if (filterKey == 'in_progress') return hasStarted && (_useWeb ? !isCompleted : pct < 95);
+      if (filterKey == 'in_progress') return hasStarted && !isCompleted;
       return true;
     }).toList();
   }
@@ -7710,6 +7834,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         duration: const Duration(milliseconds: 210),
         curve: _M3Motion.easeSmoothOut,
       );
+      if (!_useWeb) unawaited(_alignLibrary());
       unawaited(_syncEngine?.syncNow().catchError((_) {}));
     } else {
       _screenTransitionController
@@ -7765,6 +7890,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       duration: const Duration(milliseconds: 250),
       curve: _M3Motion.easeSmoothOut,
     );
+    if (!_useWeb) unawaited(_alignLibrary());
     unawaited(_syncEngine?.syncNow().catchError((_) {}));
   }
 
@@ -7824,7 +7950,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final double deckSidePad =
         (_useWeb && MediaQuery.sizeOf(context).width >= 1000.0) ? 20.0 : 18.0;
     final completedCount = _progressMap.values
-        .where((r) => r.isCompleted || (!_useWeb && r.progressPct >= 95))
+        .where((r) => r.isCompleted)
         .length;
 
     final filteredLessons = _filteredLessonsFor(_libraryFilter);
@@ -8106,26 +8232,28 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final lessonId = lesson?.lessonId ?? summary!.lessonId;
     final lessonNum = lesson?.lessonNumber ?? summary!.lessonNumber;
     final lessonTitle = lesson?.title ?? summary!.title;
-    final trackLabel = _useWeb ? 'PODCAST' : _currentTrack == 'dg' ? 'DIALOGUE' : 'PODCAST';
+    final showSavedPodcast = _currentTrack == 'dg' && (_useWeb || !_isPlaying);
+    final trackLabel = _currentTrack == 'dg' && !showSavedPodcast ? 'DIALOGUE' : 'PODCAST';
 
     final currentRec = _progressMap[lessonId];
     final int currentPct = currentRec?.progressPct ?? 0;
-    final bool isCurrentDone =
-        (currentRec?.isCompleted ?? false) || (!_useWeb && currentPct >= 95);
+    final bool isCurrentDone = currentRec?.isCompleted ?? false;
     final bool hasCurrentStarted =
         (currentRec?.hasStarted ?? false) || isCurrentDone || currentPct > 0;
 
-    final cardPosition = _useWeb ? (_currentTrack == 'pb' ? _currentPositionSec : currentRec?.pbPosSec ?? 0.0) : _currentPositionSec;
-    final cardDuration = _useWeb && _currentTrack != 'pb' ? currentRec?.pbDurSec ?? 0.0 : _durationSec;
+    final cardPosition = showSavedPodcast ? currentRec?.pbPosSec ?? 0.0
+        : (_idleLibrary && _resume.pendingMs != null
+            ? _resume.pendingMs! / 1000 : _currentPositionSec);
+    final cardDuration = showSavedPodcast ? currentRec?.pbDurSec ?? 0.0 : _durationSec;
 
     final double liveProgress = _useWeb ? (cardDuration > 0 ? (cardPosition / cardDuration).clamp(0.0,1.0) : 0.0) : (isCurrentDone && currentPct >= 95 && !_isPlaying)
         ? 1.0
-        : ((_durationSec > 1.0)
-            ? (_currentPositionSec / _durationSec).clamp(0.0, 1.0)
+        : ((cardDuration > 1.0)
+            ? (cardPosition / cardDuration).clamp(0.0, 1.0)
             : (currentPct / 100.0).clamp(0.0, 1.0));
     final pbSegments = lesson?.pbSegments ?? <TranscriptSegment>[];
     final pbIndex = _findSegmentIndexForSec(pbSegments, cardPosition);
-    final liveSentence = _useWeb && _currentTrack != 'pb' && pbSegments.isNotEmpty
+    final liveSentence = (showSavedPodcast || (_idleLibrary && _resume.pendingMs != null)) && pbSegments.isNotEmpty
         ? '"${pbSegments[pbIndex.clamp(0,pbSegments.length-1)].text.trim()}"'
         : _currentLiveSentenceText;
 
@@ -8314,7 +8442,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // and `hasStarted` ensures any opened/restarted uncompleted lesson at 0% shows `Resume 0%`
     // while completed lessons at 0% show `Replay 0%` (never reverting to `New`).
     final pct = rec?.progressPct ?? 0;
-    final isDone = (rec?.isCompleted ?? false) || (!_useWeb && pct >= 95);
+    final isDone = rec?.isCompleted ?? false;
     final hasStarted = (rec?.hasStarted ?? false) || isDone || pct > 0;
     final isCurrent = item.lessonId == _lastPlayedLessonId;
 
@@ -8674,7 +8802,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
         await _loadTrackAudio(
           tabKey,
-          autoPlay: true,
+          autoPlay: _isPlaying,
           initialSeekSec: savedSec,
           initialSegIndex: savedSegIdx,
         );
@@ -9551,6 +9679,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                               await _loadTrackAudio(
                                                 trackKey,
                                                 autoPlay: true,
+                                                explicitSeek: true,
                                                 initialSeekSec: seg.start,
                                                 initialSegIndex: segIdx,
                                               );
@@ -9716,10 +9845,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                               segs.isNotEmpty) {
                             _queueTranscriptScroll(targetIdx);
                           }
-                          await _globalPlayer.seek(
+                          await _seekFromUser(
                             Duration(milliseconds: (targetSec * 1000).round()),
                           );
-                          await _saveProgressSnapshot(forceDiskFlush: true);
                         },
                       ),
                     );

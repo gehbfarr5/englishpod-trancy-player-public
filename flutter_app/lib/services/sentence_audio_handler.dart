@@ -6,6 +6,9 @@ import 'package:just_audio/just_audio.dart';
 /// "Previous Sentence" and "Next Sentence" in the active EnglishPod transcript.
 class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer player;
+  Future<void> Function()? onPlay;
+  Future<void> Function()? onPause;
+  Future<void> Function(Duration)? onSeek;
   void Function()? onSkipToPreviousSentence;
   void Function()? onSkipToNextSentence;
   Uri? _defaultArtUri;
@@ -46,13 +49,14 @@ class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => player.play();
+  Future<void> play() => onPlay?.call() ?? player.play();
 
   @override
-  Future<void> pause() => player.pause();
+  Future<void> pause() => onPause?.call() ?? player.pause();
 
   @override
-  Future<void> seek(Duration position) => player.seek(position);
+  Future<void> seek(Duration position) =>
+      onSeek?.call(position) ?? player.seek(position);
 
   @override
   Future<void> stop() => player.stop();
