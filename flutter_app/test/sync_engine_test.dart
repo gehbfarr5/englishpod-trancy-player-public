@@ -200,11 +200,7 @@ class FakeSyncApiClient implements SyncApiClient {
   }
 }
 
-Future<SyncEngine> _linkedMobile(
-  Future<http.Response> Function(http.Request) respond, {
-  required Future<void> Function(List<SyncLessonDelta>, SyncLastOpened?) apply,
-}) async {
-  const base = 'https://sync.example.test/api/sync/v1';
+Future<InMemorySyncKeyValueStore> _linkedStore() async {
   final kv = InMemorySyncKeyValueStore();
   final state = SyncStateSnapshot(
     groupId: 'group',
@@ -215,6 +211,15 @@ Future<SyncEngine> _linkedMobile(
     trackBaseSeq: {'0014:pb': 5},
   );
   await kv.write(kSyncStorageKey, jsonEncode(state.toJson()));
+  return kv;
+}
+
+Future<SyncEngine> _linkedMobile(
+  Future<http.Response> Function(http.Request) respond, {
+  required Future<void> Function(List<SyncLessonDelta>, SyncLastOpened?) apply,
+}) async {
+  const base = 'https://sync.example.test/api/sync/v1';
+  final kv = await _linkedStore();
   final engine = SyncEngine(
     apiClient: HttpSyncApiClient(baseUrl: base, client: MockClient(respond)),
     kvStore: kv,
@@ -246,6 +251,53 @@ void _seek(SyncEngine engine, int ms, {String track = 'pb'}) {
 }
 
 void main() {
+  testWidgets('paused seeks upload only the last position after two seconds',
+      (tester) async {
+    final api = FakeSyncApiClient()..serverSeq = 5;
+    final engine = SyncEngine(
+      apiClient: api,
+      kvStore: await _linkedStore(),
+      bridge: NativeProgressSyncBridge(
+        onExportSnapshot: (_) => {},
+        onExportLastOpened: () => null,
+        onCurrentActivePlayback: () => null,
+        onApplyRemote: (_, __) async {},
+      ),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'ios',
+      defaultDeviceName: 'iPhone',
+      clock: tester.binding.clock.now,
+    );
+    addTearDown(engine.dispose);
+    await engine.initialize();
+
+    _seek(engine, 114000);
+    await tester.pump(const Duration(seconds: 1));
+    _seek(engine, 32000);
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(api.pushCalls, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(api.pushedPayloads.single.single.pb?.positionMs, 32000);
+    expect(engine.pendingCount, 0);
+
+    _seek(engine, 67000);
+    await tester.pump(const Duration(seconds: 2));
+    expect(api.pushCalls, 2);
+    expect(api.pushedPayloads.last.single.pb?.positionMs, 67000);
+    expect(engine.pendingCount, 0);
+
+    engine.recordLocalCommit(
+      lessonId: '0014',
+      track: 'pb',
+      positionMs: 38000,
+      trigger: SyncCommitTrigger.pause,
+    );
+    await tester.pump();
+    expect(api.pushCalls, 3);
+    expect(api.pushedPayloads.last.single.pb?.positionMs, 38000);
+    expect(engine.pendingCount, 0);
+  });
+
   test(
       'sync acknowledgement preserves a newer rewind and anchor in the same millisecond',
       () async {
