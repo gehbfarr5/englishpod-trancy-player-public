@@ -4426,15 +4426,14 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   ItemScrollController _itemScrollController = ItemScrollController();
   ItemPositionsListener _itemPositionsListener =
       ItemPositionsListener.create();
-  final ScrollController _libraryScrollController =
-      ScrollController(keepScrollOffset: false);
+  final _libraryControllers = {
+    for (final filter in ['all', 'in_progress', 'completed'])
+      filter: ScrollController(),
+  };
+  ScrollController get _libraryScrollController =>
+      _libraryControllers[_libraryFilter]!;
   double _lastLibraryViewportHeight = 520.0;
   int _lastLibraryColumns = 1;
-  final Map<String, double> _filterScrollOffsets = {
-    'all': 0.0,
-    'in_progress': 0.0,
-    'completed': 0.0,
-  };
   final ScrollController _vocabScrollController = ScrollController();
 
   // Two main screens: 'library' (Screen 1) and 'player' (Screen 2)
@@ -4445,8 +4444,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   // Drives both full-screen interactive right-swipe pop and button push/pop transitions
   // while keeping both screens permanently mounted in the Stack (zero unmount/remount flash!).
   late final AnimationController _screenTransitionController;
-  // Explicit filter pill transition controller (only runs when user taps a filter chip)
-  late final AnimationController _filterSwitchController;
   bool _isInteractivePopActive = false;
   bool _pointerInSliderZone = false;
 
@@ -4457,8 +4454,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   // Directional slide state for P8 Page Slide transitions (+1 = forward/right, -1 = backward/left)
   int _tabSlideDirection = 1;
-  int _filterSlideDirection = 1;
-  double _filterEntryOffset = 0;
 
   // P21 Accordion state (`transitions.dev/detail.html?t=accordion`)
   final Set<String> _expandedVocabWords = {};
@@ -5344,11 +5339,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 280),
       value: 0.0,
-    );
-    _filterSwitchController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 370),
-      value: 1.0,
     );
     if (!_useWeb) {
       _audioHandler.onPlay = _systemPlay;
@@ -6264,12 +6254,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       final saved = loadedProgress[targetId];
       _currentPositionSec = saved?.pbPosSec ?? 0;
       _durationSec = saved?.cachedDurationFor('pb', _currentPositionSec) ?? 0;
-      final initialOffset = _computeCenteredLibraryOffset(
-        targetLessonId: targetId,
-        filterKey: _libraryFilter,
-        viewportHeight: _lastLibraryViewportHeight,
-      );
-      _filterScrollOffsets[_libraryFilter] = initialOffset;
     });
 
     _startingSync = _initSyncEngine(prefs: prefs);
@@ -7548,7 +7532,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       ).catchError((_) {}),
     );
     _screenTransitionController.dispose();
-    _filterSwitchController.dispose();
     _themeRevealController.dispose();
     _splashAnimationController.dispose();
     _themeSnapshot?.dispose();
@@ -7556,7 +7539,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _returnCountdownTimer?.cancel();
     _itemPositionsListener.itemPositions
         .removeListener(_onTranscriptPositionsChanged);
-    _libraryScrollController.dispose();
+    for (final controller in _libraryControllers.values) {
+      controller.dispose();
+    }
     _vocabScrollController.dispose();
     _posSub?.cancel();
     _audioPulse.dispose();
@@ -7779,25 +7764,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// - Index 0 (`COURSE LIST` header): `24.0` px
   /// - Each Course Card item: `88.0` px stride (`79.0` px card height + `9.0` px bottom margin)
   /// - Bottom padding: `28.0 + bottomInset` px
-  double _computeMaxLibraryOffset({
-    required String filterKey,
-    required double viewportHeight,
-  }) {
-    final filtered = _filteredLessonsFor(filterKey);
-    if (filtered.isEmpty) return 0.0;
-    const double topPad = 14.0;
-    const double headerH = 24.0;
-    const double cardStride = 88.0;
-    final int cols = math.max(1, _lastLibraryColumns);
-    final int rowCount = (filtered.length + cols - 1) ~/ cols;
-    final double bottomInset =
-        mounted ? MediaQuery.paddingOf(context).bottom : 0.0;
-    final double bottomPad = 28.0 + bottomInset;
-    final double totalContentHeight =
-        topPad + headerH + (rowCount * cardStride) + bottomPad;
-    return (totalContentHeight - viewportHeight).clamp(0.0, double.infinity);
-  }
-
   double _computeCenteredLibraryOffset({
     required String targetLessonId,
     required String filterKey,
@@ -7977,7 +7943,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       viewportHeight: viewportH,
     );
     final targetOffset = rawOffset.clamp(0.0, pos.maxScrollExtent);
-    _filterScrollOffsets[_libraryFilter] = targetOffset;
 
     if ((pos.pixels - targetOffset).abs() <= 0.5) return;
 
@@ -8105,7 +8070,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
           if (_useWeb && _web?.saved == false) _webStatus(p),
 
-          // 2. Recessed Scrollable Course List Well (with explicit P8 Directional Filter Transition)
+          // Only this viewport moves when filtering. The deck stays mounted.
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -8119,28 +8084,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                     (_useWeb && constraints.maxWidth >= 1000.0) ? 20.0 : 16.0;
                 final int rowCount =
                     (filteredLessons.length + cols - 1) ~/ cols;
-                // Rows occupy [38 + row * 88, 38 + (row + 1) * 88).
-                // Pin the entry window to the restored offset, never the live
-                // scroll offset. A fling cannot start a new wave of animations.
-                final first =
-                    math.max(0, ((_filterEntryOffset - 38) / 88).floor());
-                final end =
-                    ((_filterEntryOffset + constraints.maxHeight - 38) / 88)
-                        .ceil();
-                Widget card(int index) {
-                  final row = index ~/ cols;
-                  final visible = row >= first && row < end;
-                  return LibraryReveal(
-                    animation: visible && _filterSwitchController.isAnimating
-                        ? _filterSwitchController
-                        : kAlwaysCompleteAnimation,
-                    order: visible ? index - first * cols : 0,
-                    direction: _filterSlideDirection,
-                    child: _buildCourseCard(filteredLessons[index], p),
-                  );
-                }
+                Widget card(int index) =>
+                    _buildCourseCard(filteredLessons[index], p);
 
-                return RawScrollbar(
+                final list = RawScrollbar(
                   controller: _libraryScrollController,
                   thumbColor: p.scrollbarThumb,
                   radius: const Radius.circular(9999),
@@ -8148,67 +8095,67 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                   padding: const EdgeInsets.only(right: 2),
                   child: filteredLessons.isEmpty
                       ? Center(
-                          child: LibraryReveal(
-                            key: ValueKey('empty_$_libraryFilter'),
-                            animation: _filterSwitchController,
-                            empty: true,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                    _libraryFilter == 'completed'
-                                        ? Icons.task_alt_rounded
-                                        : Icons.headphones_rounded,
-                                    color: p.accent,
-                                    size: 34),
-                                const SizedBox(height: 12),
-                                Text('No lessons in this filter yet.',
-                                    style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: p.textPassed)),
-                                TextButton(
-                                  onPressed: () => _selectFilter('all'),
-                                  child: Text('Browse all lessons',
-                                      style: TextStyle(color: p.accent)),
-                                ),
-                              ],
-                            ),
+                          key: ValueKey('empty_$_libraryFilter'),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                  _libraryFilter == 'completed'
+                                      ? Icons.task_alt_rounded
+                                      : Icons.headphones_rounded,
+                                  color: p.accent,
+                                  size: 34),
+                              const SizedBox(height: 12),
+                              Text('No lessons in this filter yet.',
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textPassed)),
+                              TextButton(
+                                onPressed: () => _selectFilter('all'),
+                                child: Text('Browse all lessons',
+                                    style: TextStyle(color: p.accent)),
+                              ),
+                            ],
                           ),
                         )
-                      : NotificationListener<ScrollNotification>(
-                          onNotification: (notification) {
-                            if (notification.metrics.axis == Axis.vertical) {
-                              _filterScrollOffsets[_libraryFilter] =
-                                  notification.metrics.pixels
-                                      .clamp(0.0, double.infinity);
-                            }
-                            return false;
-                          },
-                          child: ListView.builder(
-                            key: const ValueKey<String>('course_list_view'),
-                            controller: _libraryScrollController,
-                            padding: EdgeInsets.fromLTRB(
-                              listSidePad,
-                              14,
-                              listSidePad,
-                              28 + MediaQuery.paddingOf(context).bottom,
-                            ),
-                            addAutomaticKeepAlives: false,
-                            itemCount: rowCount + 1,
-                            itemBuilder: (context, index) {
-                              if (index == 0) {
-                                return SizedBox(
-                                  height: 24.0,
-                                  child: Padding(
-                                    padding:
-                                        const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          'COURSE LIST',
+                      : ListView.builder(
+                          key: const ValueKey<String>('course_list_view'),
+                          controller: _libraryScrollController,
+                          padding: EdgeInsets.fromLTRB(
+                            listSidePad,
+                            14,
+                            listSidePad,
+                            28 + MediaQuery.paddingOf(context).bottom,
+                          ),
+                          addAutomaticKeepAlives: false,
+                          itemCount: rowCount + 1,
+                          itemBuilder: (context, index) {
+                            if (index == 0) {
+                              return SizedBox(
+                                height: 24.0,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'COURSE LIST',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.8,
+                                          color: p.textPassed,
+                                        ),
+                                      ),
+                                      Flexible(
+                                        child: Text(
+                                          'SCROLL TO BROWSE ↓',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.end,
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w800,
@@ -8216,47 +8163,40 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                             color: p.textPassed,
                                           ),
                                         ),
-                                        Flexible(
-                                          child: Text(
-                                            'SCROLL TO BROWSE ↓',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            textAlign: TextAlign.end,
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: 0.8,
-                                              color: p.textPassed,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                );
-                              }
-                              if (cols == 1) {
-                                return card(index - 1);
-                              }
-                              final int firstIdx = (index - 1) * 2;
-                              final int secondIdx = firstIdx + 1;
-                              return Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: card(firstIdx),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: secondIdx < filteredLessons.length
-                                        ? card(secondIdx)
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ],
+                                ),
                               );
-                            },
-                          ),
+                            }
+                            if (cols == 1) {
+                              return card(index - 1);
+                            }
+                            final int firstIdx = (index - 1) * 2;
+                            final int secondIdx = firstIdx + 1;
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: card(firstIdx),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: secondIdx < filteredLessons.length
+                                      ? card(secondIdx)
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            );
+                          },
                         ),
+                );
+                return LibraryFilterTransition(
+                  index: _filterIndexFor(_libraryFilter),
+                  enabled: _activeScreen == 'library' &&
+                      !MediaQuery.disableAnimationsOf(context),
+                  empty: filteredLessons.isEmpty,
+                  child: list,
                 );
               },
             ),
@@ -8373,47 +8313,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _centerActiveLessonInLibrary(animate: true);
       return;
     }
-    if (_libraryScrollController.hasClients &&
-        _libraryScrollController.positions.length == 1) {
-      _filterScrollOffsets[_libraryFilter] =
-          _libraryScrollController.position.pixels;
+    // Finish a fling at the visible position before PageStorage saves it.
+    // Never jump the old list to the *new* filter's offset during its exit.
+    final scroll = _libraryScrollController;
+    if (scroll.hasClients && scroll.position.isScrollingNotifier.value) {
+      scroll.jumpTo(scroll.offset);
     }
-    final oldIdx = _filterIndexFor(_libraryFilter);
-    final newIdx = _filterIndexFor(filter);
-    final maxOffset = _computeMaxLibraryOffset(
-      filterKey: filter,
-      viewportHeight: _lastLibraryViewportHeight,
-    );
-    final savedOffset =
-        (_filterScrollOffsets[filter] ?? 0.0).clamp(0.0, maxOffset);
-    _filterScrollOffsets[filter] = savedOffset;
-    setState(() {
-      _filterEntryOffset = savedOffset;
-      _filterSlideDirection = newIdx >= oldIdx ? 1 : -1;
-      _libraryFilter = filter;
-    });
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _filterSwitchController.value = 1;
-    } else {
-      _filterSwitchController.forward(from: 0.0);
-    }
-    if (_libraryScrollController.hasClients &&
-        _libraryScrollController.positions.length == 1) {
-      _libraryScrollController.jumpTo(savedOffset);
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _libraryFilter != filter) return;
-      if (_libraryScrollController.hasClients &&
-          _libraryScrollController.positions.length == 1) {
-        final clamped = savedOffset.clamp(
-          0.0,
-          _libraryScrollController.position.maxScrollExtent,
-        );
-        if ((_libraryScrollController.position.pixels - clamped).abs() > 0.5) {
-          _libraryScrollController.jumpTo(clamped);
-        }
-      }
-    });
+    setState(() => _libraryFilter = filter);
   }
 
   /// P16 — Sliding Active Pill Indicator (`transitions.dev`) for Course Library Filter Bar

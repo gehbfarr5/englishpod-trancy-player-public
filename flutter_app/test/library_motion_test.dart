@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'tesla_contract_test.dart' show make;
 
-Future<void> library(WidgetTester tester, {bool reduced = false}) async {
+Future<void> library(WidgetTester tester,
+    {bool reduced = false, bool populated = false}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(tester.view.resetPhysicalSize);
@@ -18,6 +19,15 @@ Future<void> library(WidgetTester tester, {bool reduced = false}) async {
               'lesson_id': (i + 1).toString().padLeft(4, '0'),
               'title': 'Lesson ${i + 1}',
             }));
+  if (populated) {
+    for (var i = 1; i <= 80; i++) {
+      final row = player.record(i.toString().padLeft(4, '0'));
+      row.completed = i.isEven;
+      row.tracks['pb']!
+        ..position = 10
+        ..duration = 100;
+    }
+  }
   await tester.pumpWidget(MaterialApp(
       home: MediaQuery(
     data:
@@ -34,42 +44,154 @@ Future<void> library(WidgetTester tester, {bool reduced = false}) async {
 void main() {
   final list = find.byKey(const ValueKey('course_list_view'));
   final card = find.byKey(const ValueKey('course_card_0001'));
-  final reveals = find.byType(LibraryReveal);
 
-  testWidgets('empty filter leads back to staggered visible rows only',
+  Finder layer(int index) =>
+      find.byKey(PageStorageKey('library-filter-$index'));
+  double opacity(WidgetTester tester, int index) => tester
+      .widget<Opacity>(find
+          .descendant(of: layer(index), matching: find.byType(Opacity))
+          .first)
+      .opacity;
+  Offset shift(WidgetTester tester, int index) {
+    final vector = tester
+        .widget<Transform>(find
+            .descendant(of: layer(index), matching: find.byType(Transform))
+            .first)
+        .transform
+        .getTranslation();
+    return Offset(vector.x, vector.y);
+  }
+
+  testWidgets('B moves only the viewport along the filter axis over 260 ms',
+      (t) async {
+    await library(t, populated: true);
+    final title = find.text('EnglishPod').first;
+    final top = t.getRect(title);
+    await t.tap(find.text('In Progress'));
+    await t.pump();
+    expect(find.byType(LibraryFilterTransition), findsOneWidget);
+    expect(shift(t, 1), const Offset(28, 0));
+    expect(opacity(t, 1), 0);
+    expect(shift(t, 0), Offset.zero);
+    expect(t.widget<IgnorePointer>(layer(0)).ignoring, isTrue);
+    await t.pump(const Duration(milliseconds: 55));
+    expect(shift(t, 0).dx, closeTo(-11, .15));
+    expect(shift(t, 0).dy, 0);
+    expect(opacity(t, 0), closeTo(.5, .01));
+    expect(opacity(t, 1), 0);
+    await t.pump(const Duration(milliseconds: 24));
+    expect(opacity(t, 1), inExclusiveRange(0, 1));
+    expect(shift(t, 1).dx, inExclusiveRange(0, 28));
+    expect(shift(t, 1).dy, 0);
+    expect(t.getRect(title), top);
+    final visibleList = t.widget(find.descendant(of: layer(1), matching: list));
+    await t.pump(const Duration(milliseconds: 32));
+    expect(layer(0), findsNothing);
+    expect(t.widget(list), same(visibleList));
+    await t.pump(const Duration(milliseconds: 149));
+    expect(shift(t, 1), Offset.zero);
+    expect(opacity(t, 1), 1);
+    expect(t.getRect(title), top);
+    await t.tap(find.text('All (80)'));
+    await t.pump();
+    expect(shift(t, 0), const Offset(-28, 0));
+    await t.pump(const Duration(milliseconds: 55));
+    expect(shift(t, 1).dx, closeTo(11, .15));
+    await t.pumpAndSettle();
+    expect(t.binding.transientCallbackCount, 0);
+  });
+
+  testWidgets('interrupted layers continue from their painted positions',
+      (t) async {
+    await library(t, populated: true);
+    for (final target in ['Completed', 'All (80)']) {
+      await t.tap(find.text('In Progress'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 86));
+      final x = shift(t, 1);
+      final alpha = opacity(t, 1);
+      final oldX = shift(t, 0);
+      final oldAlpha = opacity(t, 0);
+      await t.tap(find.text(target));
+      await t.pump();
+      expect(shift(t, 1), x);
+      expect(opacity(t, 1), closeTo(alpha, .001));
+      if (target == 'All (80)') {
+        expect(shift(t, 0), oldX);
+        expect(opacity(t, 0), closeTo(oldAlpha, .001));
+      }
+      await t.pumpAndSettle();
+      await t.tap(find.text('All (80)'));
+      await t.pumpAndSettle();
+    }
+    expect(t.binding.transientCallbackCount, 0);
+  });
+
+  testWidgets('empty filter restores the scrolled viewport on the first frame',
       (t) async {
     await library(t);
+    final scroll = t.widget<ListView>(list).controller!;
+    scroll.jumpTo(88 * 25);
+    await t.pump();
     await t.tap(find.text('Completed'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 75));
     expect(find.byIcon(Icons.task_alt_rounded), findsOneWidget);
-    expect(t.widget<LibraryReveal>(reveals).animation.value,
-        inExclusiveRange(0, 1));
+    expect(opacity(t, 2), inExclusiveRange(0, 1));
     await t.pumpAndSettle();
+    expect(scroll.hasClients, isFalse);
     await t.tap(find.text('Browse all lessons'));
     await t.pump();
-    await t.pump(const Duration(milliseconds: 70));
-    double opacity(int i) => t
-        .widget<Opacity>(find
-            .descendant(of: reveals.at(i), matching: find.byType(Opacity))
-            .first)
-        .opacity;
-    expect(opacity(0), greaterThan(opacity(2)));
-    final scroll = t.widget<ListView>(list).controller!;
-    scroll.jumpTo(88 * 25);
-    await t.pump();
-    expect(opacity(0), 1);
-    await t.pumpAndSettle();
-    await t.tap(find.text('Completed'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('All (80)'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 64));
     expect(scroll.offset, closeTo(88 * 25, .1));
-    expect(opacity(0), greaterThan(opacity(2)));
+    expect(shift(t, 0).dx, -28);
     await t.pumpAndSettle();
+    expect(scroll.offset, closeTo(88 * 25, .1));
+    expect(find.byType(ListView), findsOneWidget);
+    expect(t.binding.transientCallbackCount, 0);
   });
 
+  testWidgets('filters retain independent offsets and coalesce rapid reversals',
+      (t) async {
+    await library(t, populated: true);
+    final labels = ['All (80)', 'In Progress', 'Completed'];
+    final offsets = [1635.0, 419.0, 690.0];
+    for (final i in [0, 1, 2]) {
+      if (i != 0) {
+        await t.tap(find.text(labels[i]));
+        await t.pumpAndSettle();
+      }
+      final scroll = t.widget<ListView>(list).controller!;
+      scroll.jumpTo(offsets[i]);
+      await t.pump();
+      expect(scroll.offset, closeTo(offsets[i], .1));
+    }
+    for (final i in [0, 1, 2]) {
+      await t.tap(find.text(labels[i]));
+      await t.pump();
+      await t.pumpAndSettle();
+      expect(
+          t.widget<ListView>(list).controller!.offset, closeTo(offsets[i], .1));
+    }
+    for (final ms in [25, 80, 130]) {
+      for (final i in [1, 2, 1, 0, 2, 0]) {
+        await t.tap(find.text(labels[i]));
+        await t.pump();
+        await t.pump(Duration(milliseconds: ms));
+        expect(list.evaluate().length, lessThanOrEqualTo(2));
+        expect(t.takeException(), isNull);
+      }
+    }
+    await t.pumpAndSettle();
+    expect(list, findsOneWidget);
+    expect(
+        t.widget<ListView>(list).controller!.offset, closeTo(offsets[0], .1));
+    await t.tap(find.text('All (80)'));
+    await t.pump();
+    expect(shift(t, 0), Offset.zero);
+    await t.pumpAndSettle();
+    expect(t.widget<ListView>(list).controller!.offset, 0);
+    expect(t.binding.transientCallbackCount, 0);
+  });
   testWidgets('drag leaves no hold work; a genuine hold still retracts',
       (t) async {
     await library(t);
@@ -120,11 +242,14 @@ void main() {
     expect(card, findsOneWidget);
   });
 
-  testWidgets('reduced motion skips filter waves', (t) async {
+  testWidgets('reduced motion skips both layers and leaves one active list',
+      (t) async {
     await library(t, reduced: true);
     await t.tap(find.text('Completed'));
     await t.pump();
-    expect(t.widget<LibraryReveal>(reveals).animation.value, 1);
+    expect(opacity(t, 2), 1);
+    expect(shift(t, 2), Offset.zero);
+    expect(layer(0), findsNothing);
     await t.pumpAndSettle();
   });
 }
