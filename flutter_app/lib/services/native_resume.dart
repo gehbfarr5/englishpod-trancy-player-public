@@ -1,5 +1,17 @@
 import 'dart:async';
 
+/// Use exact seconds when the current Podcast clock is available. A Dialogue
+/// clock must never be passed in place of the saved Podcast percentage.
+int libraryPodcastPercent({
+  required int savedPercent,
+  required double? liveSeconds,
+  required double durationSeconds,
+}) {
+  if (liveSeconds == null || durationSeconds <= 1) return savedPercent;
+  if (liveSeconds < 3) return 0;
+  return (liveSeconds / durationSeconds * 100).floor().clamp(0, 100);
+}
+
 /// Coordinates one loaded audio source. Accepted checkpoints are persisted in
 /// the lesson map immediately; only repositioning the live decoder is deferred.
 class NativeResume {

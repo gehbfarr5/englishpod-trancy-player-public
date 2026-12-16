@@ -3812,9 +3812,11 @@ LessonProgressRecord mergeRemoteLesson(
       ? pb!.durationMs! / 1000
       : (pbDuration ?? previous.pbDurSec);
   final completed = previous.isCompleted || delta.lessonCompleted;
-  final pct = pb != null && duration > 1
-      ? (pbSec < 3 ? 0 : (pbSec * 100 / duration).floor().clamp(0, 100))
-      : (completed && duration <= 1 ? 100 : previous.progressPct);
+  final pct = libraryPodcastPercent(
+    savedPercent: completed && duration <= 1 ? 100 : previous.progressPct,
+    liveSeconds: pb == null ? null : pbSec,
+    durationSeconds: duration,
+  );
   return previous.copyWith(
     isCompleted: completed,
     hasStarted: previous.hasStarted || completed || pbSec > .5 || dgSec > .5,
@@ -5578,7 +5580,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     try{
       if(_syncEngine==null)await _initSyncEngine(webPlayer:_web);
       if(!mounted||_syncEngine==null)return;
-      final completedCount=_progressMap.values.where((r)=>r.isCompleted||(!_useWeb&&r.progressPct>=95)).length;
+      final completedCount = _progressMap.values.where((r) => r.isCompleted).length;
       final totalCount=_lessons.length;
       var canScan = false;
       if (!syncIsWeb && _syncEngine!.platform != 'web') {
@@ -8217,6 +8219,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     );
   }
 
+  int _libraryPercent(String lessonId) {
+    // The saved remote position can change while the local session is still
+    // playing. Keep both library surfaces on the same clock until it pauses.
+    final live = !_useWeb && _isPlaying && _currentTrack == 'pb' &&
+        _currentLesson?.lessonId == lessonId && !_isAudioLoading;
+    return libraryPodcastPercent(
+      savedPercent: _progressMap[lessonId]?.progressPct ?? 0,
+      liveSeconds: live ? _currentPositionSec : null,
+      durationSeconds: _durationSec,
+    );
+  }
+
   Widget _buildPinnedTopLiveCard(AppPalette p) {
     final lesson = _currentLesson;
     LessonSummary? summary;
@@ -8236,14 +8250,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final trackLabel = _currentTrack == 'dg' && !showSavedPodcast ? 'DIALOGUE' : 'PODCAST';
 
     final currentRec = _progressMap[lessonId];
-    final int currentPct = currentRec?.progressPct ?? 0;
+    final int currentPct = _libraryPercent(lessonId);
     final bool isCurrentDone = currentRec?.isCompleted ?? false;
     final bool hasCurrentStarted =
         (currentRec?.hasStarted ?? false) || isCurrentDone || currentPct > 0;
 
+    final showPending = !_useWeb && !_isPlaying && _activeScreen == 'library' &&
+        _resume.pendingMs != null && !_userSeeking;
     final cardPosition = showSavedPodcast ? currentRec?.pbPosSec ?? 0.0
-        : (_idleLibrary && _resume.pendingMs != null
-            ? _resume.pendingMs! / 1000 : _currentPositionSec);
+        : (showPending ? _resume.pendingMs! / 1000 : _currentPositionSec);
     final cardDuration = showSavedPodcast ? currentRec?.pbDurSec ?? 0.0 : _durationSec;
 
     final double liveProgress = _useWeb ? (cardDuration > 0 ? (cardPosition / cardDuration).clamp(0.0,1.0) : 0.0) : (isCurrentDone && currentPct >= 95 && !_isPlaying)
@@ -8253,7 +8268,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             : (currentPct / 100.0).clamp(0.0, 1.0));
     final pbSegments = lesson?.pbSegments ?? <TranscriptSegment>[];
     final pbIndex = _findSegmentIndexForSec(pbSegments, cardPosition);
-    final liveSentence = (showSavedPodcast || (_idleLibrary && _resume.pendingMs != null)) && pbSegments.isNotEmpty
+    final liveSentence = (showSavedPodcast || showPending) && pbSegments.isNotEmpty
         ? '"${pbSegments[pbIndex.clamp(0,pbSegments.length-1)].text.trim()}"'
         : _currentLiveSentenceText;
 
@@ -8441,7 +8456,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // while `isDone` reflects permanent lesson completion (`isCompleted`),
     // and `hasStarted` ensures any opened/restarted uncompleted lesson at 0% shows `Resume 0%`
     // while completed lessons at 0% show `Replay 0%` (never reverting to `New`).
-    final pct = rec?.progressPct ?? 0;
+    final pct = _libraryPercent(item.lessonId);
     final isDone = rec?.isCompleted ?? false;
     final hasStarted = (rec?.hasStarted ?? false) || isDone || pct > 0;
     final isCurrent = item.lessonId == _lastPlayedLessonId;

@@ -23,6 +23,34 @@ void main() {
         dg: dg == null ? null : point(dg),
       );
 
+  test('a remote change cannot flash over the active Podcast row', () {
+    final newer = mergeRemoteLesson(before, delta(pb: 114000));
+    expect(newer.progressPct, 11);
+    int visible(double? live) => libraryPodcastPercent(
+          savedPercent: newer.progressPct,
+          liveSeconds: live,
+          durationSeconds: 954,
+        );
+    expect(visible(33.672), 3);
+    expect(visible(null), 11);
+    expect(newer.pbPosSec, 114);
+  });
+
+  test('a remote rewind stays pending while the local audio runs ahead', () {
+    expect(
+        libraryPodcastPercent(
+            savedPercent: 3, liveSeconds: 114.2, durationSeconds: 954),
+        11);
+    expect(
+        libraryPodcastPercent(
+            savedPercent: 3, liveSeconds: null, durationSeconds: 954),
+        3);
+    expect(
+        libraryPodcastPercent(
+            savedPercent: 3, liveSeconds: 114.2, durationSeconds: 0),
+        3);
+  });
+
   test('scrubbing into the last 5% does not complete or discard a checkpoint',
       () {
     final saved = nextLessonProgressSnapshot(
