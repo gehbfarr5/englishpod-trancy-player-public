@@ -62,6 +62,42 @@ void main() {
     return Offset(vector.x, vector.y);
   }
 
+  testWidgets(
+      'returning to a deep offset only builds nearby rows and leaves '
+      'the rest of the player untouched', (t) async {
+    await library(t, populated: true);
+    final top = find.byKey(const ValueKey('screen_library'));
+    final librarySurface = t.widget(top);
+    final controller = t.widget<ListView>(list).controller!;
+    controller.jumpTo(88 * 65.0);
+    await t.pumpAndSettle();
+    final visible = find.byKey(const ValueKey('course_card_0067'));
+    final before = t.getRect(visible);
+    await t.tap(find.text('Completed'));
+    await t.pumpAndSettle();
+    final built = <Key>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      final key = element.widget.key;
+      if (!builtOnce &&
+          key is ValueKey<String> &&
+          key.value.startsWith('course_card_')) {
+        built.add(key);
+      }
+    };
+    try {
+      await t.tap(find.text('All (80)'));
+      await t.pumpAndSettle();
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(t.getRect(visible), before);
+    expect(built, contains(const ValueKey('course_card_0067')));
+    expect(built.length, lessThan(16));
+    expect(t.widget(top), same(librarySurface));
+    expect(t.binding.transientCallbackCount, 0);
+  });
+
   testWidgets('B moves only the viewport along the filter axis over 260 ms',
       (t) async {
     await library(t, populated: true);

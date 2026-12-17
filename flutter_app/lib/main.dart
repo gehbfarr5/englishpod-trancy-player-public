@@ -36,6 +36,7 @@ import 'widgets/motion/transcript_motion.dart';
 import 'widgets/motion/player_motion.dart';
 import 'widgets/motion/page_side_by_side.dart';
 import 'widgets/optical_capsule.dart';
+import 'widgets/sync/harmony_sheet_warmup.dart';
 import 'widgets/sync/sync_modal.dart';
 import 'widgets/sync/sync_progress_pill.dart';
 import 'widgets/sync/sync_theme.dart';
@@ -1804,6 +1805,9 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   }
 }
 
+const _libraryRowHeight = 88.0;
+const _libraryHeaderHeight = 24.0;
+
 /// Course List Card with Hold-to-Replay (Scheme A1 Refined):
 /// - Option 1: No press-down shrink (`scale = 1.0`) so normal taps open the Player screen crisply
 ///   and scrolling the list never causes card jitter.
@@ -2480,7 +2484,7 @@ class _HoldToReplayCourseCardState extends State<_HoldToReplayCourseCard>
     final Color fillerEdge = p.accent.withValues(alpha: 0.55);
 
     return SizedBox(
-      height: 88.0,
+      height: _libraryRowHeight,
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: _handlePointerDown,
@@ -4438,7 +4442,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   // Two main screens: 'library' (Screen 1) and 'player' (Screen 2)
   String _activeScreen = 'library';
-  String _libraryFilter = 'all'; // 'all', 'in_progress', 'completed'
+  final _selectedFilter = ValueNotifier<String>('all');
+  String get _libraryFilter => _selectedFilter.value;
 
   // Unified 2-Layer Navigation Controller (0.0 = Library Screen 1, 1.0 = Player Screen 2)
   // Drives both full-screen interactive right-swipe pop and button push/pop transitions
@@ -6304,9 +6309,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   void _syncLibraryScrollWhileHidden() {
     if (!mounted) return;
     if (_libraryFilter != 'all') {
-      setState(() {
-        _libraryFilter = 'all';
-      });
+      _selectedFilter.value = 'all';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _centerActiveLessonInLibrary(
@@ -7539,6 +7542,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _returnCountdownTimer?.cancel();
     _itemPositionsListener.itemPositions
         .removeListener(_onTranscriptPositionsChanged);
+    _selectedFilter.dispose();
     for (final controller in _libraryControllers.values) {
       controller.dispose();
     }
@@ -7775,8 +7779,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (idx < 0) return 0.0;
 
     const double topPad = 14.0;
-    const double headerH = 24.0;
-    const double cardStride = 88.0;
+    const double headerH = _libraryHeaderHeight;
+    const double cardStride = _libraryRowHeight;
     const double cardBodyH = 79.0;
     final int cols = math.max(1, _lastLibraryColumns);
     final int rowCount = (filtered.length + cols - 1) ~/ cols;
@@ -7969,111 +7973,113 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         .where((r) => r.isCompleted)
         .length;
 
-    final filteredLessons = _filteredLessonsFor(_libraryFilter);
-
-    return ColoredBox(
-      key: const ValueKey('screen_library'),
-      color: p.bgWell,
-      child: Column(
-        children: [
-          // 1. Edge-to-Edge Pinned Top Deck (Starts at y=0 behind Status Bar!)
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                deckSidePad, topInset + 10, deckSidePad, 14),
-            decoration: BoxDecoration(
-              color: p.deckBg,
-              gradient: RadialGradient(
-                center: const Alignment(0.0, -1.0),
-                radius: 1.35,
-                colors: p.deckGradientColors,
-                stops: const [0.0, 0.58, 1.0],
-              ),
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(26),
-              ),
-              border: Border(
-                bottom: BorderSide(color: p.deckBorder, width: 1.0),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: p.isDark
-                      ? const Color(0xAD000000)
-                      : const Color(0x1A141413),
-                  blurRadius: 28,
-                  offset: const Offset(0, 12),
-                ),
-              ],
+    final content = Column(
+      children: [
+        // 1. Edge-to-Edge Pinned Top Deck (Starts at y=0 behind Status Bar!)
+        Container(
+          padding: EdgeInsets.fromLTRB(
+              deckSidePad, topInset + 10, deckSidePad, 14),
+          decoration: BoxDecoration(
+            color: p.deckBg,
+            gradient: RadialGradient(
+              center: const Alignment(0.0, -1.0),
+              radius: 1.35,
+              colors: p.deckGradientColors,
+              stops: const [0.0, 0.58, 1.0],
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'EnglishPod',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.6,
-                              color: p.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Elementary · ${_lessons.length} Lessons',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: p.textPassed,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+            borderRadius: const BorderRadius.vertical(
+              bottom: Radius.circular(26),
+            ),
+            border: Border(
+              bottom: BorderSide(color: p.deckBorder, width: 1.0),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: p.isDark
+                    ? const Color(0xAD000000)
+                    : const Color(0x1A141413),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildThemeToggleButton(p),
-                        const SizedBox(width: 8),
-                        ValueListenableBuilder<SyncStatus>(
-                          valueListenable: _pillSyncStatus,
-                          builder: (context, status, _) => SyncProgressPill(
-                            key: _syncProgressPillKey,
-                            completedCount: completedCount,
-                            totalCount: _lessons.length,
-                            syncStatus: status,
-                            tokens: _syncTokensFor(p),
-                            onTap: () => unawaited(_openSyncModal(p)),
+                        Text(
+                          'EnglishPod',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Elementary · ${_lessons.length} Lessons',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: p.textPassed,
                           ),
                         ),
                       ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _buildPinnedTopLiveCard(p),
-                const SizedBox(height: 12),
-                _buildFilterPillsRow(p),
-              ],
-            ),
+                  ),
+                  const SizedBox(width: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildThemeToggleButton(p),
+                      const SizedBox(width: 8),
+                      ValueListenableBuilder<SyncStatus>(
+                        valueListenable: _pillSyncStatus,
+                        builder: (context, status, _) => SyncProgressPill(
+                          key: _syncProgressPillKey,
+                          completedCount: completedCount,
+                          totalCount: _lessons.length,
+                          syncStatus: status,
+                          tokens: _syncTokensFor(p),
+                          onTap: () => unawaited(_openSyncModal(p)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _buildPinnedTopLiveCard(p),
+              const SizedBox(height: 12),
+              ValueListenableBuilder<String>(
+                valueListenable: _selectedFilter,
+                builder: (context, filter, _) => _buildFilterPillsRow(p, filter),
+              ),
+            ],
           ),
+        ),
 
-          if (_useWeb && _web?.saved == false) _webStatus(p),
+        if (_useWeb && _web?.saved == false) _webStatus(p),
 
-          // Only this viewport moves when filtering. The deck stays mounted.
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
+        // Only this viewport moves when filtering. The deck stays mounted.
+        Expanded(
+          child: ValueListenableBuilder<String>(
+            valueListenable: _selectedFilter,
+            builder: (context, filter, _) {
+              final filteredLessons = _filteredLessonsFor(filter);
+              final scroll = _libraryControllers[filter]!;
+              return LayoutBuilder(builder: (context, constraints) {
                 if (constraints.maxHeight > 100) {
                   _lastLibraryViewportHeight = constraints.maxHeight;
                 }
@@ -8088,19 +8094,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                     _buildCourseCard(filteredLessons[index], p);
 
                 final list = RawScrollbar(
-                  controller: _libraryScrollController,
+                  controller: scroll,
                   thumbColor: p.scrollbarThumb,
                   radius: const Radius.circular(9999),
                   thickness: 4,
                   padding: const EdgeInsets.only(right: 2),
                   child: filteredLessons.isEmpty
                       ? Center(
-                          key: ValueKey('empty_$_libraryFilter'),
+                          key: ValueKey('empty_$filter'),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                  _libraryFilter == 'completed'
+                                  filter == 'completed'
                                       ? Icons.task_alt_rounded
                                       : Icons.headphones_rounded,
                                   color: p.accent,
@@ -8121,19 +8127,27 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         )
                       : ListView.builder(
                           key: const ValueKey<String>('course_list_view'),
-                          controller: _libraryScrollController,
+                          controller: scroll,
                           padding: EdgeInsets.fromLTRB(
                             listSidePad,
                             14,
                             listSidePad,
                             28 + MediaQuery.paddingOf(context).bottom,
                           ),
+                          // Jump directly to the stored viewport instead of
+                          // building and laying out every intervening lesson.
+                          itemExtentBuilder: (index, _) => index == 0
+                              ? _libraryHeaderHeight
+                              : _libraryRowHeight,
+                          scrollCacheExtent: isHarmonyHost
+                              ? const ScrollCacheExtent.pixels(_libraryRowHeight)
+                              : null,
                           addAutomaticKeepAlives: false,
                           itemCount: rowCount + 1,
                           itemBuilder: (context, index) {
                             if (index == 0) {
                               return SizedBox(
-                                height: 24.0,
+                                height: _libraryHeaderHeight,
                                 child: Padding(
                                   padding:
                                       const EdgeInsets.fromLTRB(4, 0, 4, 8),
@@ -8192,17 +8206,36 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         ),
                 );
                 return LibraryFilterTransition(
-                  index: _filterIndexFor(_libraryFilter),
+                  index: _filterIndexFor(filter),
                   enabled: _activeScreen == 'library' &&
                       !MediaQuery.disableAnimationsOf(context),
                   empty: filteredLessons.isEmpty,
                   child: list,
                 );
-              },
-            ),
+              });
+            },
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+    return ColoredBox(
+      key: const ValueKey('screen_library'),
+      color: p.bgWell,
+      child: isHarmonyHost
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  width: 104,
+                  height: 64,
+                  child: HarmonySheetWarmup(background: p.bgWell),
+                ),
+                content,
+              ],
+            )
+          : content,
     );
   }
 
@@ -8319,17 +8352,17 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (scroll.hasClients && scroll.position.isScrollingNotifier.value) {
       scroll.jumpTo(scroll.offset);
     }
-    setState(() => _libraryFilter = filter);
+    _selectedFilter.value = filter;
   }
 
   /// P16 — Sliding Active Pill Indicator (`transitions.dev`) for Course Library Filter Bar
-  Widget _buildFilterPillsRow(AppPalette p) {
+  Widget _buildFilterPillsRow(AppPalette p, String filter) {
     final filters = [
       ('all', 'All (${_lessons.length})'),
       ('in_progress', 'In Progress'),
       ('completed', 'Completed'),
     ];
-    final int activeIdx = _filterIndexFor(_libraryFilter);
+    final int activeIdx = _filterIndexFor(filter);
     const double chipHeight = 30.0;
 
     return LayoutBuilder(builder: (context, constraints) {
@@ -8365,7 +8398,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             Row(
               mainAxisSize: MainAxisSize.min,
               children: filters.map((f) {
-                final isSelected = _libraryFilter == f.$1;
+                final isSelected = filter == f.$1;
                 return _M3TactileScale(
                   pressedScale: 0.95,
                   onTap: () => _selectFilter(f.$1),

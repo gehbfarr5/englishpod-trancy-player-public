@@ -372,6 +372,7 @@ def patch_staged_app(stage_dir: Path) -> None:
     src = replace_once(
         src,
         "    _splashAnimationController.forward();",
+        "    _selectedFilter.addListener(() => _publishHarmonyState(_paletteFor(context)));\n"
         "    globalContext.setProperty(\n"
         "      'epDispatchCommand'.toJS,\n"
         "      ((JSString jsCmd) {\n"
@@ -444,9 +445,7 @@ def patch_staged_app(stage_dir: Path) -> None:
         "    }\n"
         "    return super.didPopRoute();\n"
         "  }\n\n"
-        "  @override\n"
-        "  Widget build(BuildContext context) {\n"
-        "    final p = _paletteFor(context);\n"
+        "  void _publishHarmonyState(AppPalette p) {\n"
         "    final curLesson = _currentLesson;\n"
         "    final lessonNumStr = curLesson != null ? curLesson.lessonNumber.toString().padLeft(2, '0') : '01';\n"
         "    final lessonTitle = curLesson != null ? '$lessonNumStr · ${curLesson.title}' : 'EnglishPod';\n"
@@ -472,7 +471,12 @@ def patch_staged_app(stage_dir: Path) -> None:
         "      _lastHarmonyBridgeJson = bridgeJson;\n"
         "      // ignore: avoid_print\n"
         "      print('[EP_BRIDGE]$bridgeJson');\n"
-        "    }",
+        "    }\n"
+        "  }\n\n"
+        "  @override\n"
+        "  Widget build(BuildContext context) {\n"
+        "    final p = _paletteFor(context);\n"
+        "    _publishHarmonyState(p);",
         'bridge_emitter_and_did_pop',
     )
 
