@@ -58,8 +58,11 @@ void main(){
       expect(b.last,expected);
       expect(a.length,3);
       expect(a.toSet().length,3);
-      if(expected=='harmonyos'||expected=='wechat')expect(a.toSet(),{expected,'ios','android'});
-      else expect(a.toSet(),{'ios','android','web'});
+      if (expected == 'harmonyos' || expected == 'wechat') {
+        expect(a.toSet(), {expected, 'ios', 'android'});
+      } else {
+        expect(a.toSet(), {'ios', 'android', 'web'});
+      }
       expect(a.take(2).toList(),b.take(2).toList().reversed.toList());
     }
   });

@@ -12,12 +12,14 @@ class EpPageSideBySide extends StatefulWidget {
     required this.page,
     required this.forward,
     required this.reducedMotion,
+    this.blur = true,
     required this.child,
   });
 
   final Object page;
   final bool forward;
   final bool reducedMotion;
+  final bool blur;
   final Widget child;
 
   @override
@@ -149,7 +151,7 @@ class _EpPageSideBySideState extends State<EpPageSideBySide>
                   return EpRevealFrame(
                     opacity: opacity,
                     offset: Offset(flight.xAt(t), 0),
-                    blur: 3 * (1 - opacity),
+                    blur: widget.blur ? 3 * (1 - opacity) : 0,
                     child: child!,
                   );
                 },

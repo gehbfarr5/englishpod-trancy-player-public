@@ -103,7 +103,9 @@ class _RenderPairingMorph extends RenderProxyBox {
     context.canvas.drawRRect(shell,Paint()..color=surface.withValues(alpha:surface.a*(1-content)));
     context.canvas.drawRRect(shell,Paint()..style=PaintingStyle.stroke..strokeWidth=1..color=border.withValues(alpha:border.a*(1-content)));
     if(content>0){
-      final matrix=Matrix4.identity()..translate(delta.dx,delta.dy)..scale(rect.width/size.width,rect.height/size.height);
+      final matrix = Matrix4.identity()
+        ..translateByDouble(delta.dx, delta.dy, 0, 1)
+        ..scaleByDouble(rect.width / size.width, rect.height / size.height, 1, 1);
       context.pushTransform(needsCompositing,offset,matrix,(ctx,o){
         ctx.pushOpacity(o,(content*255).round(),(ctx,o)=>super.paint(ctx,o));
       });

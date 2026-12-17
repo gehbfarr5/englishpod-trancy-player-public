@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:englishpod_trancy/models/lesson_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
@@ -5,6 +7,8 @@ import 'package:englishpod_trancy/services/sync/sync_models.dart';
 import 'package:englishpod_trancy/services/sync/sync_storage_bridge.dart';
 import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'tesla_contract_test.dart' show make;
 
@@ -196,7 +200,330 @@ class FakeSyncApiClient implements SyncApiClient {
   }
 }
 
+Future<InMemorySyncKeyValueStore> _linkedStore() async {
+  final kv = InMemorySyncKeyValueStore();
+  final state = SyncStateSnapshot(
+    groupId: 'group',
+    deviceId: 'phone',
+    deviceToken: 'test',
+    lastServerSeq: 5,
+    lastEtag: '"5"',
+    trackBaseSeq: {'0014:pb': 5},
+  );
+  await kv.write(kSyncStorageKey, jsonEncode(state.toJson()));
+  return kv;
+}
+
+Future<SyncEngine> _linkedMobile(
+  Future<http.Response> Function(http.Request) respond, {
+  required Future<void> Function(List<SyncLessonDelta>, SyncLastOpened?) apply,
+}) async {
+  const base = 'https://sync.example.test/api/sync/v1';
+  final kv = await _linkedStore();
+  final engine = SyncEngine(
+    apiClient: HttpSyncApiClient(baseUrl: base, client: MockClient(respond)),
+    kvStore: kv,
+    bridge: NativeProgressSyncBridge(
+      onExportSnapshot: (_) => {},
+      onExportLastOpened: () => null,
+      onCurrentActivePlayback: () => null,
+      onApplyRemote: apply,
+    ),
+    baseUrl: base,
+    platform: 'ios',
+    defaultDeviceName: 'iPhone',
+    // Distinct input events can share the same millisecond.
+    clock: () => DateTime.fromMillisecondsSinceEpoch(1795400000000),
+    seekDebounce: const Duration(hours: 1),
+  );
+  addTearDown(engine.dispose);
+  await engine.initialize();
+  return engine;
+}
+
+void _seek(SyncEngine engine, int ms, {String track = 'pb'}) {
+  engine.recordLocalCommit(
+    lessonId: '0014',
+    track: track,
+    positionMs: ms,
+    trigger: SyncCommitTrigger.userSeek,
+  );
+}
+
 void main() {
+  testWidgets('paused seeks upload only the last position after two seconds',
+      (tester) async {
+    final api = FakeSyncApiClient()..serverSeq = 5;
+    final engine = SyncEngine(
+      apiClient: api,
+      kvStore: await _linkedStore(),
+      bridge: NativeProgressSyncBridge(
+        onExportSnapshot: (_) => {},
+        onExportLastOpened: () => null,
+        onCurrentActivePlayback: () => null,
+        onApplyRemote: (_, __) async {},
+      ),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'ios',
+      defaultDeviceName: 'iPhone',
+      clock: tester.binding.clock.now,
+    );
+    addTearDown(engine.dispose);
+    await engine.initialize();
+
+    _seek(engine, 114000);
+    await tester.pump(const Duration(seconds: 1));
+    _seek(engine, 32000);
+    await tester.pump(const Duration(milliseconds: 1999));
+    expect(api.pushCalls, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(api.pushedPayloads.single.single.pb?.positionMs, 32000);
+    expect(engine.pendingCount, 0);
+
+    _seek(engine, 67000);
+    await tester.pump(const Duration(seconds: 2));
+    expect(api.pushCalls, 2);
+    expect(api.pushedPayloads.last.single.pb?.positionMs, 67000);
+    expect(engine.pendingCount, 0);
+
+    engine.recordLocalCommit(
+      lessonId: '0014',
+      track: 'pb',
+      positionMs: 38000,
+      trigger: SyncCommitTrigger.pause,
+    );
+    await tester.pump();
+    expect(api.pushCalls, 3);
+    expect(api.pushedPayloads.last.single.pb?.positionMs, 38000);
+    expect(engine.pendingCount, 0);
+  });
+
+  test(
+      'sync acknowledgement preserves a newer rewind and anchor in the same millisecond',
+      () async {
+    late final SyncEngine engine;
+    final writes = <Map<String, dynamic>>[];
+    final applied = <SyncLessonDelta>[];
+    final anchors = <String>[];
+    engine = await _linkedMobile((request) async {
+      writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (writes.length == 1) {
+        _seek(engine, 0);
+        engine.recordLocalLastOpened('0015');
+        return http.Response(
+            jsonEncode({
+              'serverSeq': 6,
+              'acceptedLessons': ['0014'],
+              'lastOpened': {'lessonId': '0014', 'seq': 6},
+              'lessons': [
+                {
+                  'lessonId': '0014',
+                  'pb': {'positionMs': 113000, 'seq': 6},
+                  'dg': {'positionMs': 20000, 'seq': 6},
+                },
+              ],
+            }),
+            200);
+      }
+      return http.Response('{"serverSeq":7,"acceptedLessons":["0014"]}', 200);
+    }, apply: (lessons, anchor) async {
+      applied.addAll(lessons);
+      if (anchor != null) anchors.add(anchor.lessonId);
+    });
+    _seek(engine, 113000);
+    _seek(engine, 20000, track: 'dg');
+    engine.recordLocalLastOpened('0014');
+
+    await engine.syncNow();
+    expect(engine.pendingCount, 2);
+    expect(applied.where((item) => item.pb != null), isEmpty);
+    expect(anchors, isEmpty);
+    await engine.flushPending();
+    final sent = writes.last['lessons'].single;
+    expect(sent['pb']['positionMs'], 0);
+    expect(sent['pb']['baseSeq'], 6);
+    expect(sent.containsKey('dg'), isFalse);
+    expect(writes.last['lastOpened']['lessonId'], '0015');
+    expect(writes.last['lastOpened']['baseSeq'], 6);
+    expect(engine.pendingCount, 0);
+  });
+
+  test('a conflict for a previous PB push cannot erase a subsequent local seek',
+      () async {
+    late final SyncEngine engine;
+    final writes = <Map<String, dynamic>>[];
+    final applied = <SyncLessonDelta>[];
+    engine = await _linkedMobile((request) async {
+      writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (writes.length == 1) {
+        _seek(engine, 450);
+        // The server can accept DG while rejecting PB in the same lesson.
+        return http.Response(
+            jsonEncode({
+              'serverSeq': 7,
+              'acceptedLessons': ['0014'],
+              'rejectedConflicts': [
+                {
+                  'lessonId': '0014',
+                  'track': 'pb',
+                  'serverTrack': {'positionMs': 38000, 'seq': 6},
+                },
+              ],
+            }),
+            200);
+      }
+      return http.Response('{"serverSeq":8,"acceptedLessons":["0014"]}', 200);
+    }, apply: (lessons, _) async => applied.addAll(lessons));
+    _seek(engine, 113000);
+    _seek(engine, 20000, track: 'dg');
+
+    await engine.flushPending();
+    expect(engine.pendingCount, 1);
+    expect(applied, isEmpty);
+    await engine.flushPending();
+    final sent = writes.last['lessons'].single;
+    expect(sent['pb']['positionMs'], 450);
+    // The later edit had not observed the competing remote position.
+    expect(sent['pb']['baseSeq'], 5);
+    expect(sent.containsKey('dg'), isFalse);
+    expect(engine.pendingCount, 0);
+  });
+
+  test('an unchanged PB and our own DG ack do not move the playhead', () async {
+    final applied = <SyncLessonDelta>[];
+    var requests = 0;
+    final engine = await _linkedMobile((request) async {
+      requests++;
+      return http.Response(
+          jsonEncode({
+            'serverSeq': 6,
+            'acceptedLessons': ['0014'],
+            'lessons': [
+              {
+                'lessonId': '0014',
+                'pb': {'positionMs': 113000, 'seq': 5},
+                'dg': {'positionMs': 22000, 'seq': 6},
+              },
+            ],
+          }),
+          200);
+    }, apply: (lessons, _) async => applied.addAll(lessons));
+    _seek(engine, 22000, track: 'dg');
+    final pending = engine.syncNow();
+    expect(identical(pending, engine.pendingSync), isTrue);
+    await engine.pendingSync;
+    expect(engine.pendingSync, isNull);
+    expect(requests, 1);
+    expect(applied, isEmpty);
+    expect(engine.lastServerSeq, 6);
+    expect(engine.pendingCount, 0);
+  });
+
+  for (final pull in [false, true]) {
+    test('a rejected rewind yields to the server once (combined pull: $pull)',
+        () async {
+      final applied = <SyncLessonDelta>[];
+      final engine = await _linkedMobile((request) async {
+        const winner = {'positionMs': 38000, 'seq': 6};
+        return http.Response(
+            jsonEncode({
+              'serverSeq': 6,
+              'rejectedConflicts': [
+                {'lessonId': '0014', 'track': 'pb', 'serverTrack': winner},
+              ],
+              if (pull)
+                'lessons': [
+                  {'lessonId': '0014', 'pb': winner},
+                ],
+            }),
+            200);
+      }, apply: (lessons, _) async => applied.addAll(lessons));
+      _seek(engine, 30000);
+      await engine.syncNow(forcePull: pull);
+      expect(applied.single.pb?.positionMs, 38000);
+      expect(engine.pendingCount, 0);
+    });
+  }
+
+  test('automatic pause uploads retain offline edits until retry', () async {
+    final requests = <Map<String, dynamic>>[];
+    final engine = await _linkedMobile((request) async {
+      requests.add(jsonDecode(request.body) as Map<String, dynamic>);
+      if (requests.length == 1) {
+        return http.Response('{"error":{"code":"NETWORK_ERROR"}}', 503);
+      }
+      return http.Response('{"serverSeq":6,"acceptedLessons":["0014"]}', 200);
+    }, apply: (_, __) async {});
+    engine.recordLocalCommit(
+      lessonId: '0014',
+      track: 'pb',
+      positionMs: 38000,
+      trigger: SyncCommitTrigger.pause,
+    );
+    // Automatic uploads have no awaiting UI. Let any uncaught error surface.
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.pendingSync, isNull);
+    expect(engine.status, SyncStatus.pendingOffline);
+    expect(engine.errorCode, 'NETWORK_ERROR');
+    expect(engine.pendingCount, 1);
+    await engine.flushPending();
+    expect(requests.last, requests.first);
+    expect(engine.pendingCount, 0);
+  });
+
+  test('a failed bridge write must not acknowledge the ETag before retry',
+      () async {
+    var attempts = 0;
+    final tags = <String?>[];
+    final engine = await _linkedMobile((request) async {
+      final tag = request.headers['if-none-match'];
+      tags.add(tag);
+      if (tag == '"6"') return http.Response('', 304);
+      return http.Response(
+        '{"serverSeq":6,"lessons":[{"lessonId":"0014","pb":{"positionMs":38000,"seq":6}}]}',
+        200,
+        headers: {'etag': '"6"'},
+      );
+    }, apply: (lessons, _) async {
+      if (++attempts == 1) throw StateError('progress storage failed');
+      expect(lessons.single.pb?.positionMs, 38000);
+    });
+    await expectLater(engine.syncNow(), throwsStateError);
+    expect(engine.lastServerSeq, 5);
+    await engine.syncNow();
+    expect(tags, ['"5"', '"5"']);
+    expect(attempts, 2);
+    expect(engine.lastServerSeq, 6);
+  });
+
+  test('pull overlaps a PB edit without suppressing DG or completion',
+      () async {
+    late final SyncEngine engine;
+    final applied = <SyncLessonDelta>[];
+    engine = await _linkedMobile((request) async {
+      _seek(engine, 35000);
+      return http.Response(
+          jsonEncode({
+            'serverSeq': 6,
+            'lessons': [
+              {
+                'lessonId': '0014',
+                'lessonCompleted': true,
+                'pb': {'positionMs': 113000, 'seq': 6},
+                'dg': {'positionMs': 22000, 'seq': 6},
+              },
+            ],
+          }),
+          200);
+    }, apply: (lessons, _) async => applied.addAll(lessons));
+
+    await engine.syncNow();
+    expect(applied.single.pb, isNull);
+    expect(applied.single.dg?.positionMs, 22000);
+    expect(applied.single.lessonCompleted, isTrue);
+    expect(engine.pendingCount, 1);
+  });
+
   test('M01 manual sync coalesces, verifies a new remote pass, and never succeeds on failure or revocation', () async {
     final player = make();
     final api = FakeSyncApiClient();

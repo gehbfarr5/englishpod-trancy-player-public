@@ -159,8 +159,9 @@ class _SyncQrCodeWidgetState extends State<SyncQrCodeWidget>
               : null,
           onPointerMove: (event) {
             final start = _pointers[event.pointer];
-            if (start != null && (event.localPosition - start).distance > 12)
+            if (start != null && (event.localPosition - start).distance > 12) {
               _pointers.remove(event.pointer);
+            }
           },
           onPointerCancel: (event) => _pointers.remove(event.pointer),
           onPointerUp: (event) {

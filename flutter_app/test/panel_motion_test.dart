@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('bottom panel travels 93.5 px with one opening and closing ease',
+  testWidgets(
+      'bottom sheet slides by its own height, with separate opening and closing curves',
       (tester) async {
     const panelKey = ValueKey('panel');
     await tester.pumpWidget(MaterialApp(
@@ -27,24 +28,23 @@ void main() {
         tester.view.physicalSize.height / tester.view.devicePixelRatio;
     await tester.tap(find.text('Open panel'));
     await tester.pump();
-    expect(tester.getBottomLeft(panel).dy, closeTo(viewportBottom + 93.5, .01));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(
-        tester.getBottomLeft(panel).dy,
-        closeTo(
-            viewportBottom + 93.5 * (1 - epRevealCurve.transform(.25)), .01));
+    expect(tester.getTopLeft(panel).dy, closeTo(viewportBottom, .01));
+    expect(find.byType(EpRevealFrame), findsNothing);
+    await tester.pump(const Duration(milliseconds: 85));
+    expect(tester.getBottomLeft(panel).dy,
+        closeTo(viewportBottom + 180 * (1 - .56432), .35));
     final element = tester.element(panel);
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 255));
     expect(tester.getBottomLeft(panel).dy, closeTo(viewportBottom, .01));
     expect(tester.element(panel), same(element));
 
     Navigator.of(element).pop();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 87, microseconds: 500));
+    await tester.pump(const Duration(milliseconds: 120));
     expect(tester.getBottomLeft(panel).dy,
-        closeTo(viewportBottom + 93.5 * epRevealCurve.transform(.25), .02));
+        closeTo(viewportBottom + 180 * .21470, .35));
     expect(tester.element(panel), same(element));
-    await tester.pump(const Duration(milliseconds: 263));
+    await tester.pump(const Duration(milliseconds: 121));
     expect(panel, findsNothing);
   });
 
@@ -94,40 +94,152 @@ void main() {
     expect(tester.element(firstPage), same(firstElement));
   });
 
-  testWidgets('the panel and dimmer reverse from the rendered CSS frame',
-      (tester) async {
+  const panel = ValueKey('drag-surface');
+
+  Future<void> openPanel(WidgetTester tester, {Widget? content}) async {
     await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
       return Center(
-          child: TextButton(
-        onPressed: () => showEpBottomPanel<void>(
-          context: context,
-          builder: (_) => const SizedBox(width: 300, height: 180),
+        child: TextButton(
+          onPressed: () => showEpBottomPanel<void>(
+            context: context,
+            builder: (_) => SizedBox(
+              key: panel,
+              width: 300,
+              height: 300,
+              child: content ?? const ColoredBox(color: Colors.white),
+            ),
+          ),
+          child: const Text('Open'),
         ),
-        child: const Text('Open'),
-      ));
+      );
     })));
     await tester.tap(find.text('Open'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    final frame = find.byType(EpRevealFrame);
-    final quarter = tester.widget<EpRevealFrame>(frame);
-    // Cubic Bézier (.22,1,.36,1), sampled independently at elapsed = .25.
-    expect(quarter.opacity, closeTo(.764865, .003));
-    expect(quarter.offset.dy, closeTo(21.985, .3));
-    expect(quarter.blur, closeTo(.47027, .006));
-    final barrier =
-        tester.widget<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier));
-    expect(barrier.color.value!.a / const Color(0x80000000).a,
-        closeTo(quarter.opacity, .01));
-    Navigator.of(tester.element(frame)).pop();
+  }
+
+  double shade(WidgetTester tester) =>
+      tester
+          .widget<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier))
+          .color
+          .value!
+          .a /
+      const Color(0x80000000).a;
+
+  testWidgets(
+      'reversing early keeps the sheet and dimmer at the rendered fraction',
+      (tester) async {
+    await openPanel(tester);
+    final surface = find.byKey(panel);
+    await tester.pump(const Duration(milliseconds: 85));
+    final before = tester.getTopLeft(surface);
+    expect(shade(tester), closeTo(.56432, .003));
+    await tester.tapAt(const Offset(10, 10));
     await tester.pump();
-    expect(tester.widget<EpRevealFrame>(frame).offset, quarter.offset);
-    // 350ms * .764865 = 268ms. At 134ms we are halfway through the reversal.
-    await tester.pump(const Duration(milliseconds: 134));
-    expect(tester.widget<EpRevealFrame>(frame).opacity, closeTo(.0295, .002));
-    await tester.pump(const Duration(milliseconds: 137));
+    expect(tester.getTopLeft(surface), before);
+    // A quarter of the opening time gives 56.43% travel and a 163ms reverse.
+    await tester.pump(const Duration(milliseconds: 81));
+    final fraction =
+        (tester.view.physicalSize.height / tester.view.devicePixelRatio -
+                tester.getTopLeft(surface).dy) /
+            300;
+    expect(fraction, closeTo(.443, .006));
+    expect(shade(tester), closeTo(fraction, .003));
+    await tester.pump(const Duration(milliseconds: 85));
     await tester.pump();
-    expect(frame, findsNothing);
+    expect(surface, findsNothing);
+  });
+
+  testWidgets(
+      'a short drag controls the scrim and returns in 235ms without rebuilding content',
+      (tester) async {
+    var builds = 0;
+    await openPanel(tester, content: Builder(builder: (_) {
+      builds++;
+      return const ColoredBox(color: Colors.white);
+    }));
+    await tester.pumpAndSettle();
+    final surface = find.byKey(panel);
+    final start = tester.getTopLeft(surface);
+    final before = builds;
+    final drag = await tester.startGesture(tester.getCenter(surface));
+    await drag.moveBy(const Offset(0, 30));
+    await tester.pump();
+    expect(shade(tester), closeTo(.90, .003));
+    await drag.moveBy(const Offset(0, 45));
+    await tester.pump();
+    expect(tester.getTopLeft(surface).dy, closeTo(start.dy + 75, .01));
+    expect(shade(tester), closeTo(.75, .003));
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 117));
+    expect(tester.getTopLeft(surface).dy - start.dy, closeTo(9, .5));
+    await tester.pump(const Duration(milliseconds: 118));
+    expect(tester.getTopLeft(surface), start);
+    expect(shade(tester), 1);
+    expect(builds, before);
+  });
+
+  testWidgets(
+      'a cancelled pull restores the sheet, a short fast flick dismisses',
+      (tester) async {
+    await openPanel(tester);
+    await tester.pumpAndSettle();
+    final surface = find.byKey(panel);
+    final start = tester.getTopLeft(surface);
+    final drag = await tester.startGesture(tester.getCenter(surface));
+    await drag.moveBy(const Offset(0, 180));
+    await tester.pump();
+    expect(shade(tester), closeTo(.4, .003));
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(surface), start);
+    await tester.fling(surface, const Offset(0, 60), 1200);
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
+  });
+
+  testWidgets('reversing a deep pull upward cancels the dismissal',
+      (tester) async {
+    await openPanel(tester);
+    await tester.pumpAndSettle();
+    final surface = find.byKey(panel);
+    final start = tester.getTopLeft(surface);
+    final drag = await tester.startGesture(start + const Offset(150, 40));
+    await drag.moveBy(const Offset(0, 190),
+        timeStamp: const Duration(milliseconds: 150));
+    for (var i = 1; i <= 3; i++) {
+      await drag.moveBy(const Offset(0, -20),
+          timeStamp: Duration(milliseconds: 150 + 20 * i));
+    }
+    await tester.pump();
+    expect(tester.getTopLeft(surface).dy, closeTo(start.dy + 130, .01));
+    await drag.up(timeStamp: const Duration(milliseconds: 210));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(surface), start);
+    expect(shade(tester), 1);
+  });
+
+  testWidgets(
+      'a scroll gesture keeps ownership through the top edge, including on a compact sheet',
+      (tester) async {
+    final scroll = ScrollController(initialScrollOffset: 60);
+    addTearDown(scroll.dispose);
+    await openPanel(tester,
+        content: SingleChildScrollView(
+          controller: scroll,
+          physics: const ClampingScrollPhysics(),
+          child: const EpPanelScrollContent(
+              child: SizedBox(width: 300, height: 650)),
+        ));
+    await tester.pumpAndSettle();
+    final surface = find.byKey(panel);
+    await tester.drag(surface, const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    expect(shade(tester), 1);
+    await tester.drag(surface, const Offset(0, 89));
+    await tester.pumpAndSettle();
+    expect(surface, findsNothing);
   });
 
   testWidgets(

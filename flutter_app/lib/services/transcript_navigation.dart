@@ -19,10 +19,7 @@ int findActiveTranscriptSegmentIndex(
     if (firstSpokenIdx < 0) {
       firstSpokenIdx = i;
     }
-    final gap = segment.start - prevSpokenEnd;
-    final triggerStart =
-        (gap >= 0.5) ? (segment.start - 0.5) : segment.start;
-    if (seconds >= triggerStart - 0.02) {
+    if (seconds >= _cueSeconds(segment, prevSpokenEnd)) {
       bestIdx = i;
     } else {
       break;
@@ -35,6 +32,23 @@ int findActiveTranscriptSegmentIndex(
   if (bestIdx >= 0) return bestIdx;
   if (firstSpokenIdx >= 0) return firstSpokenIdx;
   return fallbackIdx.clamp(0, segments.length - 1);
+}
+
+double _cueSeconds(TranscriptSegment segment, double previousEnd) {
+  final start = segment.start;
+  return (start - previousEnd >= .5 ? start - .5 : start) - .02;
+}
+
+/// Use the same early cue and section skipping as playback, including overlaps.
+double? nextTranscriptCue(List<TranscriptSegment> segments, int activeIndex) {
+  var previousEnd = 0.0;
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    if (segment.isSection) continue;
+    if (i > activeIndex) return _cueSeconds(segment, previousEnd);
+    if (segment.end > previousEnd) previousEnd = segment.end;
+  }
+  return null;
 }
 
 /// Preserve the player’s 20 ms early seek target and nonnegative clamp.

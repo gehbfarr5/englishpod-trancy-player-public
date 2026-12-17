@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'sync_api_client.dart';
 import 'pair_attempt_journal.dart';
 import 'sync_models.dart';
+import 'sync_platform_types.dart';
 import 'sync_sse_client.dart';
 import 'sync_storage_bridge.dart';
 
@@ -40,6 +41,8 @@ class SyncEngine extends ChangeNotifier {
   bool _pairMutationInProgress = false;
   bool _ticketVerified = false;
   int _membershipGeneration = 0;
+  int _devicesRequest = 0;
+  Future<void>? _nameWrite;
   SyncPairOutcome _pairOutcome = SyncPairOutcome.none;
   bool _remoteChecked = false;
   SyncSseClient? _realtimeClient;
@@ -76,6 +79,8 @@ class SyncEngine extends ChangeNotifier {
   SyncPairOutcome get pairOutcome => _pairOutcome;
   bool get remoteChecked => _remoteChecked;
   bool get manualSyncActive => _manualSyncInFlight != null;
+  /// Join an existing sync when resolving a resume request, without polling.
+  Future<void>? get pendingSync => _inFlightSync;
   PairAttemptJournal get _attempts => PairAttemptJournal(kvStore);
   Future<bool> hasPendingPairAttempt() async => await _attempts.read() != null;
   Future<void> recoverPendingPairing() async {
@@ -133,6 +138,8 @@ class SyncEngine extends ChangeNotifier {
     }
     if (_state.deviceName.isEmpty) {
       _state.deviceName = defaultDeviceName;
+    } else if (!isLinked) {
+      _state.deviceName = _modelUpgrade ?? _state.deviceName;
     }
     if (_state.platform.isEmpty) {
       _state.platform = platform;
@@ -221,6 +228,7 @@ class SyncEngine extends ChangeNotifier {
         deviceId: ticket.deviceId,
         deviceToken: ticket.deviceToken!,
         deviceName: devName,
+        deviceNameIsCustom: _state.deviceNameIsCustom,
         platform: platform,
         clockOffsetMs: _state.clockOffsetMs,
         devices: [
@@ -571,6 +579,7 @@ class SyncEngine extends ChangeNotifier {
         deviceId: res.deviceId,
         deviceToken: effectiveToken,
         deviceName: deviceName,
+        deviceNameIsCustom: _state.deviceNameIsCustom,
         platform: platform,
         lastServerSeq: 0, // Bootstrap pulls from 0 for complete merge.
         clockOffsetMs: _state.clockOffsetMs,
@@ -616,8 +625,11 @@ class SyncEngine extends ChangeNotifier {
     } catch (e) {
       if (!membershipCommitted) {
         if (await _attempts.read() != null) {
-          if (PairAttemptJournal.definitive(e)) await _attempts.clear();
-          else _pairOutcome = SyncPairOutcome.unknownOutcome;
+          if (PairAttemptJournal.definitive(e)) {
+            await _attempts.clear();
+          } else {
+            _pairOutcome = SyncPairOutcome.unknownOutcome;
+          }
         }
         _status = _state.isLinked ? prevStatus : SyncStatus.unlinked;
         if (_activeTicket != null && _state.isLinked) startPairingPoll();
@@ -676,7 +688,9 @@ class SyncEngine extends ChangeNotifier {
         segmentIndex: segmentIndex,
         durationMs: durationMs?.clamp(0, 7200000),
         updatedAtMs: nowMs,
-        baseSeq: _state.trackBaseSeq['$lessonId:pb'] ?? 0,
+        baseSeq: _state.dirtyLessons[lessonId]?.pb?.baseSeq ??
+            _state.trackBaseSeq['$lessonId:pb'] ??
+            0,
       );
     } else if (track == 'dg' && positionMs != null) {
       dg = SyncTrackPoint(
@@ -684,7 +698,9 @@ class SyncEngine extends ChangeNotifier {
         segmentIndex: segmentIndex,
         durationMs: durationMs?.clamp(0, 7200000),
         updatedAtMs: nowMs,
-        baseSeq: _state.trackBaseSeq['$lessonId:dg'] ?? 0,
+        baseSeq: _state.dirtyLessons[lessonId]?.dg?.baseSeq ??
+            _state.trackBaseSeq['$lessonId:dg'] ??
+            0,
       );
     }
 
@@ -706,13 +722,11 @@ class SyncEngine extends ChangeNotifier {
         if (wallMs - _lastPeriodicPushAttemptMs >=
             heartbeatInterval.inMilliseconds) {
           _lastPeriodicPushAttemptMs = wallMs;
-          unawaited(flushPending());
+          _flushAfterCommit();
         }
       case SyncCommitTrigger.userSeek:
         _seekDebounceTimer?.cancel();
-        _seekDebounceTimer = Timer(seekDebounce, () {
-          unawaited(flushPending());
-        });
+        _seekDebounceTimer = Timer(seekDebounce, _flushAfterCommit);
       case SyncCommitTrigger.completion:
       case SyncCommitTrigger.pause:
       case SyncCommitTrigger.trackSwitch:
@@ -720,8 +734,16 @@ class SyncEngine extends ChangeNotifier {
       case SyncCommitTrigger.returnToLibrary:
       case SyncCommitTrigger.appBackground:
         _seekDebounceTimer?.cancel();
-        unawaited(flushPending());
+        _flushAfterCommit();
     }
+  }
+
+  void _flushAfterCommit() {
+    // The sync pass records the failure and preserves pending edits. Only the
+    // automatic caller lacks an awaiter. Explicit calls still see the error.
+    unawaited(flushPending().catchError((Object error) {
+      debugPrint('Automatic progress upload failed (${error.runtimeType}).');
+    }));
   }
 
   void recordLocalLastOpened(String lessonId) {
@@ -729,7 +751,7 @@ class SyncEngine extends ChangeNotifier {
     _state.dirtyLastOpened = SyncLastOpened(
       lessonId: lessonId,
       updatedAtMs: _calibratedNowMs,
-      baseSeq: _state.lastOpenedBaseSeq,
+      baseSeq: _state.dirtyLastOpened?.baseSeq ?? _state.lastOpenedBaseSeq,
     );
     unawaited(_persistState());
   }
@@ -857,7 +879,9 @@ class SyncEngine extends ChangeNotifier {
       }
     }
     if (shouldRefreshDevices) {
-      unawaited(refreshDevices().catchError((_) {}));
+      unawaited(refreshDevices().catchError((Object error) {
+        debugPrint('Device list refresh failed (${error.runtimeType}).');
+      }));
     }
   }
 
@@ -871,41 +895,44 @@ class SyncEngine extends ChangeNotifier {
     required SyncLastOpened? lastOpened,
   }) async {
     _updateClockOffset(serverTimeMs);
-    if (etag.isNotEmpty) {
-      _state.lastEtag = etag;
-    }
     _reconcileGroupMetadata(
       remoteGroupId: groupId,
       remoteDevicesRev: devicesRev,
     );
 
     final remoteLessonsToApply = <SyncLessonDelta>[];
+    final appliedVersions = <String, int>{};
     for (final item in lessons) {
-      if (item.pb != null) {
-        _state.trackBaseSeq['${item.lessonId}:pb'] = item.pb!.seq;
+      // The API returns entire rows. An update to Dialogue can carry an old
+      // Podcast point, or echo our own accepted push. Neither should seek
+      // the live player. A bootstrap pull still imports the complete snapshot.
+      SyncTrackPoint? unseen(String track, SyncTrackPoint? point) {
+        if (point == null) return null;
+        final key = '${item.lessonId}:$track';
+        if (_state.lastServerSeq > 0 &&
+            point.seq > 0 &&
+            point.seq <= (_state.trackBaseSeq[key] ?? 0)) {
+          return null;
+        }
+        if (point.seq > 0) appliedVersions[key] = point.seq;
+        return point;
       }
-      if (item.dg != null) {
-        _state.trackBaseSeq['${item.lessonId}:dg'] = item.dg!.seq;
-      }
-      // Skip overwriting a dirty track still queued locally.
-      final localDirty = _state.dirtyLessons[item.lessonId];
-      if (localDirty != null) {
+
+      final dirty = _state.dirtyLessons[item.lessonId];
+      final pb = dirty?.pb == null ? unseen('pb', item.pb) : null;
+      final dg = dirty?.dg == null ? unseen('dg', item.dg) : null;
+      if (pb != null || dg != null || item.lessonCompleted) {
         remoteLessonsToApply.add(SyncLessonDelta(
           lessonId: item.lessonId,
           lessonCompleted: item.lessonCompleted,
           completedAtMs: item.completedAtMs,
-          pb: localDirty.pb == null ? item.pb : null,
-          dg: localDirty.dg == null ? item.dg : null,
+          pb: pb,
+          dg: dg,
           seq: item.seq,
         ));
-      } else {
-        remoteLessonsToApply.add(item);
       }
     }
 
-    if (lastOpened != null) {
-      _state.lastOpenedBaseSeq = lastOpened.seq;
-    }
     final remoteAnchor = _state.dirtyLastOpened == null ? lastOpened : null;
 
     if (remoteLessonsToApply.isNotEmpty || remoteAnchor != null) {
@@ -914,6 +941,11 @@ class SyncEngine extends ChangeNotifier {
         lastOpened: remoteAnchor,
       );
     }
+    // A failed local apply must be retried. Caching the new ETag before
+    // completion would let a subsequent HTTP 304 hide this entire batch.
+    _state.trackBaseSeq.addAll(appliedVersions);
+    if (remoteAnchor != null) _state.lastOpenedBaseSeq = remoteAnchor.seq;
+    _state.lastEtag = etag;
     if (serverSeq > _state.lastServerSeq) {
       _state.lastServerSeq = serverSeq;
     }
@@ -961,6 +993,7 @@ class SyncEngine extends ChangeNotifier {
           ),
           sentLessons: chunk,
           sentLastOpened: anchorPending,
+          pulledLessons: res.lessons,
         );
         if (res.hasMore) {
           throw const SyncApiException(statusCode: 409, code: 'INCOMPLETE_PULL', message: 'Remote check incomplete. Retry sync.');
@@ -1087,94 +1120,197 @@ class SyncEngine extends ChangeNotifier {
     SyncPushResponse res, {
     List<SyncLessonDelta> sentLessons = const [],
     SyncLastOpened? sentLastOpened,
+    List<SyncLessonDelta> pulledLessons = const [],
   }) async {
     _updateClockOffset(res.serverTimeMs);
 
-    final acceptedSet = res.acceptedLessons.toSet();
-    final sentById = {for (final l in sentLessons) l.lessonId: l};
+    final accepted = res.acceptedLessons.toSet();
+    final rejected = {
+      for (final conflict in res.rejectedConflicts)
+        '${conflict.lessonId}:${conflict.track}': conflict.serverTrack,
+    };
+    final pulled = {for (final item in pulledLessons) item.lessonId: item};
+    final resolutions = <SyncLessonDelta>[];
+    for (final sent in sentLessons) {
+      final id = sent.lessonId;
+      final dirty = _state.dirtyLessons[id];
+      if (dirty == null) continue;
 
-    for (final id in acceptedSet) {
-      final sent = sentById[id];
-      final currentDirty = _state.dirtyLessons[id];
-      // Clear only if no newer local edits landed while push was in flight.
-      if (sent != null &&
-          currentDirty != null &&
-          currentDirty.pb?.updatedAtMs == sent.pb?.updatedAtMs &&
-          currentDirty.dg?.updatedAtMs == sent.dg?.updatedAtMs &&
-          currentDirty.lessonCompleted == sent.lessonCompleted) {
-        _state.dirtyLessons.remove(id);
-      }
-      if (sent?.pb != null) {
-        _state.trackBaseSeq['$id:pb'] = res.serverSeq;
-      }
-      if (sent?.dg != null) {
-        _state.trackBaseSeq['$id:dg'] = res.serverSeq;
-      }
-    }
-
-    if (res.rejectedConflicts.isNotEmpty) {
-      final conflictResolutions = <String, SyncLessonDelta>{};
-      for (final conflict in res.rejectedConflicts) {
-        if (conflict.serverTrack == null) continue;
-        _state.trackBaseSeq['${conflict.lessonId}:${conflict.track}'] =
-            conflict.serverTrack!.seq;
-
-        final prev = conflictResolutions[conflict.lessonId];
-        conflictResolutions[conflict.lessonId] = SyncLessonDelta(
-          lessonId: conflict.lessonId,
-          lessonCompleted: prev?.lessonCompleted ?? false,
-          pb: conflict.track == 'pb' ? conflict.serverTrack : prev?.pb,
-          dg: conflict.track == 'dg' ? conflict.serverTrack : prev?.dg,
-          seq: conflict.serverTrack!.seq,
-        );
-        // Remove stale conflicting track from dirty map so it isn't retried endlessly.
-        final dirty = _state.dirtyLessons[conflict.lessonId];
-        if (dirty != null) {
-          final remainingPb = conflict.track == 'pb' ? null : dirty.pb;
-          final remainingDg = conflict.track == 'dg' ? null : dirty.dg;
-          if (remainingPb == null && remainingDg == null && !dirty.lessonCompleted) {
-            _state.dirtyLessons.remove(conflict.lessonId);
-          } else {
-            _state.dirtyLessons[conflict.lessonId] = SyncLessonDelta(
-              lessonId: dirty.lessonId,
-              lessonCompleted: dirty.lessonCompleted,
-              completedAtMs: dirty.completedAtMs,
-              pb: remainingPb,
-              dg: remainingDg,
-            );
-          }
+      // The server can accept DG and reject PB (or vice versa) in one row.
+      // Local commits replace only the edited immutable track. Identity, unlike
+      // a wall-clock timestamp, distinguishes two edits in the same millisecond.
+      SyncTrackPoint? remotePb;
+      SyncTrackPoint? remoteDg;
+      SyncTrackPoint? acknowledge(
+        String track,
+        SyncTrackPoint? submitted,
+        SyncTrackPoint? latest,
+      ) {
+        if (submitted == null || latest == null) return latest;
+        final key = '$id:$track';
+        if (rejected.containsKey(key)) {
+          final winner = rejected[key];
+          if (winner == null || !identical(submitted, latest)) return latest;
+          // A conflict invalidates our prior version even if we had already
+          // seen the server sequence while a local edit was pending.
+          _state.trackBaseSeq.remove(key);
+          if (track == 'pb' && pulled[id]?.pb == null) remotePb = winner;
+          if (track == 'dg' && pulled[id]?.dg == null) remoteDg = winner;
+          return null;
         }
+        if (!accepted.contains(id)) return latest;
+        _state.trackBaseSeq[key] = res.serverSeq;
+        // A rewind made during our own accepted push follows that version,
+        // even if the server would otherwise break a timestamp tie by position.
+        return identical(submitted, latest)
+            ? null
+            : latest.copyWith(baseSeq: res.serverSeq);
       }
-      if (conflictResolutions.isNotEmpty) {
-        await bridge.applyRemoteDelta(
-          lessons: conflictResolutions.values.toList(),
+
+      final pb = acknowledge('pb', sent.pb, dirty.pb);
+      final dg = acknowledge('dg', sent.dg, dirty.dg);
+      if (remotePb != null || remoteDg != null) {
+        resolutions.add(SyncLessonDelta(
+          lessonId: id,
+          lessonCompleted: false,
+          pb: remotePb,
+          dg: remoteDg,
+        ));
+      }
+      final pendingCompletion = dirty.lessonCompleted &&
+          !(sent.lessonCompleted && accepted.contains(id));
+      if (pb == null && dg == null && !pendingCompletion) {
+        _state.dirtyLessons.remove(id);
+      } else {
+        _state.dirtyLessons[id] = SyncLessonDelta(
+          lessonId: id,
+          lessonCompleted: pendingCompletion,
+          completedAtMs: pendingCompletion ? dirty.completedAtMs : 0,
+          pb: pb,
+          dg: dg,
         );
       }
     }
 
-    if (sentLastOpened != null &&
-        _state.dirtyLastOpened?.updatedAtMs == sentLastOpened.updatedAtMs) {
-      _state.dirtyLastOpened = null;
+    final latest = _state.dirtyLastOpened;
+    if (sentLastOpened != null && latest != null) {
+      if (identical(latest, sentLastOpened)) {
+        _state.dirtyLastOpened = null;
+      } else if (res.lastOpened?.lessonId == sentLastOpened.lessonId) {
+        _state.dirtyLastOpened = SyncLastOpened(
+          lessonId: latest.lessonId,
+          updatedAtMs: latest.updatedAtMs,
+          baseSeq: res.lastOpened!.seq,
+        );
+      }
     }
     if (res.lastOpened != null) {
       _state.lastOpenedBaseSeq = res.lastOpened!.seq;
     }
+    if (resolutions.isNotEmpty) {
+      await bridge.applyRemoteDelta(lessons: resolutions);
+      for (final item in resolutions) {
+        if (item.pb != null) {
+          _state.trackBaseSeq['${item.lessonId}:pb'] = item.pb!.seq;
+        }
+        if (item.dg != null) {
+          _state.trackBaseSeq['${item.lessonId}:dg'] = item.dg!.seq;
+        }
+      }
+    }
   }
 
+  SyncDeviceSummary? get _currentDevice => _state.devices
+      .where(
+          (d) => d.isCurrent && d.deviceId == deviceId && deviceId.isNotEmpty)
+      .firstOrNull;
+
+  String? get _modelUpgrade {
+    if (_state.deviceNameIsCustom) return null;
+    final model = sanitizeSyncDisplayName(defaultDeviceName, '');
+    if (model.isEmpty ||
+        !hasDeviceModelPlatform(platform) ||
+        isDefaultDeviceLabel(platform, model)) {
+      return null;
+    }
+    // A non-default saved name could be a legacy user choice. The one
+    // exception is the same model already present in the local cache.
+    if (deviceName != model && !isDefaultDeviceLabel(platform, deviceName)) {
+      return null;
+    }
+    final row = _currentDevice;
+    if (row != null && !isDefaultDeviceLabel(platform, row.deviceName)) {
+      return null;
+    }
+    return model;
+  }
+
+  /// A Harmony long poll can take 25 seconds to deliver its first event.
+  /// Check the live member list first when an older install needs repair.
+  Future<void> refreshModelIfNeeded() async {
+    if (_modelUpgrade != null && isConfigured && isLinked) {
+      await refreshDevices();
+    }
+  }
+
+  bool _sameMembership(int generation, String group, String id) =>
+      !_disposed &&
+      !_pairMutationInProgress &&
+      isLinked &&
+      generation == _membershipGeneration &&
+      group == groupId &&
+      id == deviceId;
+
   Future<void> refreshDevices() async {
-    if (!_state.isLinked || _pairMutationInProgress) return;
+    if (_disposed || !isLinked || _pairMutationInProgress) return;
     final generation = _membershipGeneration;
-    final expectedGroup = _state.groupId;
+    final group = groupId;
+    final id = deviceId;
+    final request = ++_devicesRequest;
+    bool current() => _sameMembership(generation, group, id);
     try {
       final (serverTimeMs, list) =
           await apiClient.listDevices(bearerToken: _state.deviceToken);
-      if (generation != _membershipGeneration || expectedGroup != _state.groupId) return;
+      if (!current() || request != _devicesRequest) return;
       _updateClockOffset(serverTimeMs);
       _state.devices = list;
+      final self = _currentDevice;
+      if (hasDeviceModelPlatform(platform) &&
+          self != null &&
+          self.deviceName.isNotEmpty &&
+          !isDefaultDeviceLabel(platform, self.deviceName)) {
+        // Reconcile a remote rename and the local name used on future pairing.
+        if (self.deviceName != _state.deviceName) {
+          _state.deviceName = self.deviceName;
+          _state.deviceNameIsCustom = false;
+        }
+      }
       await _persistState();
+      if (!current() || request != _devicesRequest) return;
       _safeNotify();
+      // Never derive another member's name from this phone. A local fallback
+      // alone cannot authorize a rename: check the fresh, authenticated row.
+      final model = _modelUpgrade;
+      if (self == null ||
+          model == null ||
+          _nameWrite != null ||
+          !isConfigured ||
+          _pairCommandActive ||
+          !current()) {
+        return;
+      }
+      try {
+        await _writeDeviceName(model, custom: false);
+      } on SyncApiException catch (error) {
+        if (error.code == 'DEVICE_REVOKED' || error.code == 'UNAUTHORIZED') {
+          rethrow;
+        }
+        // The list is valid even if this optional update failed. Retry on
+        // the next refresh, without rolling back any learning progress.
+        debugPrint('Device model update failed (${error.statusCode}).');
+      }
     } on SyncApiException catch (e) {
-      if (generation != _membershipGeneration || expectedGroup != _state.groupId) return;
+      if (!current()) return;
       if (e.code == 'DEVICE_REVOKED' || e.code == 'UNAUTHORIZED') {
         await _handleRevoked();
         return;
@@ -1184,19 +1320,54 @@ class SyncEngine extends ChangeNotifier {
   }
 
   Future<void> renameCurrentDevice(String newName) async {
-    if (!_state.isLinked) return;
-    final (serverTimeMs, updated) = await apiClient.renameDevice(
-      bearerToken: _state.deviceToken,
-      deviceName: newName,
-    );
-    _updateClockOffset(serverTimeMs);
-    _state.deviceName = updated.deviceName;
-    _state.devices = [
-      for (final d in _state.devices)
-        d.deviceId == updated.deviceId ? updated : d,
-    ];
-    await _persistState();
-    _safeNotify();
+    if (_disposed || !isLinked || _pairMutationInProgress) return;
+    final generation = _membershipGeneration;
+    final group = groupId;
+    final id = deviceId;
+    // An explicit choice must be sent last, even during an automatic upgrade.
+    while (_nameWrite != null) {
+      await _nameWrite;
+      if (!_sameMembership(generation, group, id)) return;
+    }
+    await _writeDeviceName(newName, custom: true);
+  }
+
+  Future<void> _writeDeviceName(String name, {required bool custom}) async {
+    final generation = _membershipGeneration;
+    final group = groupId;
+    final id = deviceId;
+    final done = Completer<void>();
+    _nameWrite = done.future;
+    try {
+      final (serverTimeMs, updated) = await apiClient.renameDevice(
+        bearerToken: _state.deviceToken,
+        deviceName: name,
+      );
+      if (!_sameMembership(generation, group, id)) return;
+      if (updated.deviceId != id ||
+          !updated.isCurrent ||
+          updated.deviceName.isEmpty ||
+          (!custom && updated.deviceName != name)) {
+        throw const SyncApiException(
+            statusCode: 502,
+            code: 'INVALID_RENAME',
+            message: 'Invalid device name response.');
+      }
+      // An older GET may still be on its way back from the server.
+      _devicesRequest++;
+      _updateClockOffset(serverTimeMs);
+      _state.deviceName = updated.deviceName;
+      _state.deviceNameIsCustom = custom;
+      _state.devices = [
+        for (final d in _state.devices)
+          d.deviceId == updated.deviceId ? updated : d,
+      ];
+      await _persistState();
+      _safeNotify();
+    } finally {
+      _nameWrite = null;
+      done.complete();
+    }
   }
 
   Future<void> revokeDevice(String targetDeviceId) async {
@@ -1271,6 +1442,7 @@ class SyncEngine extends ChangeNotifier {
     _statusMessage = message;
     _state = SyncStateSnapshot(
       deviceName: deviceName,
+      deviceNameIsCustom: _state.deviceNameIsCustom,
       platform: platform,
     );
     _status = nextStatus;

@@ -266,7 +266,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(surface), bounds);
       expect(find.byKey(const ValueKey('sync_leave_group_btn')).hitTestable(), findsOneWidget);
+      // At the top, a fresh pull below 29% of the 620px sheet returns.
       await tester.drag(viewport, const Offset(0, 125));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface), bounds);
+      await tester.drag(viewport, const Offset(0, 200));
       await tester.pumpAndSettle();
       expect(surface, findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());

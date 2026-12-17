@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'sync_theme.dart';
@@ -130,7 +129,7 @@ class _SyncShowcaseState extends State<SyncShowcase> with SingleTickerProviderSt
   void didChangeDependencies(){
     super.didChangeDependencies();
     final reduced=MediaQuery.disableAnimationsOf(context);
-    final enabled=!reduced&&TickerMode.of(context);
+    final enabled=!reduced&&TickerMode.valuesOf(context).enabled;
     if(enabled==_enabled&&reduced==_reduced)return;
     _enabled=enabled;_reduced=reduced;_schedule();
   }

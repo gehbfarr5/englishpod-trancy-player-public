@@ -93,7 +93,7 @@ public final class PairingScannerPlugin implements FlutterPlugin, ActivityAware,
                 result.success(hasCamera());
                 break;
             case "deviceDisplayName":
-                result.success(Build.MODEL);
+                result.success(DeviceDisplayName.from(Build.BRAND, Build.MANUFACTURER, Build.MODEL));
                 break;
             case "scanQrCode":
                 if (pending != null) {

@@ -29,6 +29,27 @@ String sanitizeSyncDisplayName(String? raw, String fallback) {
   return String.fromCharCodes(clean.runes.take(32)).trim();
 }
 
+/// Only exact, platform-specific defaults are eligible. Never use prefix
+/// matching: names such as "iPhone for work" must survive an upgrade.
+const _deviceDefaults = <String, Set<String>>{
+  'harmonyos': {'harmonyos', 'harmonyos device'},
+  'ios': {'ios', 'ios device', 'iphone'},
+  'ipad': {'ios', 'ios device', 'ipad', 'ipados'},
+  'android': {'android', 'android device'},
+};
+
+bool hasDeviceModelPlatform(String platform) =>
+    _deviceDefaults.containsKey(platform);
+
+bool isDefaultDeviceLabel(String platform, String name) {
+  final defaults = _deviceDefaults[platform];
+  if (defaults == null) return false;
+  final value = name.trim().toLowerCase();
+  return value.isEmpty ||
+      value == 'englishpod device' ||
+      defaults.contains(value);
+}
+
 /// The native host supplies a public model name, never a hardware identifier.
 String harmonySyncDeviceName(String? nativeModel) =>
     sanitizeSyncDisplayName(nativeModel, 'HarmonyOS device');

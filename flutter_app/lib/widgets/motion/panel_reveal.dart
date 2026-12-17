@@ -1,10 +1,10 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
-/// Flutter port of Transitions.dev Panel reveal and Page side-by-side.
-/// https://transitions.dev/transitions/panel-reveal/
-/// https://transitions.dev/transitions/page-side-by-side/
+/// Used for the centered web dialog and nested page crossfades.
 const epRevealCurve = Cubic(.22, 1, .36, 1);
 
 class EpPanelRoute<T> extends RawDialogRoute<T> {
@@ -13,21 +13,28 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
     required bool reducedMotion,
     required super.barrierLabel,
     super.barrierColor,
+    this.centered = false,
   }) : super(
-          transitionDuration:
-              reducedMotion ? Duration.zero : const Duration(milliseconds: 400),
+          transitionDuration: reducedMotion
+              ? Duration.zero
+              : Duration(milliseconds: centered ? 400 : 340),
           transitionBuilder: (context, animation, secondaryAnimation, child) =>
               child,
         );
 
+  final bool centered;
+
   @override
   Duration get reverseTransitionDuration => transitionDuration == Duration.zero
       ? Duration.zero
-      : const Duration(milliseconds: 350);
+      : Duration(milliseconds: centered ? 350 : 240);
+
+  late final _PanelController _motion;
 
   @override
-  AnimationController createAnimationController() => _PanelController(
+  AnimationController createAnimationController() => _motion = _PanelController(
         vsync: navigator!,
+        centered: centered,
         duration: transitionDuration,
         reverseDuration: reverseTransitionDuration,
       );
@@ -51,51 +58,87 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
   }
 }
 
-/// Store the visible fraction on the route itself. Flutter then shortens a
-/// reversal by the actual distance travelled, as CSS transitions do. The
-/// surface, blur and scrim all follow this one clock in either direction.
+/// The route value is the fraction of the sheet on screen, both during
+/// animations and under the finger. The barrier reads this same fraction.
 class _PanelController extends AnimationController {
   _PanelController({
     required super.vsync,
     required super.duration,
     required super.reverseDuration,
+    required this.centered,
   });
+
+  final bool centered;
+  double releaseVelocity = 0;
+  double height = 0;
 
   @override
   TickerFuture forward({double? from}) {
     if (from != null) value = from;
-    return animateTo(upperBound, curve: epRevealCurve);
+    return animateTo(1,
+        curve: centered ? epRevealCurve : const Cubic(.27, .60, .33, 1));
+  }
+
+  void restore() {
+    animateTo(
+      1,
+      duration: duration == Duration.zero
+          ? Duration.zero
+          : const Duration(milliseconds: 235),
+      curve: const Cubic(.22, .65, .36, 1),
+    );
   }
 
   @override
   TickerFuture reverse({double? from}) {
     if (from != null) value = from;
-    return animateBack(lowerBound, curve: epRevealCurve);
+    if (centered) return animateBack(0, curve: epRevealCurve);
+    // Shorten a partial close while preserving a readable tail on a flick.
+    var time =
+        reverseDuration! * math.max(.38, math.pow(value, .68).toDouble());
+    if (releaseVelocity > 260) {
+      final ms = (height * value * 1050 / releaseVelocity).clamp(112, 340);
+      final coast = Duration(milliseconds: ms.round());
+      if (coast < time) time = coast;
+    }
+    return animateBack(
+      0,
+      duration: time,
+      curve: releaseVelocity > 150
+          ? const Cubic(.24, .39, .47, .97)
+          : const Cubic(.42, 0, .70, .36),
+    );
   }
 }
 
-/// Animate only the bounded panel surface, keeping its layout fixed.
+/// Only the transform and barrier move. The sheet stays laid out at its real
+/// content height, including when a nested page changes height.
 class EpPanelReveal extends StatelessWidget {
   const EpPanelReveal({super.key, required this.child});
-
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final animation = ModalRoute.of(context)!.animation!;
+    final route = ModalRoute.of(context)! as EpPanelRoute;
+    final animation = route.animation!;
     return AnimatedBuilder(
       animation: animation,
-      child: RepaintBoundary(child: child),
-      builder: (context, child) {
+      child: _SheetDrag(route: route, child: RepaintBoundary(child: child)),
+      builder: (context, surface) {
         final hidden = 1 - animation.value;
         return IgnorePointer(
           ignoring: animation.status == AnimationStatus.reverse,
-          child: EpRevealFrame(
-            opacity: animation.value,
-            offset: Offset(0, 93.5 * hidden),
-            blur: 2 * hidden,
-            child: child!,
-          ),
+          child: route.centered
+              ? EpRevealFrame(
+                  opacity: animation.value,
+                  offset: Offset(0, 93.5 * hidden),
+                  blur: 2 * hidden,
+                  child: surface!,
+                )
+              : FractionalTranslation(
+                  translation: Offset(0, hidden),
+                  child: surface!,
+                ),
         );
       },
     );
@@ -159,7 +202,7 @@ Future<T?> showEpBottomPanel<T>({
                 maxHeight: constraints.maxHeight * 9 / 16,
               ),
               child: EpPanelReveal(
-                child: _DraggablePanel(child: Builder(builder: builder)),
+                child: Builder(builder: builder),
               ),
             ),
           ),
@@ -169,45 +212,160 @@ Future<T?> showEpBottomPanel<T>({
   ));
 }
 
-class _DraggablePanel extends StatefulWidget {
-  const _DraggablePanel({required this.child});
+/// Put this inside the vertical scroller. Register the sheet before the
+/// Scrollable *only* if the touch started at the top. A list returning to
+/// its first row keeps the gesture until lift-off.
+class EpPanelScrollContent extends StatelessWidget {
+  const EpPanelScrollContent({super.key, required this.child});
   final Widget child;
 
   @override
-  State<_DraggablePanel> createState() => _DraggablePanelState();
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          final position = Scrollable.of(context, axis: Axis.vertical).position;
+          context.findAncestorStateOfType<_SheetDragState>()?._down(
+                event,
+                allow: position.extentBefore <= 0,
+              );
+        },
+        child: child,
+      );
 }
 
-class _DraggablePanelState extends State<_DraggablePanel> {
-  double _offset = 0;
-  bool _dragging = false;
-
-  void _reset() => setState(() {
-        _offset = 0;
-        _dragging = false;
-      });
+class _SheetDrag extends StatefulWidget {
+  const _SheetDrag({required this.route, required this.child});
+  final EpPanelRoute route;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
+  State<_SheetDrag> createState() => _SheetDragState();
+}
+
+class _SheetDragState extends State<_SheetDrag> {
+  int? _pointer;
+  double _offset = 0;
+  double _height = 0;
+  double _webOffset = 0;
+  bool _dragging = false;
+  late final _gesture = _SheetPull()
+    ..onStart = (_) {
+      final motion = widget.route._motion;
+      _height = context.size!.height;
+      if (_height <= 0 || !widget.route.isCurrent) return;
+      _dragging = true;
+      if (!widget.route.centered) motion.stop();
+      _offset =
+          widget.route.centered ? _webOffset : (1 - motion.value) * _height;
+    }
+    ..onUpdate = (details) {
+      if (!_dragging || !widget.route.isCurrent) return;
+      _offset += details.delta.dy;
+      if (widget.route.centered) {
+        setState(() => _webOffset = math.max(0, _offset));
+      } else {
+        // Only a real pop may reach the dismissed route endpoint.
+        widget.route._motion.value = (1 - _offset / _height).clamp(.001, 1.0);
+      }
+    }
+    ..onEnd = (details) => _end(details.primaryVelocity ?? 0);
+
+  void _down(PointerDownEvent event, {bool allow = true}) {
+    if (_pointer != null || !widget.route.isCurrent) return;
+    _pointer = event.pointer;
+    if (allow &&
+        event.buttons == kPrimaryButton &&
+        !(event.kind == PointerDeviceKind.mouse && widget.route.centered)) {
+      _gesture.addPointer(event);
+    }
+  }
+
+  void _lift(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    if (event is PointerCancelEvent) _end(0, cancelled: true);
+  }
+
+  void _end(double velocity, {bool cancelled = false}) {
+    if (!_dragging || !widget.route.isCurrent) return;
+    _dragging = false;
+    final motion = widget.route._motion;
+    final offset = (1 - motion.value) * _height;
+    final dismiss = widget.route.centered
+        ? _webOffset > 68
+        : velocity > -420 &&
+            (offset > .29 * _height || (offset > 12 && velocity > 700));
+    if (!cancelled && dismiss) {
+      motion.height = _height;
+      motion.releaseVelocity = velocity;
+      Navigator.of(context).pop();
+    } else if (widget.route.centered) {
+      setState(() => _webOffset = 0);
+    } else {
+      motion.restore();
+    }
+  }
+
+  @override
+  void dispose() {
+    _gesture.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
         behavior: HitTestBehavior.opaque,
-        onVerticalDragStart: (_) => setState(() => _dragging = true),
-        onVerticalDragUpdate: (details) => setState(() {
-          _offset = (_offset + details.delta.dy).clamp(0.0, double.infinity);
-        }),
-        onVerticalDragCancel: _reset,
-        onVerticalDragEnd: (details) {
-          if (_offset > 68 || (details.primaryVelocity ?? 0) > 700) {
-            Navigator.of(context).pop();
-          } else {
-            _reset();
-          }
-        },
-        child: AnimatedContainer(
-          duration: _dragging || MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 220),
-          curve: epRevealCurve,
-          transform: Matrix4.translationValues(0, _offset, 0),
-          child: widget.child,
-        ),
+        onPointerDown: _down,
+        onPointerUp: _lift,
+        onPointerCancel: _lift,
+        child: widget.route.centered
+            ? AnimatedContainer(
+                duration: _dragging || MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                transform: Matrix4.translationValues(0, _webOffset, 0),
+                child: widget.child,
+              )
+            : widget.child,
       );
+}
+
+/// Compete with taps and scrolling rather than moving both at the same
+/// time. Once a pull wins, reversing direction can bring the panel back.
+class _SheetPull extends VerticalDragGestureRecognizer {
+  _SheetPull() {
+    dragStartBehavior = DragStartBehavior.down;
+    onlyAcceptDragOnThreshold = true;
+    gestureSettings = const DeviceGestureSettings(touchSlop: 10);
+    minFlingDistance = 12;
+  }
+
+  Offset? _origin;
+  bool _ignoreMoves = false;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _origin = event.position;
+    _ignoreMoves = false;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (_ignoreMoves && event is PointerMoveEvent) return;
+    if (_origin != null && event is PointerMoveEvent) {
+      final delta = event.position - _origin!;
+      if (delta.dy < -10 ||
+          (delta.dx.abs() > 10 && delta.dy < delta.dx.abs() * 1.2)) {
+        resolve(GestureDisposition.rejected);
+        // An uncontested drag can already own the arena. Ignore further
+        // direction changes until lift-off in that case, too.
+        _ignoreMoves = true;
+        return;
+      }
+      if (delta.dy > 10) _origin = null;
+    }
+    super.handleEvent(event);
+  }
 }

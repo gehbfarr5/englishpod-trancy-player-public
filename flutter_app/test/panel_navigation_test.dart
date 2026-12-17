@@ -20,7 +20,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(tester.element(panel), same(original));
       expect(find.byType(AnimatedModalBarrier), findsOneWidget);
-      expect(find.byType(EpPageSideBySide), findsOneWidget);
+      expect(
+        find.descendant(of: panel, matching: find.byType(EpPageSideBySide)),
+        findsOneWidget,
+      );
       expect(more, findsOneWidget);
       expect(speed, findsOneWidget);
       await tester.pumpAndSettle();

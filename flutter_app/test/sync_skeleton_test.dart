@@ -5,8 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'sync_qr_render_test.dart' show tokens;
+
 void main() {
-  testWidgets('QR highlight sweeps from left to right', (tester) async {
+  testWidgets(
+      'one neutral highlight crosses the matrix, label and slots together',
+      (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(800, 600);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -14,37 +18,58 @@ void main() {
 
     final boundaryKey = GlobalKey();
     await tester.pumpWidget(MaterialApp(
-      home: Center(
+      home: Scaffold(
+          body: Center(
         child: RepaintBoundary(
           key: boundaryKey,
-          child: const SyncQrSkeleton(
-              size: 180, color: Colors.grey, isDark: false),
+          child: SyncQrSkeleton(size: 180, tokens: tokens(false)),
         ),
-      ),
+      )),
     ));
     final boundary =
         tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
 
-    Future<(int, int)> qrBrightness() async {
+    // Compare the same pixels over time. The QR dots and the glyphs are
+    // asymmetric, so comparing raw left/right brightness would be misleading.
+    Future<List<int>> capture() async {
       return (await tester.runAsync(() async {
         final image = await boundary.toImage(pixelRatio: 1);
         final pixels =
             (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-        int sample(int x) => pixels.getUint8((90 * image.width + x) * 4);
-        final result = (sample(30), sample(150));
         image.dispose();
-        return result;
+        return pixels.buffer.asUint8List();
       }))!;
     }
 
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 850));
-    final (earlyLeft, earlyRight) = await qrBrightness();
-    expect(earlyLeft, greaterThan(earlyRight));
-
-    await tester.pump(const Duration(milliseconds: 100));
-    final (lateLeft, lateRight) = await qrBrightness();
-    expect(lateRight, greaterThan(lateLeft));
+    final idle = await capture();
+    await tester.pump(const Duration(milliseconds: 680));
+    final left = await capture();
+    await tester.pump(const Duration(milliseconds: 440));
+    final right = await capture();
+    for (final (start, end) in [(0, 180), (188, 206), (212, 242)]) {
+      var onLeft = 0, onRight = 0;
+      for (int y = start; y < end; ++y) {
+        for (int x = 0; x < 180; ++x) {
+          final i = (y * 180 + x) * 4;
+          if (idle[i + 3] == 0) continue;
+          final earlier = left[i] - idle[i];
+          final later = right[i] - idle[i];
+          if (x < 90 && earlier > later + 2) onLeft++;
+          if (x >= 90 && later > earlier + 2) onRight++;
+          // The fixture's accent is orange; a neutral sweep preserves grey.
+          for (final frame in [left, right]) {
+            if ((frame[i] - frame[i + 2]).abs() > 2) {
+              fail('Unexpected tint at ($x,$y)');
+            }
+          }
+        }
+      }
+      expect(onLeft, greaterThan(12), reason: 'rows $start..$end');
+      expect(onRight, greaterThan(12), reason: 'rows $start..$end');
+    }
+    // The upper edge of the caption line remains transparent (no pill).
+    expect(left[(187 * 180 + 90) * 4 + 3], 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -54,9 +79,8 @@ void main() {
         home: MediaQuery(
             data: MediaQueryData.fromView(tester.view)
                 .copyWith(disableAnimations: reduced),
-            child: const Center(
-                child: SyncQrSkeleton(
-                    size: 180, color: Colors.grey, isDark: false)))));
+            child: Center(
+                child: SyncQrSkeleton(size: 180, tokens: tokens(false))))));
     await show(false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
