@@ -19,6 +19,7 @@ Component({
       type: String,
       value: LIFETIME_UNLOCK_PRICE_YUAN,
     },
+    feedback: {type: String, value: ''},
     loading: {
       type: Boolean,
       value: false,
@@ -32,7 +33,7 @@ Component({
     },
 
     onUnlock(): void {
-      if (this.data.loading) return;
+      if (this.data.loading || this.data.feedback) return;
       this.triggerEvent('unlock');
     },
 

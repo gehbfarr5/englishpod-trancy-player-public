@@ -99,35 +99,6 @@
   mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iIzAwMCI+PHBhdGggZD0iTTEyIDRWMWwtNCA0IDQgNFY2YzMuMzEgMCA2IDIuNjkgNiA2IDAgMS4wMS0uMjUgMS45Ny0uNyAyLjhsMS40NiAxLjQ2QzE5LjU0IDE1LjAzIDIwIDEzLjU3IDIwIDEyYzAtNC40Mi0zLjU4LTgtOC04em0wIDE0Yy0zLjMxIDAtNi0yLjY5LTYtNiAwLTEuMDEuMjUtMS45Ny43LTIuOEw1LjI0IDcuNzRDNC40NiA4Ljk3IDQgMTAuNDMgNCAxMmMwIDQuNDIgMy41OCA4IDggOHYzbDQgNC00LTQtNCA0di0zeiIvPjwvc3ZnPg==');
 }
 
-/* 提示条 */
-.sync-banner {
-  flex: none;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 11px;
-  margin-bottom: 10px;
-  border-radius: 11px;
-  background-color: var(--ep-accent-soft);
-  border: 1px solid var(--ep-stage-box-border);
-}
-
-.sync-banner__text {
-  flex: 1;
-  font-size: 12px;
-  line-height: 1.38;
-  color: var(--ep-text-primary);
-  margin-right: 10px;
-}
-
-.sync-banner__dismiss {
-  flex: none;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ep-accent);
-}
-
 .sync-pages {
   position: relative;
   flex: 1;
@@ -607,7 +578,6 @@
 /* Preserve room for at least one full row on short landscape viewports. */
 @media (max-height: 380px) {
   .sync-sheet--devices { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
-  .sync-sheet--devices .sync-banner { padding: 4px 11px; margin-bottom: 5px; }
   .sync-page--devices .sync-head__titles { flex-flow: row wrap; align-items: center; gap: 0 12px; }
   .sync-page--devices .sync-head, .sync-devices-card { margin-bottom: 6px; }
 }
@@ -686,6 +656,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.sync-device-failure {
+  color: var(--ep-accent);
+  font-size: 11px;
+  font-weight: 700;
 }
 .sync-trash {
   position: relative;
@@ -930,6 +905,10 @@
 }
 
 .sync-btn__text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 13.5px;
   font-weight: 800;
 }

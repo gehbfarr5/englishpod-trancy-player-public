@@ -13,7 +13,9 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
   const service=syncService as any;
   const original={claimPairingCode:service.claimPairingCode,getSnapshot:service.getSnapshot,
     acknowledgePairOutcome:service.acknowledgePairOutcome,clearError:service.clearError,
-    removeDevice:service.removeDevice,leaveGroup:service.leaveGroup};
+    removeDevice:service.removeDevice,leaveGroup:service.leaveGroup,
+    createPairingCode:service.createPairingCode,recoverPendingPairing:service.recoverPendingPairing,
+    syncNow:service.syncNow};
   const snapshot:SyncEngineSnapshot={linked:true,hasLinkedPeers:true,status:'synced',groupId:'g',deviceId:'a',deviceName:'A',
     lastSyncedSeq:1,lastSyncedAtMs:1,pendingCount:0,activeTicket:null,ticketStatus:null,lastClaimedDevice:null,
     errorMessage:'',errorCode:'',revokedNotice:false,remoteChecked:true,pairOutcome:'completed',devices:[
@@ -156,7 +158,13 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       assert.equal(modal.data.confirmRemovalId,'');
       assert.equal(modal.data.busy,false);
       assert.equal(modal.data.deviceCount,2);
-      assert.equal(modal.data.errorMessage,"Couldn't remove device.");
+      assert.deepEqual(modal.data.actionFeedback, {target:'device',deviceId:'b',label:"Couldn't remove device."});
+      assert.equal('errorMessage' in modal.data,false);
+      tap('b');
+      assert.equal(modal.data.confirmRemovalId,'b');
+      assert.equal(modal.data.actionFeedback.target,'');
+      assert.equal(removals,1, 'Retry must never skip confirmation');
+      modal.cancelRemoveDevice();
     });
 
     await t.test('fold only after acknowledgement and reject repeat taps during removal',async()=>{
@@ -182,7 +190,7 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       assert.equal(modal.data.busy,false);
       assert.equal(modal.data.confirmRemovalId,'');
       assert.equal(modal.data.removingId,'');
-      assert.equal(modal.data.errorMessage,'');
+      assert.equal(modal.data.actionFeedback.target,'');
     });
 
     await t.test('second tap on self leaves without a success or revocation banner',async()=>{
@@ -194,9 +202,9 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       assert.equal(modal.data.linked,false);
       assert.equal(modal.data.hasLinkedPeers,false);
       assert.equal(modal.data.subView,'home');
-      assert.equal(modal.data.errorMessage,'');
+      assert.equal(modal.data.actionFeedback.target,'');
       modal.applySnapshot({...unlinked,revokedNotice:true,errorMessage:'Device disconnected.'});
-      assert.equal(modal.data.errorMessage,'');
+      assert.equal(modal.data.actionFeedback.target,'');
     });
     modal.resetPageMotion();
 
@@ -244,7 +252,7 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
         assert.deepEqual(submitted,['K7M9P2XR']);
         assert.equal(view.data.subView,'home');
         assert.equal(view.data.hasLinkedPeers,true);
-        assert.equal(view.data.errorMessage,'');
+        assert.equal(view.data.actionFeedback.target,'');
         view.handleCloseCleanup();
       });
 
@@ -261,13 +269,81 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
             if(reason==='invalid')scans[0].success!({...validQr,result:'not a pairing code'});
             else scans[0].fail!({errMsg:reason});
             assert.equal(view.data.subView,'code');
-            assert.equal(view.data.errorMessage,'');
+            assert.equal(view.data.actionFeedback.target,'');
             assert.equal(view.data.connectFeedback,expected);
             assert.equal(view.data.busy,false);
           }finally{view.handleCloseCleanup();}
         }
       });
     }
+
+    await t.test('QR and retry failures stay inside their button, close cancels feedback',async()=>{
+      const {view}=scanModal('qr');
+      const bad={...unlinked,errorMessage:'Server unavailable',errorCode:'UPSTREAM_TIMEOUT'};
+      service.getSnapshot=()=>bad;
+      service.createPairingCode=async()=>{throw new Error('timeout');};
+      view.onGenerateCode();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view.data.actionFeedback.target,'qr');
+      assert.equal(view.data.actionFeedback.label,'Connection timed out');
+      assert.equal(view.data.busy,false);
+      view.setPanelData({subView:'result',pairCanRetry:true,pairFeedback:'unknown'});
+      assert.equal(view.data.actionFeedback.target,'');
+      service.getSnapshot=()=>({...bad,pairOutcome:'unknownOutcome'});
+      service.recoverPendingPairing=async()=>{throw new Error('timeout');};
+      await view.onPairRetry();
+      assert.equal(view.data.actionFeedback.target,'result');
+      assert.equal(view.data.actionFeedback.label,'Connection timed out');
+      view.handleCloseCleanup();
+      assert.equal(view.data.actionFeedback.target,'');
+    });
+
+    await t.test('only a new background error shows one non-blocking toast',()=>{
+      const {view}=scanModal('code');
+      const toasts:unknown[]=[];
+      (globals.wx as any).showToast=(o:unknown)=>toasts.push(o);
+      view.setPanelData({subView:'home'});
+      const bad={...unlinked,errorMessage:'Network unreachable',errorCode:'NETWORK_ERROR'};
+      view.applySnapshot(bad);
+      view.applySnapshot(bad);
+      assert.deepEqual(toasts,[{title:'No network connection',icon:'none',duration:2400,mask:false}]);
+      view.applySnapshot(unlinked);
+      view.applySnapshot(bad);
+      assert.equal(toasts.length,2);
+      view.handleCloseCleanup();
+    });
+
+    await t.test('manual sync uses the status control without an additional toast',async()=>{
+      const {view}=scanModal('code');
+      let toasts = 0;
+      (globals.wx as any).showToast=()=>{toasts++;};
+      const bad={...current,status:'offline' as const,errorCode:'NETWORK_ERROR',errorMessage:'Offline'};
+      service.getSnapshot=()=>bad;
+      service.syncNow=async()=>{view.applySnapshot(bad);return false;};
+      view.setPanelData({subView:'home'});
+      view.applySnapshot(current);
+      view.onSyncNow();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view.data.statusLabel,'No network connection');
+      assert.equal(view.data.manualFeedback,'idle');
+      assert.equal(toasts,0);
+      view.handleCloseCleanup();
+    });
+
+    await t.test('leaving QR and opening another page ignores the late generation failure',async()=>{
+      const {view}=scanModal('qr');
+      let fail!: (error: Error) => void;
+      service.createPairingCode=()=>new Promise((_,reject)=>{fail=reject;});
+      view.onGenerateCode();
+      view.onCancelSubView();
+      view.onShowCodeInput();
+      fail(new Error('timeout'));
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view.data.subView,'code');
+      assert.equal(view.data.actionFeedback.target,'');
+      assert.equal(view.data.busy,false);
+      view.handleCloseCleanup();
+    });
 
     await t.test('scan cancellation, navigation and closing discard late callbacks and preserve paste',()=>{
       const {view,scans}=scanModal('code');

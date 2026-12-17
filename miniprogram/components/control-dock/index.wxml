@@ -6,7 +6,7 @@
 -->
 <wxs module="prog" src="./progress.wxs" />
 <view class="dock">
-  <!-- Row 1：进度条（经 WXS 视图层直接绑定，零 IPC 开销） -->
+  <!-- Row 1：进度条（WXS 视图层直接更新滑块，台本单独按需刷新） -->
   <view
     class="scrub"
     data-left="{{trackLeft}}"
@@ -14,7 +14,7 @@
     bindtouchstart="{{prog.touchstart}}"
     bindtouchmove="{{prog.touchmove}}"
     bindtouchend="{{prog.touchend}}"
-    bindtouchcancel="{{prog.touchend}}"
+    bindtouchcancel="{{prog.touchcancel}}"
   >
     <view class="scrub__track" id="scrubTrack">
       <view class="scrub__fill" id="scrubFill" style="width: {{scrubbing ? scrubPct : progressPct}}%;"></view>
@@ -39,14 +39,17 @@
       hover-stay-time="150"
       bindtap="onToggle"
     >
-      <view class="dock__play-icon-box">
-        <view class="dock__play-icon ic-unlock {{isUnlock ? 'is-in' : 'is-out'}}"></view>
-        <view class="dock__play-icon ic-loading {{!isUnlock && isLoading ? 'is-in' : 'is-out'}}"></view>
-        <view class="dock__play-icon ic-play {{isUnlock || isLoading || ended || isPlaying ? 'is-out' : 'is-in'}}"></view>
-        <view class="dock__play-icon ic-pause {{isUnlock || isLoading || ended ? 'is-out' : (isPlaying ? 'is-in' : 'is-out')}}"></view>
-        <view class="dock__play-icon ic-replay {{isUnlock || isLoading || !ended ? 'is-out' : 'is-in'}}"></view>
-      </view>
-      <text class="dock__play-label">{{isUnlock ? 'Unlock' : (isLoading ? 'Loading' : (ended ? 'Replay' : (isPlaying ? 'Pause' : 'Play')))}}</text>
+      <text wx:if="{{playbackError && !isUnlock}}" class="dock__play-error" aria-label="{{playbackError}} · Retry" aria-live="polite">Load failed · Retry</text>
+      <block wx:else>
+        <view class="dock__play-icon-box">
+          <view class="dock__play-icon ic-unlock {{isUnlock ? 'is-in' : 'is-out'}}"></view>
+          <view class="dock__play-icon ic-loading {{!isUnlock && isLoading ? 'is-in' : 'is-out'}}"></view>
+          <view class="dock__play-icon ic-play {{isUnlock || isLoading || ended || isPlaying ? 'is-out' : 'is-in'}}"></view>
+          <view class="dock__play-icon ic-pause {{isUnlock || isLoading || ended ? 'is-out' : (isPlaying ? 'is-in' : 'is-out')}}"></view>
+          <view class="dock__play-icon ic-replay {{isUnlock || isLoading || !ended ? 'is-out' : 'is-in'}}"></view>
+        </view>
+        <text class="dock__play-label">{{isUnlock ? 'Unlock' : (isLoading ? 'Loading' : (ended ? 'Replay' : (isPlaying ? 'Pause' : 'Play')))}}</text>
+      </block>
     </view>
 
     <view class="dock__round m3-tactile-90" hover-class="m3-press-90" hover-start-time="0" hover-stay-time="150" bindtap="onNextSentence">

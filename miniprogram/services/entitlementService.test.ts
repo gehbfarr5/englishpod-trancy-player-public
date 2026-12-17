@@ -80,3 +80,53 @@ describe('EntitlementService · 权益读取与持久化', () => {
     assert.equal(isIosWeChatVersionSupported({ platform: 'ios', version: '9.0.0' }), true);
   });
 });
+
+
+test('unsupported iOS reports the error to the unlock button without a second modal', async (t) => {
+  const env = globalThis as any;
+  const original = env.wx;
+  t.after(() => {env.wx = original;});
+  env.wx = {
+    getSystemInfoSync: () => ({platform:'ios', version:'8.0.67'}),
+    showModal: () => assert.fail('Unexpected independent alert'),
+    requestVirtualPayment: () => assert.fail('Unsupported payment should not start'),
+  };
+  const service = new EntitlementService(createMemoryKeyValue());
+  const result = await service.requestUnlockPayment();
+  assert.equal(result.success, false);
+  assert.equal(result.updateRequired, true);
+  assert.equal(service.isVip(), false);
+});
+
+test('payment errors use the original button and do not overwrite a reopened sheet', async (t) => {
+  const env = globalThis as any;
+  const original = {wx:env.wx, Page:env.Page};
+  const toasts: string[] = [];
+  env.wx = {
+    getStorageSync: () => undefined,
+    showToast: ({title}: {title: string}) => toasts.push(title),
+  };
+  let page: any;
+  env.Page = (d: any) => {page = {...d, data: {...d.data, showUnlockModal:true}};};
+  t.after(() => Object.assign(env, original));
+  await import('../pages/player/index');
+  const {entitlementService} = await import('./entitlementService');
+  page.setData = (patch: object) => Object.assign(page.data,patch);
+  let fail!: (result: object) => void;
+  t.mock.method(entitlementService, 'requestUnlockPayment', () => new Promise(resolve => { fail = resolve; }));
+  const payment = page.onConfirmUnlock();
+  fail({success:false,errMsg:'requestVirtualPayment:fail not supported'});
+  await payment;
+  assert.equal(page.data.unlockFeedback,'当前环境不支持支付');
+  assert.deepEqual(toasts,[]);
+  page.onCloseUnlockModal();
+  assert.equal(page.data.unlockFeedback,'');
+  page.data.showUnlockModal=true;
+  const late = page.onConfirmUnlock();
+  page.onCloseUnlockModal();
+  page.data.showUnlockModal=true;
+  fail({success:false,updateRequired:true});
+  await late;
+  assert.equal(page.data.unlockFeedback,'');
+  assert.deepEqual(toasts,['请先更新微信后再支付']);
+});

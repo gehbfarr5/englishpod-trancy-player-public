@@ -133,6 +133,14 @@
   overflow: hidden;
 }
 
+.dock__play-error {
+  color: var(--ep-accent-fg);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.2;
+}
+
 .dock__play-icon-box {
   position: relative;
   width: 30px;

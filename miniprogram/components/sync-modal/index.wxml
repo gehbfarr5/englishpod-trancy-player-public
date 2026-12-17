@@ -14,12 +14,6 @@
       <view class="sync-sheet__grabber"></view>
     </view>
 
-    <!-- 提示横幅 -->
-    <view wx:if="{{errorMessage}}" class="sync-banner">
-      <text class="sync-banner__text">{{errorMessage}}</text>
-      <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
-    </view>
-
     <view class="sync-pages sync-pages--{{pageDirection}} {{departingPage ? 'is-switching' : ''}} {{pageStaging ? 'is-staging' : ''}}">
     <!-- 视图 1：展示This device二维码 -->
     <view wx:if="{{subView === 'qr' || departingPage === 'qr'}}"
@@ -64,7 +58,7 @@
           <text>Waiting for a device…</text>
         </view>
         <view wx:if="{{subView === 'qr' && qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
-          <text class="sync-btn__text">{{ticketExpired ? 'Get a new code' : 'Try again'}}</text>
+          <text class="sync-btn__text">{{actionFeedback.target === 'qr' ? actionFeedback.label : ticketExpired ? 'Get a new code' : 'Try again'}}</text>
         </view>
       </view>
 
@@ -151,7 +145,7 @@
         </view>
         <text wx:if="{{deviceCount>2}}" class="sync-result-device-meta">{{deviceCount}} connected devices</text>
       </view>
-      <view wx:if="{{pairCanRetry}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairRetry" aria-role="button"><text class="sync-btn__text">Try again</text></view>
+      <view wx:if="{{pairCanRetry}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairRetry" aria-role="button"><text class="sync-btn__text" aria-live="polite">{{busy ? 'Checking…' : actionFeedback.target === 'result' ? actionFeedback.label : 'Try again'}}</text></view>
       <view wx:if="{{pairCanDone}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairDone" aria-role="button"><text class="sync-btn__text">Done</text></view>
       <view wx:if="{{!pairCanDone}}" class="sync-subtle-link" bindtap="onClose"><text class="sync-subtle-link__text">Close</text></view>
     </view>
@@ -235,9 +229,9 @@
           show-scrollbar="{{false}}"
         >
           <view wx:for="{{devices}}" wx:key="deviceId"
-            class="sync-device-row {{rowPositioning?'is-positioning':''}} {{confirmRemovalId===item.deviceId?'is-confirming':''}} {{busy&&confirmRemovalId===item.deviceId?'is-committing':''}} {{removingId===item.deviceId?'is-removing':''}}"
+            class="sync-device-row {{rowPositioning?'is-positioning':''}} {{confirmRemovalId===item.deviceId || actionFeedback.deviceId===item.deviceId ? 'is-confirming' : ''}} {{busy&&confirmRemovalId===item.deviceId?'is-committing':''}} {{removingId===item.deviceId?'is-removing':''}}"
             style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
-            <view class="sync-device-row-line" aria-hidden="{{confirmRemovalId===item.deviceId}}">
+            <view class="sync-device-row-line" aria-hidden="{{confirmRemovalId===item.deviceId || actionFeedback.deviceId===item.deviceId}}">
               <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
                 <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
               </view>
@@ -249,18 +243,19 @@
                 <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
               </view>
             </view>
-            <view class="sync-removal-confirm" aria-hidden="{{confirmRemovalId!==item.deviceId}}">
+            <view class="sync-removal-confirm" aria-hidden="{{confirmRemovalId!==item.deviceId && actionFeedback.deviceId!==item.deviceId}}">
               <view class="sync-removal-content">
-                <text class="sync-removal-title">{{item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
-                <view class="sync-removal-cancel" bindtap="cancelRemoveDevice" aria-role="button" aria-label="Cancel" aria-disabled="{{busy}}">
+                <text class="sync-removal-title">{{actionFeedback.deviceId===item.deviceId ? actionFeedback.label : item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
+                <view wx:if="{{actionFeedback.deviceId!==item.deviceId}}" class="sync-removal-cancel" bindtap="cancelRemoveDevice" aria-role="button" aria-label="Cancel" aria-disabled="{{busy}}">
                   <text class="sync-removal-cancel__label">CANCEL</text>
                 </view>
               </view>
             </view>
             <view class="sync-device-action" data-id="{{item.deviceId}}" bindtap="onDirectDeviceAction"
               aria-role="button" aria-disabled="{{busy}}"
-              aria-label="{{confirmRemovalId===item.deviceId ? (item.isCurrent ? 'Confirm disconnect' : 'Confirm removal') : (item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName)}}">
-              <view class="sync-trash" aria-hidden="true">
+              aria-label="{{actionFeedback.deviceId===item.deviceId ? actionFeedback.label : confirmRemovalId===item.deviceId ? (item.isCurrent ? 'Confirm disconnect' : 'Confirm removal') : (item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName)}}">
+              <text wx:if="{{actionFeedback.deviceId===item.deviceId}}" class="sync-device-failure sync-connect-content" aria-live="polite">Retry</text>
+              <view wx:else class="sync-trash" aria-hidden="true">
                 <view class="sync-trash__bucket"></view>
                 <view class="sync-trash__lid"></view>
               </view>

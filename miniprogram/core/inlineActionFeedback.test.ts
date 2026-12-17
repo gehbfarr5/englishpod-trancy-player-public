@@ -154,11 +154,11 @@ test('C2 component stops timers on page hide, subview change, and detach',async(
    let toast:any;
    (globals.wx as any).getClipboardData=({success}:any)=>success({data:''});
    (globals.wx as any).showToast=(options:any)=>{toast=options;};
-   modal.data.subView='code';modal.data.errorMessage='';
+   modal.data.subView='code';
    modal.onPasteCode();
    assert.equal(toast,undefined);
    assert.equal(modal.data.connectFeedback,'Clipboard is empty');
-   assert.equal(modal.data.errorMessage,'');
+   assert.equal('errorMessage' in modal.data,false);
    for(const name of ['resetCapsuleFlight','resetReturnMorph','resetCopyFeedback','resetDeviceMenu','resetInputMorph','resetQrMorph','resetRowMotion','clearCountdownTimer','clearQrRetryTimer'])modal[name]=()=>{};
    definition.lifetimes.detached.call(modal);
    assert.equal(timers.size,0);

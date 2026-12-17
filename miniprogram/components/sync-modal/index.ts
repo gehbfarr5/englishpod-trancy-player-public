@@ -77,6 +77,8 @@ interface ModalRuntime {
   menuTimer?: ReturnType<typeof setTimeout>;
   copyTimer?: ReturnType<typeof setTimeout>;
   feedbackTimer?: ReturnType<typeof setTimeout>;
+  actionTimer?: ReturnType<typeof setTimeout>;
+  lastError?: string;
   codeNoticeTimer?: ReturnType<typeof setTimeout>;
   codeClearTimer?: ReturnType<typeof setTimeout>;
   removalTimer?: ReturnType<typeof setTimeout>;
@@ -93,6 +95,18 @@ function getModalRuntime(instance: object): ModalRuntime {
     runtimeByInstance.set(instance, rt);
   }
   return rt;
+}
+
+function syncFailure(snapshot: SyncEngineSnapshot): string {
+  const labels: Record<string, string> = {
+    INVALID_CODE: 'Invalid pairing code', CODE_NOT_FOUND: 'Invalid pairing code',
+    CODE_EXPIRED: 'Pairing code expired', CODE_USED: 'Code already used',
+    PAIRING_UNAVAILABLE: 'Pairing unavailable', SYNC_NOT_CONFIGURED: 'Sync unavailable',
+    HTTP_404: 'Sync request failed (404)', NETWORK_ERROR: 'No network connection',
+    UPSTREAM_TIMEOUT: 'Connection timed out', UPSTREAM_UNREACHABLE: 'Server unavailable',
+    GROUP_FULL: 'Device limit reached', RATE_LIMITED: 'Too many tries. Try later',
+  };
+  return labels[snapshot.errorCode] || 'Sync request failed';
 }
 
 function formatSyncTime(ms: number): string {
@@ -215,7 +229,7 @@ Component({
     confirmRemovalId:'',rowPositioning:false,rowTransforms:{} as Record<string,string>,
     menuMounted:false, menuExpanded:false, menuDeviceId:'', menuName:'', menuIsSelf:false,
     menuLeft:0,menuTop:0,menuWidth:210,menuHeight:142,menuStartTransform:'none',
-    errorMessage: '',
+    actionFeedback: {target: '', label: '', deviceId: ''},
     renaming: false,
     renameInput: '',
     dragOffsetPx: 0,
@@ -267,6 +281,7 @@ Component({
       const previous = pageFor(this.data.subView, this.data.hasLinkedPeers);
       const next = pageFor(changes.subView ?? this.data.subView,
         changes.hasLinkedPeers ?? this.data.hasLinkedPeers);
+      if (previous !== next) this.resetActionFeedback();
       if (next === 'devices' && previous !== 'devices' && this.data.departingPage !== 'devices') {
         getModalRuntime(this).deviceListScrolled = false;
       }
@@ -360,6 +375,8 @@ Component({
       rt.pairCelebrated=false;
       syncService.init();
       const snap = syncService.getSnapshot();
+      // Do not replay the previous visit's error on the newly opened sheet.
+      rt.lastError = snap.errorMessage || snap.errorCode;
       rt.unsubscribeSync?.();
       rt.unsubscribeSync = syncService.subscribe((snap) => {
         this.applySnapshot(snap);
@@ -377,7 +394,6 @@ Component({
         busy: false,
         manualFeedback: 'idle',
         renaming: false,
-        errorMessage: '',
         ticketExpired: false,
         dragOffsetPx: 0,
         dragging: false,
@@ -393,6 +409,7 @@ Component({
 
     handleCloseCleanup(): void {
       this.stopShowcase(true);
+      this.resetActionFeedback();
       // Keep the drag distance through the close. handleOpen resets it.
       if (this.data.dragging) this.setData({ dragging: false });
       getModalRuntime(this).showcasePlatforms=undefined;
@@ -461,7 +478,6 @@ Component({
         deviceName: snap.deviceName || 'WeChat Mini Program',
         deviceCount: devices.length,
         devices,
-        errorMessage: nextSubView==='code'||snap.revokedNotice?'':snap.errorMessage,
         ticketExpired,
       };
 
@@ -492,6 +508,22 @@ Component({
       else this.setPanelData(patch,()=>{if(acknowledgeCompletion)syncService.acknowledgePairOutcome();});
 
       if (this.data.visible && ready && ticket) this.scheduleDrawQr(ticket.qrPayload);
+
+      // Snapshots repeat during polling. Keep action failures on their own
+      // controls and announce a background failure just once per occurrence.
+      const rt = getModalRuntime(this);
+      const error = snap.errorMessage || snap.errorCode;
+      const fresh = error && error !== rt.lastError;
+      rt.lastError = error;
+      if (!fresh || !this.data.visible || snap.revokedNotice || finishingRemoval ||
+          this.data.pairFlowActive || this.data.manualFeedback === 'running' || nextSubView === 'code') return;
+      if (nextSubView === 'qr' && !ready) {
+        if (!this.data.qrRequestActive && !ticketExpired) this.showActionFeedback('qr', syncFailure(snap));
+      } else if (nextSubView === 'result' && (phase === 'unknown' || phase === 'pending')) {
+        this.showActionFeedback('result', syncFailure(snap));
+      } else {
+        wx.showToast({ title: syncFailure(snap), icon: 'none', duration: 2400, mask: false });
+      }
     },
 
     resetCapsuleFlight():void{
@@ -659,10 +691,18 @@ Component({
       }
     },
 
-    onDismissNotice(): void {
-      syncService.dismissRevokedNotice();
-      syncService.clearError();
-      this.setData({ errorMessage: '' });
+    resetActionFeedback(): void {
+      const rt = getModalRuntime(this);
+      if (rt.actionTimer !== undefined) clearTimeout(rt.actionTimer);
+      rt.actionTimer = undefined;
+      if (this.data.actionFeedback?.target) this.setData({ actionFeedback: {target: '', label: '', deviceId: ''} });
+    },
+
+    showActionFeedback(target: 'qr' | 'result' | 'device', label: string, deviceId = ''): void {
+      const rt = getModalRuntime(this);
+      this.resetActionFeedback();
+      this.setData({ actionFeedback: {target, label, deviceId} });
+      rt.actionTimer = setTimeout(() => this.resetActionFeedback(), 2400);
     },
 
     // -------------------------------------------------------------- 扫码/展码/输码
@@ -712,11 +752,13 @@ Component({
       rt.qrMorphTimer=undefined;
       rt.lastDrawnQrPayload='';
       this.clearQrRetryTimer();
+      if (this.data.qrRequestActive) this.setData({qrRequestActive:false, busy:false});
       if(this.data.qrMorph||this.data.qrSettled||this.data.qrReady||this.data.qrVerifiedCode)this.setData({qrMorph:false,qrTransform:'none',qrSettled:false,qrReady:false,qrVerifiedCode:''});
     },
 
     onGenerateCode(event?:WechatMiniprogram.TouchEvent): void {
       if(this.data.busy||this.data.qrRequestActive)return;
+      this.resetActionFeedback();
       const opening=this.data.subView!=='qr';
       const regenerate=!opening&&this.data.ticketExpired;
       this.resetQrMorph();
@@ -724,7 +766,7 @@ Component({
       const open=(source?:WechatMiniprogram.BoundingClientRectCallbackResult)=>{
         if(generation!==rt.qrGeneration||!this.data.visible)return;
         this.setPanelData({subView:'qr',pageDirection:'forward',busy:true,qrRequestActive:true,qrSettled:!source,qrReady:false,
-          qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',errorMessage:'',ticketExpired:false},()=>{
+          qrMorph:Boolean(source),qrTransform:'none',displayCode:'',qrPayload:'',ticketExpired:false},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-qr-target').boundingClientRect(raw=>{
             if(generation!==rt.qrGeneration||this.data.subView!=='qr')return;
@@ -746,10 +788,19 @@ Component({
           }).exec();
         });
         let verifiedCode='';
-        void syncService.createPairingCode(regenerate).then(ticket=>{verifiedCode=ticket?.code??'';}).catch(()=>undefined).finally(()=>{
-          this.setData({busy:false,qrRequestActive:false,qrVerifiedCode:generation===rt.qrGeneration?verifiedCode:''},()=>{
-            if(generation===rt.qrGeneration&&this.data.visible&&this.data.subView==='qr')this.applySnapshot(syncService.getSnapshot());
-          });
+        void syncService.createPairingCode(regenerate).then(ticket => {
+          verifiedCode = ticket?.code ?? '';
+        }).catch(() => {
+          // The engine records the specific transport error in the snapshot.
+          verifiedCode = '';
+        }).finally(() => {
+          if (generation !== rt.qrGeneration || !this.data.visible || this.data.subView !== 'qr') return;
+          this.setData({busy:false, qrRequestActive:false, qrVerifiedCode:verifiedCode});
+          const snapshot = syncService.getSnapshot();
+          this.applySnapshot(snapshot);
+          if (!verifiedCode && this.data.subView === 'qr' && !this.data.ticketExpired) {
+            this.showActionFeedback('qr', syncFailure(snapshot));
+          }
         });
       };
       open();
@@ -763,7 +814,7 @@ Component({
       this.clearCountdownTimer();
       syncService.clearError();
       this.setPanelData({subView:'home',pageDirection:'back',codeInput:'',codeCells:buildCodeCells(''),
-        codeReady:false,codeFocus:false,errorMessage:''});
+        codeReady:false,codeFocus:false});
     },
 
     resetCopyFeedback(): void {
@@ -800,7 +851,11 @@ Component({
     resetInputMorph():void{
       const rt=getModalRuntime(this);rt.inputGeneration++;
       if(rt.inputTimer!==undefined)clearTimeout(rt.inputTimer);
+      if(rt.codeNoticeTimer!==undefined)clearTimeout(rt.codeNoticeTimer);
+      if(rt.codeClearTimer!==undefined)clearTimeout(rt.codeClearTimer);
       rt.inputTimer=undefined;
+      rt.codeNoticeTimer=undefined;
+      rt.codeClearTimer=undefined;
       if(this.data.inputMorph)this.setData({inputMorph:false,inputTransform:'none'});
     },
 
@@ -813,7 +868,7 @@ Component({
         syncService.clearError();
         this.setPanelData({subView:'code',pageDirection:'forward',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,
           codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,
-          codeFocus:!source,errorMessage:'',inputMorph:Boolean(source),inputTransform:'none'},()=>{
+          codeFocus:!source,inputMorph:Boolean(source),inputTransform:'none'},()=>{
           if(!source)return;
           this.createSelectorQuery().select('#sync-input-target').boundingClientRect(raw=>{
             if(generation!==rt.inputGeneration||!this.data.visible||this.data.subView!=='code')return;
@@ -846,7 +901,7 @@ Component({
           const code=normalizePairingCode(res.data);
           if(!code){this.showCodeFeedback(res.data?'Invalid pairing code':'Clipboard is empty',Boolean(res.data));return;}
           wx.hideToast();
-          this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,errorMessage:'',codeInvalid:false,connectFeedback:''});
+          this.setData({codeInput:formatCodeInput(code),codeCells:buildCodeCells(code),codeReady:true,codeInvalid:false,connectFeedback:''});
         },
         fail:()=>{if(generation===rt.inputGeneration&&this.data.visible&&this.data.subView==='code')this.showCodeFeedback('Clipboard unavailable',false);},
       });
@@ -855,7 +910,7 @@ Component({
     showCodeFeedback(message:string,invalid:boolean):void{
       const rt=getModalRuntime(this);
       if(rt.codeNoticeTimer!==undefined)clearTimeout(rt.codeNoticeTimer);
-      this.setData({connectFeedback:message,codeInvalid:invalid,errorMessage:''});
+      this.setData({connectFeedback:message,codeInvalid:invalid});
       rt.codeNoticeTimer=setTimeout(()=>{
         if(this.data.visible&&this.data.subView==='code')this.setData({connectFeedback:''});
         rt.codeNoticeTimer=undefined;
@@ -921,9 +976,10 @@ Component({
       if(this.data.busy||!this.data.visible)return;
       const previous=this.data.subView,rt=getModalRuntime(this),generation=++rt.pairFlowGeneration;
       rt.pairCelebrated=false;
+      let failed = false;
       this.setPanelData({busy:true,pairFlowActive:true,subView:'code',pageDirection:'forward',
         codeInput:formatCodeInput(normalizedCode),codeCells:buildCodeCells(normalizedCode),codeReady:true,
-        codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,errorMessage:'',codeFocus:false});
+        codeInvalid:false,codeClearing:false,connectFeedback:'',mergeConfirm:false,codeFocus:false});
       try{
         await syncService.claimPairingCode(normalizedCode,()=>new Promise<boolean>(resolve=>{
           if(generation!==rt.pairFlowGeneration||!this.data.visible){resolve(false);return;}
@@ -932,6 +988,7 @@ Component({
         }));
       }catch(_){
         // The engine retains its typed result and recovery journal.
+        failed = true;
       }finally{
         if(generation===rt.pairFlowGeneration&&this.data.visible){
           const snap=syncService.getSnapshot();
@@ -939,13 +996,10 @@ Component({
           const connected=snap.linked&&['completed','alreadyConnected','pending'].includes(phase);
           const next=connected?'home':phase==='unknown'?'result':previous==='qr'?'code':previous;
           this.setPanelData({busy:false,pairFlowActive:false,mergeConfirm:false,subView:next,pageDirection:'forward',
-            errorMessage:next==='code'?'':snap.errorMessage,...this.pairResultPatch(snap)},()=>{
+            ...this.pairResultPatch(snap)},()=>{
               if(connected)syncService.acknowledgePairOutcome();
-              else if(next==='code'&&snap.errorCode){
-                const labels:Record<string,string>={INVALID_CODE:'Invalid pairing code',CODE_NOT_FOUND:'Invalid pairing code',
-                  CODE_EXPIRED:'Pairing code expired',CODE_USED:'Code already used',PAIRING_UNAVAILABLE:'Pairing temporarily unavailable',HTTP_404:'Sync request failed (404)',
-                  NETWORK_ERROR:'No network connection',GROUP_FULL:'Device limit reached',RATE_LIMITED:'Too many tries. Try later'};
-                this.showCodeFeedback(labels[snap.errorCode]||'Sync request failed',
+              else if(next==='code'&&(failed||snap.errorCode||snap.errorMessage)){
+                this.showCodeFeedback(syncFailure(snap),
                   ['INVALID_CODE','CODE_NOT_FOUND','CODE_EXPIRED','CODE_USED'].includes(snap.errorCode));
               }
               if(this.data.subView==='result')this.applySnapshot(syncService.getSnapshot());
@@ -966,7 +1020,7 @@ Component({
 
     onPairDone():void{
       if(this.data.busy||!this.data.pairCanDone)return;
-      this.setPanelData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false,errorMessage:''});
+      this.setPanelData({subView:'home',codeInput:'',codeCells:buildCodeCells(''),codeReady:false,codeFocus:false});
       getModalRuntime(this).pairCelebrated=false;
       syncService.acknowledgePairOutcome();
     },
@@ -974,7 +1028,9 @@ Component({
     async onPairRetry():Promise<void>{
       if(this.data.busy||!this.data.pairCanRetry)return;
       const rt=getModalRuntime(this),generation=++rt.pairFlowGeneration,recover=this.data.pairFeedback==='unknown';
-      this.setData({busy:true,pairFlowActive:true,errorMessage:''});
+      this.resetActionFeedback();
+      this.setData({busy:true,pairFlowActive:true});
+      let failed = false;
       try{
         if(recover)await syncService.recoverPendingPairing();
         else await syncService.syncNow();
@@ -984,9 +1040,18 @@ Component({
           if(ticket&&snap.activeTicket)this.setPanelData({subView:'qr',qrSettled:true,qrVerifiedCode:snap.activeTicket.code,qrRequestActive:false});
           else this.setPanelData({subView:'home'});
         }
-      }catch(_){if(generation===rt.pairFlowGeneration&&this.data.visible)this.setData({errorMessage:'Try again.'});}
-      finally{
-        if(generation===rt.pairFlowGeneration&&this.data.visible)this.setData({busy:false,pairFlowActive:false},()=>this.applySnapshot(syncService.getSnapshot()));
+      } catch {
+        failed = true;
+      } finally {
+        if (generation === rt.pairFlowGeneration && this.data.visible) {
+          this.setData({busy:false, pairFlowActive:false});
+          const snapshot = syncService.getSnapshot();
+          this.applySnapshot(snapshot);
+          if (this.data.subView === 'result' && this.data.pairCanRetry &&
+              (failed || snapshot.errorMessage || snapshot.errorCode)) {
+            this.showActionFeedback('result', syncFailure(snapshot));
+          }
+        }
       }
     },
 
@@ -998,7 +1063,7 @@ Component({
       const generation = ++rt.manualGeneration;
       if (rt.feedbackTimer !== undefined) clearTimeout(rt.feedbackTimer);
       rt.feedbackTimer = undefined;
-      this.setData({ manualFeedback: 'running', statusLabel: 'Checking…', errorMessage: '' });
+      this.setData({ manualFeedback: 'running', statusLabel: 'Checking…' });
       const visible = () => rt.manualGeneration === generation && this.data.visible &&
         this.data.subView === 'home' && this.data.hasLinkedPeers;
       void (async () => {
@@ -1010,13 +1075,17 @@ Component({
             void syncService.refreshDevices().catch(() => []);
             ok = manualSyncSucceeded(synced, syncService.getSnapshot());
           }
-        } catch (_) {}
+        } catch {
+          ok = false;
+        }
         if (rt.manualGeneration !== generation) return;
         if (!visible()) {
           this.setData({ manualFeedback:'idle' });
           return;
         }
-        this.setData({ manualFeedback: ok ? 'success' : 'idle', statusLabel: manualSyncStatusLabel(projectSyncPresentation(syncService.getSnapshot(),false).freshness, formatSyncTime(syncService.getSnapshot().lastSyncedAtMs)) });
+        const snapshot = syncService.getSnapshot();
+        const statusLabel = manualSyncStatusLabel(projectSyncPresentation(snapshot,false).freshness, formatSyncTime(snapshot.lastSyncedAtMs));
+        this.setData({ manualFeedback: ok ? 'success' : 'idle', statusLabel: ok ? statusLabel : syncFailure(snapshot) });
         if (ok) {
           rt.feedbackTimer = setTimeout(() => {
             if (visible()) this.setData({ manualFeedback:'idle' });
@@ -1094,6 +1163,7 @@ Component({
       const id=String(event.currentTarget.dataset.id||'');
       const dev=this.data.devices.find(item=>item.deviceId===id);
       if(!dev||this.data.busy||!this.data.visible||this.data.subView!=='home'||!this.data.linked)return;
+      this.resetActionFeedback();
       if(this.data.confirmRemovalId===id)void this.submitRemoveDevice(event);
       else if(dev.isCurrent)this.onLeaveGroup();
       else this.confirmRemoveDevice(dev.deviceId,dev.deviceName);
@@ -1186,7 +1256,7 @@ Component({
       const token={};
       rt.removalToken=token;
       this.resetRowMotion();
-      this.setData({busy:true,errorMessage:''});
+      this.setData({busy:true});
       const finish=(failed=false)=>{
         if(rt.removalToken!==token)return;
         const latest=syncService.getSnapshot();
@@ -1196,8 +1266,13 @@ Component({
         // Replace the folded row and unlock the buttons in a single render.
         this.applySnapshot(latest,true);
         if(failed&&latest.linked){
-          this.setData({errorMessage:latest.errorMessage||
-            (dev.isCurrent?"Couldn't disconnect this device.":"Couldn't remove device.")});
+          const label = latest.errorCode ? syncFailure(latest)
+            : dev.isCurrent ? "Couldn't disconnect this device." : "Couldn't remove device.";
+          if (this.data.hasLinkedPeers && this.data.devices.some(item => item.deviceId === id)) {
+            this.showActionFeedback('device', label, id);
+          } else {
+            wx.showToast({title: label, icon: 'none', duration: 2400, mask: false});
+          }
         }
       };
       let ok: boolean;
