@@ -24,8 +24,15 @@ class _HarmonySheetWarmupState extends State<HarmonySheetWarmup> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _finished = true);
+    // Flutter can finish its synthetic startup frame before ArkWeb presents
+    // the first canvas. Keep the sample through the next vsync, then remove it.
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (!mounted) return;
+      binding.addPostFrameCallback((_) {
+        if (mounted) setState(() => _finished = true);
+      });
+      binding.scheduleFrame();
     });
   }
 

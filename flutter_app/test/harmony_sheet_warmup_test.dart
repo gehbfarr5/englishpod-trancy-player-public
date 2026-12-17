@@ -35,6 +35,9 @@ void main() {
     expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
     await tester.tapAt(const Offset(22, 27));
     expect(taps, 1);
+    // A startup frame can finish without reaching the ArkWeb surface.
+    await tester.pump();
+    expect(find.byType(SyncPlatformMark), findsNWidgets(2));
     await tester.pump();
     expect(find.byType(SyncPlatformMark), findsNothing);
     expect(find.byType(DeviceTrashIcon), findsNothing);
