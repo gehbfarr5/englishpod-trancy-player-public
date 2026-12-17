@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import '../services/transcript_navigation.dart';
+import '../widgets/motion/floating_notice.dart';
 import '../widgets/motion/panel_reveal.dart';
 import 'playback_contract.dart';
 
@@ -35,24 +37,53 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
   int? readIndex;
   double readAlignment = 0;
   bool programmatic = false;
+  final notice = FloatingNotice();
+  bool saved = true;
+  double? preview;
+  double get displayTime => preview ?? p.position;
+  int get displayIndex => findActiveTranscriptSegmentIndex(p.segments, displayTime);
+  bool get following => follow || preview != null;
+
   @override
-  void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); p.addListener(changed); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    p.addListener(changed);
+    if (!p.saved) WidgetsBinding.instance.addPostFrameCallback((_) => changed());
+  }
   @override
-  void dispose() { hideTimer?.cancel(); p.removeListener(changed); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
+  void dispose() { notice.clear(); hideTimer?.cancel(); p.removeListener(changed); WidgetsBinding.instance.removeObserver(this); super.dispose(); }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) { if (state != AppLifecycleState.resumed) unawaited(p.checkpoint()); }
   void changed() {
     if (!mounted) return;
+    if (saved != p.saved) {
+      saved = p.saved;
+      if (saved) {
+        notice.clear();
+      } else {
+        notice.show(context, 'Progress is not saved. It remains available in this session.', dark: true);
+      }
+    }
+    if (p.loading || p.error != null) preview = null;
     final nextIdentity = '${p.lesson?.lessonId}/${p.track}';
     if (nextIdentity != identity) { identity = nextIdentity; follow = true; lastIndex = -1; }
     setState(() {});
-    if (follow && p.activeIndex != lastIndex) {
-      lastIndex = p.activeIndex;
-      WidgetsBinding.instance.addPostFrameCallback((_) => align(p.activeIndex, .28));
+    final index = displayIndex;
+    if (following && index != lastIndex) {
+      lastIndex = index;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && following && lastIndex == index) align(index, .28);
+      });
     }
   }
   void align(int index, double alignment) {
     if (!mounted || !itemController.isAttached || p.segments.isEmpty) return;
+    if (preview != null && !MediaQuery.disableAnimationsOf(context)) {
+      unawaited(itemController.scrollTo(index: index, alignment: alignment,
+          duration: const Duration(milliseconds: 160), curve: Curves.easeOutCubic));
+      return;
+    }
     programmatic = true;
     itemController.jumpTo(index: index.clamp(0, p.segments.length - 1), alignment: alignment.clamp(-1, 1));
     programmatic = false;
@@ -65,13 +96,13 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
   void touch() {
     if (!secondary) setState(() => secondary = true);
     hideTimer?.cancel();
-    hideTimer = Timer(const Duration(seconds: 4), () { if (mounted && p.immersive) setState(() => secondary = false); });
+    hideTimer = Timer(const Duration(seconds: 4), () { if (mounted && p.immersive && preview == null) setState(() => secondary = false); });
   }
   Future<void> open(String id, EntryIntent intent, {bool play = false}) async {
     setState(() { library = false; follow = true; secondary = true; });
     touch(); await p.open(id, intent, requestPlay: play);
   }
-  void back() { unawaited(p.checkpoint()); setState(() => library = true); }
+  void back() { preview = null; unawaited(p.checkpoint()); setState(() => library = true); }
   Widget button(String label, IconData icon, VoidCallback? action, {bool selected = false}) => IconButton(
     tooltip: label, onPressed: action, isSelected: selected,
     style: IconButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: selected ? const Color(0xff71dda6) : null),
@@ -80,8 +111,9 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Scaffold(body: SafeArea(child: LayoutBuilder(builder: (context, box) {
     if (previousWidth != null && previousWidth != box.maxWidth && !library) {
-      final index = follow ? p.activeIndex : readIndex;
-      final alignment = follow ? .28 : readAlignment;
+      if ((previousWidth! >= 1000) != (box.maxWidth >= 1000)) preview = null;
+      final index = following ? displayIndex : readIndex;
+      final alignment = following ? .28 : readAlignment;
       WidgetsBinding.instance.addPostFrameCallback((_) { if (index != null) align(index, alignment); });
     }
     previousWidth = box.maxWidth;
@@ -97,7 +129,6 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
         subtitle: Text('${summary.lessonNumber.toString().padLeft(3,'0')}  ${summary.title}'),
         onTap: () => open(id!, EntryIntent.resume),
         trailing: button('Play continue listening', Icons.play_arrow_rounded, () => open(id!, EntryIntent.resume, play: true))))),
-      if (!p.saved) const Padding(padding: EdgeInsets.all(12), child: Text('Progress could not be saved. It remains available in this session.')),
       Expanded(child: Theme(
         data: Theme.of(context).copyWith(splashFactory: NoSplash.splashFactory,
           splashColor: Colors.transparent, highlightColor: Colors.transparent),
@@ -111,35 +142,32 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
   }
   Widget buildPlayer(bool wide) => Column(children: [
     SizedBox(height: 60, child: Row(children: [button('Library', Icons.arrow_back_rounded, back),
-      Expanded(child: Text(p.lesson == null ? 'Loading lesson…' : '${p.lesson!.lessonNumber.toString().padLeft(3,'0')} · ${p.lesson!.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18))),
+      Expanded(child: Text(p.lesson == null ? (p.loading ? 'Loading lesson…' : 'EnglishPod') : '${p.lesson!.lessonNumber.toString().padLeft(3,'0')} · ${p.lesson!.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18))),
       if (!p.immersive || secondary) ...[
         for (final t in ['pb','dg','vocab']) TextButton(onPressed: () => p.switchTrack(t), child: Text(t == 'pb' ? 'Podcast' : t == 'dg' ? 'Dialogue' : 'Vocab', style: TextStyle(color: p.tab == t ? const Color(0xff71dda6) : Colors.grey)))],
       button(p.immersive ? 'Standard mode' : 'Immersive mode', p.immersive ? Icons.fullscreen_exit : Icons.fullscreen, () { p.toggleImmersive(); touch(); }),
     ])),
-    if (p.error != null || p.waitingGesture || !p.saved) Material(color: const Color(0xff352b20), child: Row(children: [
-      Expanded(child: Padding(padding: const EdgeInsets.all(8), child: Text(p.error ?? (p.waitingGesture ? 'Click Play to allow browser audio.' : 'Progress not saved; storage will retry.')))),
-      if (p.error != null) TextButton(onPressed: p.retry, child: const Text('Retry')),
-      TextButton(onPressed: back, child: const Text('Library'))])),
     Expanded(child: Row(children: [Expanded(child: transcript()), if (wide) SizedBox(width: 276, child: sideControls())])),
     if (!wide) bottomControls(),
   ]);
   Widget transcript() {
-    if (p.lesson == null) return const Center(child: CircularProgressIndicator());
+    if (p.lesson == null) return p.loading ? const Center(child: CircularProgressIndicator()) : const SizedBox.shrink();
     if (p.tab == 'vocab') return ListView(padding: const EdgeInsets.all(32), children: [for (final v in p.lesson!.vocabulary) ListTile(title: Text(v.word, style: const TextStyle(fontSize: 26)), subtitle: Text('${v.pos} · ${v.definition}', style: const TextStyle(fontSize: 20)))]);
+    final index = displayIndex;
     return LayoutBuilder(builder: (context, box) {
       final font = (box.maxWidth / (p.immersive ? 25 : 30)).clamp(22.0, 38.0);
       return Stack(children: [NotificationListener<ScrollNotification>(onNotification: (n) {
         if (n is ScrollStartNotification && n.dragDetails != null && !programmatic) { setState(() => follow = false); }
-        if (!follow && (n is ScrollUpdateNotification || n is ScrollEndNotification)) captureReading();
+        if (!following && (n is ScrollUpdateNotification || n is ScrollEndNotification)) captureReading();
         return false;
       }, child: Listener(onPointerSignal: (event) {
         if (event is PointerScrollEvent) { setState(() => follow = false); WidgetsBinding.instance.addPostFrameCallback((_) => captureReading()); }
       }, child: ScrollablePositionedList.builder(key: const ValueKey('tesla-transcript'),
         itemScrollController: itemController, itemPositionsListener: positions,
-        initialScrollIndex: (follow ? p.activeIndex : readIndex ?? p.activeIndex).clamp(0, p.segments.isEmpty ? 0 : p.segments.length - 1),
-        initialAlignment: follow ? .28 : readAlignment.clamp(0, 1),
+        initialScrollIndex: (following ? index : readIndex ?? index).clamp(0, p.segments.isEmpty ? 0 : p.segments.length - 1),
+        initialAlignment: following ? .28 : readAlignment.clamp(0, 1),
         padding: const EdgeInsets.fromLTRB(32, 24, 32, 80), itemCount: p.segments.length,
-        itemBuilder: (context, i) { final s = p.segments[i], active = i == p.activeIndex;
+        itemBuilder: (context, i) { final s = p.segments[i], active = i == index;
           return Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: InkWell(
             splashFactory: NoSplash.splashFactory,
             splashColor: Colors.transparent,
@@ -149,16 +177,65 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
               height: 1.5, fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               color: active ? Colors.white : const Color(0xff7f8993)))));
         }))),
-        if (!follow) Positioned(bottom: 16, right: 24, child: FilledButton.icon(onPressed: () { setState(() => follow = true); align(p.activeIndex, .28); }, icon: const Icon(Icons.my_location), label: const Text('Current sentence'))),
+        if (!following) Positioned(bottom: 16, right: 24, child: FilledButton.icon(onPressed: () { setState(() => follow = true); align(p.activeIndex, .28); }, icon: const Icon(Icons.my_location), label: const Text('Current sentence'))),
       ]);
     });
   }
-  Widget playButton() => button(p.ended ? 'Replay' : p.wantsPlay ? 'Pause' : 'Play', p.ended ? Icons.replay_rounded : p.wantsPlay ? Icons.pause_rounded : Icons.play_arrow_rounded,
-    p.error != null ? null : () => p.setPlaying(!p.wantsPlay || p.ended));
+  Widget playButton() {
+    final failed = p.error != null;
+    if (!failed && !p.waitingGesture) {
+      return button(p.ended ? 'Replay' : p.wantsPlay ? 'Pause' : 'Play',
+        p.ended ? Icons.replay_rounded : p.wantsPlay ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        () => p.setPlaying(!p.wantsPlay || p.ended));
+    }
+    return SizedBox.square(dimension: 48, child: Tooltip(
+      message: p.error ?? 'Click Play to allow browser audio.',
+      child: TextButton(
+        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+        onPressed: failed ? p.retry : () => p.setPlaying(true),
+        child: Semantics(liveRegion: true, child: FittedBox(child: Column(
+          mainAxisSize: MainAxisSize.min, children: [
+            Icon(failed ? Icons.error_outline : Icons.touch_app_outlined, size: 18),
+            Text(failed ? 'Retry' : 'Play'),
+          ]))),
+      )));
+  }
+
+  Widget slider() {
+    final duration = p.duration.isFinite && p.duration > 0 ? p.duration : 0.0;
+    final enabled = !p.loading && p.error == null && duration > 0;
+    return Listener(
+      onPointerCancel: (_) {
+        if (preview == null) return;
+        // Slider can still deliver onChangeEnd after a pointer cancellation.
+        preview = null;
+        touch();
+        changed();
+        if (!follow && readIndex != null) align(readIndex!, readAlignment);
+      },
+      child: Slider(
+        key: ValueKey(p.generation),
+        value: displayTime.clamp(0.0, duration),
+        max: duration > 0 ? duration : 1,
+        onChangeStart: (value) => preview = value,
+        onChanged: !enabled ? null : (value) {
+          if (preview == null) return;
+          preview = value;
+          changed();
+        },
+        onChangeEnd: (value) {
+          if (preview == null) return;
+          setState(() { preview = null; follow = true; });
+          touch();
+          unawaited(p.seek(value));
+        },
+      ),
+    );
+  }
+
   Widget progress() => Column(mainAxisSize: MainAxisSize.min, children: [
-    Slider(value: p.position.clamp(0, p.duration > 0 ? p.duration : 1).toDouble(), max: p.duration > 0 ? p.duration : 1,
-      onChanged: p.loading ? null : (value) => p.seek(value)),
-    Text('${time(p.position)} / ${time(p.duration)}', style: const TextStyle(color: Color(0xff9daab4))),
+    slider(),
+    Text('${time(displayTime)} / ${time(p.duration)}', style: const TextStyle(color: Color(0xff9daab4))),
   ]);
   Widget navigation() => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
     button('Previous lesson', Icons.skip_previous_rounded, p.canNavigate(-1) ? () => p.navigate(-1) : null),
@@ -176,8 +253,8 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
     if (!p.immersive || secondary) ...options(),
   ]));
   Widget bottomControls() => Material(color: const Color(0xff131c23), child: SizedBox(height: 66, child: Row(children: [
-    navigation(), Expanded(child: Slider(value: p.position.clamp(0, p.duration > 0 ? p.duration : 1).toDouble(), max: p.duration > 0 ? p.duration : 1, onChanged: p.loading ? null : (v) => p.seek(v))),
-    Text('${time(p.position)} / ${time(p.duration)}'),
+    navigation(), Expanded(child: slider()),
+    Text('${time(displayTime)} / ${time(p.duration)}'),
     if (p.loading) const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
     button('More', Icons.more_horiz, () => showEpBottomPanel<void>(context: context,
       builder: (context) => Material(color:Theme.of(context).colorScheme.surface,
