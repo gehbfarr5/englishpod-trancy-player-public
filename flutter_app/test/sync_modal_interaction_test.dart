@@ -855,6 +855,19 @@ void main() {
     engine.dispose();
   });
 
+  testWidgets('web recovery retains only the main dialog close control', (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api, platform: 'web');
+    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_pair_retry_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsOneWidget);
+    expect(find.text('Close'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets('recovering an uncertain ticket puts errors in retry and reuses the request',
       (tester) async {
     final api = _MergeApi();

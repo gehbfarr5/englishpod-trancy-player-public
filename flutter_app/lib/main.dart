@@ -9076,7 +9076,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        // Keep the line width fixed while AnimatedSize reveals its height.
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (first)
             _buildStageBoxHeaderRow(

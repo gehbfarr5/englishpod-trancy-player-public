@@ -796,7 +796,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       if(canDone)_PrimaryButton(key:const ValueKey('sync_pair_done_btn'),label:'Done',icon:Icons.check_rounded,
         tokens:t,feedbackCapable:rejected,feedback:rejected?_transientNotice:null,
         onPressed:_busy?null:_finishPairResult),
-      if(!canDone)TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Close')),
+      if(!canDone && widget.isMobileSheet)
+        TextButton(onPressed:()=>Navigator.of(context).pop(),child:const Text('Close')),
     ]);
   }
 

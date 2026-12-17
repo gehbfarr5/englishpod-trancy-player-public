@@ -256,7 +256,13 @@ void main() {
           w is DecoratedBox &&
           w.decoration is BoxDecoration &&
           (w.decoration as BoxDecoration).color == AppPalette.dark.stageBoxBg);
+      final lastBody = find
+          .descendant(of: stage.last, matching: find.byType(AnimatedSize))
+          .first;
+      final bodyWidth = t.getSize(lastBody).width;
+      expect(bodyWidth, greaterThan(0));
       double checkCorners() {
+        expect(t.getSize(lastBody).width, closeTo(bodyWidth, .01));
         final boxes = t.widgetList<DecoratedBox>(stage);
         final first = boxes.first.decoration as BoxDecoration;
         final last = boxes.last.decoration as BoxDecoration;
