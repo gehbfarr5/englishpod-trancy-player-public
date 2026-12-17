@@ -34,6 +34,46 @@ class SyncQrScanException implements Exception {
 
 enum _ModalViewMode { home, showCode, enterCode, result }
 
+/// Prime the first linked panel layout on ArkWeb after the library has drawn.
+/// The entry lives for one layout pass. No route, paint, focus, clipboard
+/// bridge, engine listener or device request is started for this pass.
+void prepareLinkedSheetLayout({
+  required BuildContext context,
+  required SyncEngine engine,
+  required SyncPaletteTokens tokens,
+  required int completedCount,
+  required int totalCount,
+}) {
+  if (engine.platform != 'harmonyos' || !engine.hasLinkedPeers) return;
+  final entry = OverlayEntry(builder: (_) => Offstage(
+    child: ExcludeFocus(
+      child: TickerMode(
+        enabled: false,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: _ProgressSyncDialog(
+              layoutOnly: true,
+              entrance: kAlwaysCompleteAnimation,
+              engine: engine,
+              tokens: tokens,
+              completedCount: completedCount,
+              totalCount: totalCount,
+              isMobileSheet: true,
+            ),
+          ),
+        ),
+      ),
+    ),
+  ));
+  Overlay.of(context, rootOverlay: true).insert(entry);
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    entry.remove();
+    entry.dispose();
+  });
+}
+
 Future<void> showProgressSyncModal({
   required BuildContext context,
   required SyncEngine engine,
@@ -77,6 +117,7 @@ Future<void> showProgressSyncModal({
 
 class _ProgressSyncDialog extends StatefulWidget {
   final Animation<double> entrance;
+  final bool layoutOnly;
   final SyncEngine engine;
   final SyncPaletteTokens tokens;
   final int completedCount;
@@ -85,6 +126,7 @@ class _ProgressSyncDialog extends StatefulWidget {
   final QrScannerCallback? onScanQr;
 
   const _ProgressSyncDialog({
+    this.layoutOnly = false,
     required this.entrance,
     required this.engine,
     required this.tokens,
@@ -178,6 +220,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   @override
   void initState() {
     super.initState();
+    if (widget.layoutOnly) return;
     if(widget.engine.pairOutcome==SyncPairOutcome.unknownOutcome)_mode=_ModalViewMode.result;
     widget.engine.addListener(_onEngineChanged);
     if (PairingClipboard.host != null) {
@@ -212,13 +255,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   @override
   void dispose() {
-    widget.entrance.removeStatusListener(_afterEntrance);
-    PairingClipboard.host?.hidePaste();
+    if (!widget.layoutOnly) {
+      widget.entrance.removeStatusListener(_afterEntrance);
+      widget.engine.removeListener(_onEngineChanged);
+      PairingClipboard.host?.hidePaste();
+    }
     _pairFlowEpoch++;
     final decision = _mergeDecision;
     _mergeDecision = null;
     if (decision != null && !decision.isCompleted) decision.complete(false);
-    widget.engine.removeListener(_onEngineChanged);
     _deviceScroll.dispose();
     _codeInputController.dispose();
     _codeFocusNode.dispose();
@@ -1059,6 +1104,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ),
     );
 
+    if (widget.layoutOnly) return rawSurface;
     final revealedSurface = EpPanelReveal(child: rawSurface);
     // Web / Tesla retains its centered dialog and close button.
     final Widget modal = isMobile ? revealedSurface : AnimatedPadding(

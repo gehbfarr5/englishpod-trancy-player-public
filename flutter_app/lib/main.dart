@@ -5562,12 +5562,30 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
     _onSyncStateChanged();
     if (engine.isLinked && engine.isConfigured) {
+      if (engine.platform == 'harmonyos' && engine.hasLinkedPeers) {
+        unawaited(_prepareFirstSyncLayout(engine));
+      }
       engine.startRealtime();
       unawaited(engine.refreshModelIfNeeded().catchError((Object error) {
         debugPrint('Initial device refresh failed (${error.runtimeType}).');
       }));
       unawaited(engine.pullIfDue().catchError((_) {}));
     }
+  }
+
+  Future<void> _prepareFirstSyncLayout(SyncEngine engine) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _syncModalOpening || _activeScreen != 'library' ||
+        _isPlaying || _appLifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    prepareLinkedSheetLayout(
+      context: context,
+      engine: engine,
+      tokens: _syncTokensFor(_paletteFor(context)),
+      completedCount: _progressMap.values.where((r) => r.isCompleted).length,
+      totalCount: _lessons.length,
+    );
   }
 
   SyncPaletteTokens _syncTokensFor(AppPalette p) => SyncPaletteTokens.fromColors(

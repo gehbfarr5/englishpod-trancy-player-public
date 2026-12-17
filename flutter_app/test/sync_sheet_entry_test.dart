@@ -28,6 +28,7 @@ Future<SyncEngine> _launch(
   _Devices api, {
   String platform = 'harmonyos',
   bool reducedMotion = false,
+  bool inspectLayout = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(440, 744);
@@ -77,6 +78,18 @@ Future<SyncEngine> _launch(
       qrScanner: (_) async => null,
     ),
   ));
+  if (inspectLayout) {
+    final cached = find.text('Cached phone', skipOffstage: false);
+    for (var i = 0; i < 5 && cached.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(cached, findsOneWidget);
+    expect(find.text('Cached phone'), findsNothing);
+    expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
+    expect(api.requests, 0);
+    await tester.pump();
+    expect(cached, findsNothing);
+  }
   await tester.pump(const Duration(seconds: 3));
   await tester.pumpAndSettle();
   expect(engine.hasLinkedPeers, isTrue);
@@ -92,6 +105,20 @@ final _pill = find.byKey(const ValueKey('top_right_progress_sync_pill'));
 final _sheet = find.byKey(const ValueKey('sync_modal_surface'));
 
 void main() {
+  testWidgets('Harmony prepares cached rows once offstage without syncing',
+      (tester) async {
+    final api = _Devices();
+    await _launch(tester, api, inspectLayout: true);
+    await tester.tap(_pill);
+    await tester.pump();
+    expect(_sheet, findsOneWidget);
+    expect(find.text('Cached phone'), findsOneWidget);
+    expect(api.requests, 0);
+    await tester.pumpAndSettle();
+    expect(api.requests, 1);
+    expect(find.text('Updated phone'), findsOneWidget);
+  });
+
   testWidgets(
       'Harmony presents cached rows for the entire slide and refreshes once on arrival',
       (tester) async {
