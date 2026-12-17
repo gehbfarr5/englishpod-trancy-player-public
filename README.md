@@ -2,9 +2,14 @@
 
 This is the sanitized public continuation of the EnglishPod Trancy Player project. It is the intended canonical source for maintained application code and automation.
 
+## Mobile release 1.0.29 (30)
+
+[Release notes and source pins](release/1.0.29.md) cover iOS, Android and HarmonyOS. The two mobile tags identify the same source tree. Web and WeChat follow separate release schedules.
+
 ## Scope
 
 - Flutter Web/iOS/Android player source
+- HarmonyOS host and Flutter integration
 - WeChat Mini Program source
 - G4 benchmark and regression tooling
 - Sanitized CI and deployment workflow definitions
