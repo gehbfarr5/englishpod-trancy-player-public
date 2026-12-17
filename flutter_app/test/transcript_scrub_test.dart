@@ -22,7 +22,10 @@ class _RecordingAudio extends FakeAudio {
 }
 
 Future<(ContractPlayer, _RecordingAudio)> _open(WidgetTester t,
-    {int count = 10, bool section = false, bool wide = false}) async {
+    {int count = 10,
+    bool section = false,
+    bool wide = false,
+    int? dialogueStart}) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = wide ? const Size(1256, 706) : const Size(390, 844);
   addTearDown(t.view.resetDevicePixelRatio);
@@ -44,7 +47,10 @@ Future<(ContractPlayer, _RecordingAudio)> _open(WidgetTester t,
                 'text': 'Line $i',
                 'start': 100 * i / count,
                 'end': 100 * (i + .95) / count,
-                'in_dialogue_block': section,
+                'in_dialogue_block': section ||
+                    (dialogueStart != null &&
+                        i >= dialogueStart &&
+                        i < dialogueStart + 8),
               },
           ]
       },
@@ -244,6 +250,37 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+      'a Dialogue above the list anchor stays under the finger while toggling',
+      (t) async {
+    final (player, audio) = await _open(t, count: 100, dialogueStart: 40);
+    await player.setPlaying(false);
+    await t.pumpAndSettle();
+    // A backward scrub can leave the positioned list anchored farther down
+    // the transcript than the visible header. Reproduce that layout directly.
+    final list = t.widget<ScrollablePositionedList>(_list);
+    list.itemScrollController!.jumpTo(index: 45, alignment: .84);
+    await t.pumpAndSettle();
+    final header = find.text('Scene Transcript');
+    final y = t.getCenter(header).dy;
+    expect(t.getRect(_list).contains(t.getCenter(header)), isTrue);
+    final position = player.position;
+    for (final state in ['Tap to expand', 'Scene Transcript']) {
+      await t.tapAt(Offset(t.getCenter(_list).dx, y));
+      await t.pump();
+      final label = find.text(state);
+      for (var frame = 0; frame < 16; frame++) {
+        await t.pump(const Duration(milliseconds: 16));
+        expect(t.getCenter(label).dy, closeTo(y, 1.0));
+      }
+      await t.pumpAndSettle();
+      expect(t.getCenter(label).dy, closeTo(y, 1.0));
+    }
+    expect(audio.seeks, isEmpty);
+    expect(player.position, position);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final track in ['pb', 'dg']) {
     testWidgets('$track stage outer corners stay round throughout both motions',
         (t) async {
@@ -283,6 +320,7 @@ void main() {
       final expanded = checkCorners();
       final subtitle = track == 'dg' ? 'Original Scene' : 'Scene Transcript';
       await t.tap(find.text(subtitle));
+      await t.pump(); // Anchor the header before changing row heights.
       await t.pump();
       await t.pump(const Duration(milliseconds: 60));
       final closing = checkCorners();
@@ -290,6 +328,7 @@ void main() {
       final collapsed = checkCorners();
       expect(closing, inExclusiveRange(collapsed, expanded));
       await t.tap(find.text('Tap to expand'));
+      await t.pump(); // Anchor the header before changing row heights.
       await t.pump();
       await t.pump(const Duration(milliseconds: 60));
       expect(checkCorners(), inExclusiveRange(collapsed, expanded));

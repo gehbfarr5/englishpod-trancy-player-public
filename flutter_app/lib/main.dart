@@ -9081,6 +9081,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         children: [
           if (first)
             _buildStageBoxHeaderRow(
+              index: index,
               boxGroupId: stageInfo.boxGroupId,
               badgeText: stageInfo.badgeText,
               subText: stageInfo.subText,
@@ -9104,6 +9105,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   /// Stage Box Header Row with P21 Accordion toggle (`transitions.dev/detail.html?t=accordion`)
   Widget _buildStageBoxHeaderRow({
+    required int index,
     required int boxGroupId,
     required String badgeText,
     required String subText,
@@ -9113,7 +9115,28 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     return _M3TactileScale(
       pressedScale: 0.98,
       feedback: _TactileFeedback.none,
-      onTap: () {
+      onTap: () async {
+        // Rows before the list anchor grow upwards. Anchor this header in
+        // place before changing row heights, or it can move off screen.
+        if (_itemScrollController.isAttached) {
+          for (final item in _itemPositionsListener.itemPositions.value) {
+            if (item.index != index) continue;
+            final segments = _activeSegments;
+            _itemScrollController.jumpTo(
+              index: index,
+              alignment: index == 0 ? 0 : item.itemLeadingEdge.clamp(0.0, 1.0),
+            );
+            // Let rows move between slivers before starting AnimatedSize.
+            await WidgetsBinding.instance.endOfFrame;
+            if (!mounted ||
+                _activeScreen != 'player' ||
+                _playerTab == 'vocab' ||
+                _activeSegments != segments) {
+              return;
+            }
+            break;
+          }
+        }
         setState(() {
           if (_collapsedStageBoxIds.contains(boxGroupId)) {
             _collapsedStageBoxIds.remove(boxGroupId);
