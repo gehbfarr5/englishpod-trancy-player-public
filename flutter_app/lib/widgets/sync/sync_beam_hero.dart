@@ -2,8 +2,8 @@ import 'dart:math' as math;
 import 'dart:ui' show PathMetric;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../services/button_haptics.dart';
 import '../../services/sync/sync_models.dart';
 import 'sync_theme.dart';
 
@@ -96,7 +96,7 @@ class _SyncBeamHeroState extends State<SyncBeamHero>
   }
 
   void _handleTap() {
-    HapticFeedback.selectionClick();
+    buttonHaptic();
     if (!MediaQuery.disableAnimationsOf(context) && !_isWarn) {
       _beamCtrl.forward(from: 0.0).whenComplete(() {
         if (mounted && !_isWarn && !MediaQuery.disableAnimationsOf(context)) {

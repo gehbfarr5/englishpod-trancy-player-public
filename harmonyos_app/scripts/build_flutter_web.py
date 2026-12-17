@@ -347,27 +347,12 @@ def patch_staged_app(stage_dir: Path) -> None:
             'guard_theme_override_2',
         )
 
-    # 2e. Disable Flutter internal splash (rendered natively in ArkUI), remove swipe-back haptic, add [EP_BRIDGE] + JS command bridge
+    # 2e. Disable Flutter internal splash (rendered natively in ArkUI), add [EP_BRIDGE] + JS command bridge
     src = replace_once(
         src,
         "  bool _isSplashActive = true;",
         "  bool _isSplashActive = false;",
         'disable_flutter_splash_flag',
-    )
-    src = replace_once(
-        src,
-        "    if (shouldCompletePop) {\n"
-        "      HapticFeedback.lightImpact();\n"
-        "      setState(() {\n"
-        "        _isInteractivePopActive = false;\n"
-        "        _activeScreen = 'library';\n"
-        "      });",
-        "    if (shouldCompletePop) {\n"
-        "      setState(() {\n"
-        "        _isInteractivePopActive = false;\n"
-        "        _activeScreen = 'library';\n"
-        "      });",
-        'remove_swipe_back_haptic',
     )
     src = replace_once(
         src,

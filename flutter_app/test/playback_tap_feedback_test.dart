@@ -60,6 +60,27 @@ void main() {
   const tick = 'HapticFeedbackType.selectionClick';
   final hero = find.byKey(const ValueKey('web_audio_hero'));
 
+  testWidgets('a track tap ticks once and the Library button stays silent',
+      (tester) async {
+    final (player, _, haptics) = await _open(tester);
+    await tester.tap(find.text('Dialogue'));
+    await tester.pumpAndSettle();
+    expect(player.track, 'dg');
+    expect(haptics, [tick]);
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('web_player')), findsNothing);
+    expect(haptics, [tick]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a theme tap produces only one selection tick', (tester) async {
+    final (_, _, haptics) = await _open(tester, library: true);
+    await tester.tap(find.text('Light'));
+    expect(haptics, [tick]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('one tick after playback advances and one after pause succeeds',
       (tester) async {
     final (player, audio, haptics) = await _open(tester);
@@ -121,7 +142,7 @@ void main() {
   });
 
   testWidgets(
-      'drag and cancelled hold are silent, replay only has its own impact',
+      'drag and cancelled hold are silent, replay ticks once at completion',
       (tester) async {
     final (player, _, haptics) = await _open(tester);
     final drag = await tester.startGesture(tester.getCenter(hero));
@@ -137,11 +158,12 @@ void main() {
     final hold = await tester.startGesture(tester.getCenter(hero));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 1000));
+    expect(haptics, [tick]);
     await hold.up();
     await tester.pumpAndSettle();
     player.tick(.2);
     await tester.pump();
-    expect(haptics, ['HapticFeedbackType.mediumImpact']);
+    expect(haptics, [tick]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

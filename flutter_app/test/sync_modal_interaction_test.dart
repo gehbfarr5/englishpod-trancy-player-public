@@ -31,6 +31,7 @@ Future<SyncEngine> openSync(
   QrScannerCallback? scanner,
   bool useHostScanner = false,
   bool scaleModalOnly = false,
+  String baseUrl = 'https://sync.example.test/api/sync/v1',
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -41,7 +42,7 @@ Future<SyncEngine> openSync(
     apiClient: api ?? FakeSyncApiClient(),
     kvStore: InMemorySyncKeyValueStore(),
     bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
-    baseUrl: 'https://sync.example.test/api/sync/v1',
+    baseUrl: baseUrl,
     platform: platform,
     defaultDeviceName: 'Test device',
     pollInterval: const Duration(days: 1),
@@ -273,6 +274,40 @@ void main() {
       await tester.drag(viewport, const Offset(0, 200));
       await tester.pumpAndSettle();
       expect(surface, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('failed removal floats above the sheet without resetting a scrolled list',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api);
+      await devices(tester, engine, api, 10);
+      await tester.drag(viewport, const Offset(0, -430));
+      await tester.pumpAndSettle();
+      final last = find.byKey(const ValueKey('sync_revoke_extra-10'));
+      final rects = [surface, viewport, add, last].map(tester.getRect).toList();
+      final scroll = tester.widget<SingleChildScrollView>(viewport).controller!;
+      final offset = scroll.offset;
+      expect(offset, greaterThan(0));
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      api.nextError = const SyncApiException(statusCode: 503, code: 'NETWORK_ERROR', message: 'private diagnostics');
+      await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
+      await pumpSheet(tester);
+      final notice = find.text("Couldn't remove device.");
+      expect(notice, findsOneWidget);
+      expect(find.byIcon(Icons.close_rounded), findsNothing);
+      expect(tester.getBottomLeft(notice).dy, lessThan(rects.first.top));
+      expect(scroll.offset, offset);
+      expect([surface, viewport, add, last].map(tester.getRect), rects);
+      expect(api.revokeCalls, 1);
+      expect(last.hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(notice, findsNothing);
+      expect([surface, viewport, add, last].map(tester.getRect), rects);
+      expect(scroll.offset, offset);
+      expect(engine.devices.length, 10);
       await tester.pumpWidget(const SizedBox.shrink());
       engine.dispose();
     });
@@ -805,6 +840,48 @@ void main() {
     expect(calls, ['POST /api/sync/v1/pair/inspect']);
     expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
     expect(tester.getRect(input), bounds);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('unconfigured sync explains local storage in the disabled button', (tester) async {
+    final engine = await openSync(tester, baseUrl: '');
+    final button = find.byKey(const ValueKey('sync_generate_code_btn'));
+    expect(find.descendant(of: button, matching: capsuleLabel('Sync unavailable · Saved locally')), findsOneWidget);
+    expect(tester.widget<ElevatedButton>(find.descendant(of: button,
+        matching: find.byType(ElevatedButton))).onPressed, isNull);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('recovering an uncertain ticket puts errors in retry and reuses the request',
+      (tester) async {
+    final api = _MergeApi();
+    final engine = await openSync(tester, api: api);
+    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'private diagnostics');
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final retry = find.byKey(const ValueKey('sync_pair_retry_btn'));
+    expect(find.descendant(of: retry, matching: capsuleLabel('No network connection')), findsOneWidget);
+    final frame = tester.getRect(retry);
+    await tester.pump(const Duration(seconds: 3));
+    await pumpSheet(tester);
+    expect(tester.getRect(retry), frame);
+    await tester.tap(retry);
+    await pumpSheet(tester);
+    expect(api.createCalls, 2);
+    expect(find.descendant(of: retry, matching: capsuleLabel('No network connection')), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    expect(tester.getRect(retry), frame);
+    api.nextError = null;
+    await tester.pump(const Duration(seconds: 3));
+    await pumpSheet(tester);
+    await tester.tap(retry);
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsOneWidget);
+    expect(api.createCalls, 3);
+    expect(await engine.hasPendingPairAttempt(), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });

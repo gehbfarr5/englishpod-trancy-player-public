@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/lesson_models.dart';
 import 'services/audio_error_policy.dart';
+import 'services/button_haptics.dart';
 import 'services/native_resume.dart';
 import 'services/playback_contract_policy.dart';
 import 'services/sentence_audio_handler.dart';
@@ -30,6 +31,7 @@ import 'services/sync/sync_models.dart';
 import 'services/sync/sync_platform.dart';
 import 'services/sync/sync_storage_bridge.dart';
 import 'widgets/player_transport_icons.dart';
+import 'widgets/motion/floating_notice.dart';
 import 'widgets/motion/panel_reveal.dart';
 import 'widgets/motion/library_reveal.dart';
 import 'widgets/motion/transcript_motion.dart';
@@ -275,6 +277,8 @@ class _MetrolistVerticalThumbShape extends SliderComponentShape {
   }
 }
 
+enum _TranscriptMove { seek, playback, immediate, scrub, settle }
+
 /// Metadata describing whether a transcript segment belongs to a non-host
 /// Stage Container Box (`Dialogue`, `Examples`, or `Phrase / Section`).
 class _StageGroupInfo {
@@ -321,6 +325,7 @@ class _M3TactileScale extends StatefulWidget {
   final VoidCallback? onLongPress;
   final double pressedScale;
   final _TactileFeedback feedback;
+  final bool hapticOnTap;
 
   const _M3TactileScale({
     required this.child,
@@ -328,6 +333,7 @@ class _M3TactileScale extends StatefulWidget {
     this.onLongPress,
     this.pressedScale = 0.94,
     this.feedback = _TactileFeedback.onPress,
+    this.hapticOnTap = true,
   });
 
   @override
@@ -369,7 +375,7 @@ class _M3TactileScaleState extends State<_M3TactileScale> {
                 _setPressed(true);
                 _confirmedRelease = Timer(_M3Motion.durMicro, () => _setPressed(false));
               }
-              HapticFeedback.selectionClick();
+              if (widget.hapticOnTap) buttonHaptic();
               widget.onTap!();
             },
       onLongPressDown: scaleOnPress ? (_) => _setPressed(true) : null,
@@ -1278,7 +1284,7 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
   void _onHoldReachedComplete() {
     if (!mounted || _stage != _HeroHoldStage.inProgress) return;
     // Only haptic anchor during hold (while finger is still pressed down)
-    HapticFeedback.mediumImpact();
+    buttonHaptic();
     setState(() {
       _stage = _HeroHoldStage.complete;
     });
@@ -2015,7 +2021,7 @@ class _HoldToReplayCourseCardState extends State<_HoldToReplayCourseCard>
   void _onHoldReachedComplete() {
     if (!mounted || _stage != _HeroHoldStage.inProgress) return;
     // Only haptic anchor during hold (while finger is still pressed down)
-    HapticFeedback.mediumImpact();
+    buttonHaptic();
     setState(() {
       _stage = _HeroHoldStage.complete;
     });
@@ -3032,7 +3038,7 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
   void _onHoldReachedComplete() {
     if (!mounted || _stage != _HeroHoldStage.inProgress) return;
     // Only haptic anchor during hold (while finger is still pressed down)
-    HapticFeedback.mediumImpact();
+    buttonHaptic();
     setState(() {
       _stage = _HeroHoldStage.complete;
     });
@@ -4463,6 +4469,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   // P21 Accordion state (`transitions.dev/detail.html?t=accordion`)
   final Set<String> _expandedVocabWords = {};
   final Set<int> _collapsedStageBoxIds = {};
+  int _stageLayoutRevision = 0;
 
   List<LessonSummary> _lessons = [];
   LessonDetail? _currentLesson;
@@ -4486,7 +4493,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool _isAudioBuffering = false;
   Timer? _nativeLoadingIndicatorTimer;
   bool _nativeShowAudioLoading = false;
-  bool _isDraggingSlider = false;
+  // Keep the preview separate from playback, checkpoints and the host bridge.
+  ({double seconds, int? index})? _scrubPreview;
+  bool get _isDraggingSlider => _scrubPreview != null;
+  double get _displayPosition => _scrubPreview?.seconds ?? _currentPositionSec;
+  int get _displaySegment => _scrubPreview?.index ?? _activeSegIndex;
   int _audioLoadToken = 0;
   final _resume = NativeResume();
   Completer<void>? _loadingAudio;
@@ -4504,6 +4515,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Future<void> _progressWrites = Future<void>.value();
   int _progressRevision = 0;
   bool _progressSaved = true;
+  final _playbackNotice = FloatingNotice();
   SyncEngine? _syncEngine;
   final _pillSyncStatus = ValueNotifier(SyncStatus.unlinked);
   final _syncProgressPillKey=GlobalKey<SyncProgressPillState>();
@@ -4547,9 +4559,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     } catch (error) {
       debugPrint('Could not apply playback checkpoint: $error');
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('Could not resume. Tap play to retry.')),
-        );
+        _playbackNotice.show(context, 'Could not resume. Tap play to retry.',
+            dark: _isDarkTheme);
       }
       return false;
     }
@@ -4641,13 +4652,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   void _confirmTransportTap() {
     if (!mounted || _appLifecycleState != AppLifecycleState.resumed) return;
-    if (isHarmonyHost) {
-      // ArkWeb forwards this to the same tick as the native buttons.
-      // ignore: avoid_print
-      print('[EP_PLAYBACK_HAPTIC]tick');
-    } else {
-      unawaited(HapticFeedback.selectionClick());
-    }
+    buttonHaptic();
   }
 
   // Both players report play intent before the audio has started. Use their
@@ -4858,7 +4863,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Future<void> _toggleThemeWithCircularReveal(BuildContext buttonContext) async {
     if (_isThemeRevealing) return;
     _isThemeRevealing = true;
-    unawaited(HapticFeedback.lightImpact());
+    buttonHaptic();
 
     // Extract screen metrics and button coordinates BEFORE any async gaps
     final Size screenSize = MediaQuery.sizeOf(context);
@@ -4950,12 +4955,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   Future<void> _resetThemeToSystem(BuildContext buttonContext) async {
     if (_isThemeRevealing) return;
-
-    if (_themePreference == AppThemePreference.system) {
-      unawaited(HapticFeedback.selectionClick());
-      return;
-    }
-    unawaited(HapticFeedback.mediumImpact());
+    buttonHaptic();
+    if (_themePreference == AppThemePreference.system) return;
 
     // Extract screen metrics and button coordinates BEFORE any async gaps
     final Size screenSize = MediaQuery.sizeOf(context);
@@ -5048,6 +5049,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       builder: (btnContext) {
         return _M3TactileScale(
           pressedScale: 0.93,
+          hapticOnTap: false, // The theme handler checks for an ongoing reveal.
           onTap: () => _toggleThemeWithCircularReveal(btnContext),
           onLongPress: () => _resetThemeToSystem(btnContext),
           child: Container(
@@ -5361,6 +5363,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   bool get _useWeb => (kIsWeb && !isHarmonyHost) || widget.webPlayer != null;
 
   void _resetTranscriptScrollController() {
+    _scrubPreview = null;
     _scrollRevision++;
     _manualTranscriptScroll = false;
     _returnCountdownTimer?.cancel();
@@ -5690,6 +5693,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   void _syncWebPlayer() {
     final w = _web;
     if (!mounted || w == null) return;
+    // A failed storage write has no initiating button. Notify once per
+    // failure, even when playback continues to send position updates.
+    if (_progressSaved != w.saved) {
+      _progressSaved = w.saved;
+      if (w.saved) {
+        _playbackNotice.clear();
+      } else {
+        // The first snapshot can arrive during initState, before Overlay
+        // and ModalRoute lookups are allowed.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _progressSaved) return;
+          _playbackNotice.show(context,
+              'Progress is not saved. It remains available in this session.',
+              dark: _isDarkTheme);
+        });
+      }
+    }
     if (w.playing && w.position.isFinite) _audioPulse.value = (w.position * 3).floor();
     final startedPlaying = !_isPlaying && w.playing;
     if (_pendingPlayTap != null) {
@@ -5743,7 +5763,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _lastPlayedLessonId = w.lastOpened ?? w.lessons.firstOrNull?.lessonId ?? '0001';
       _currentTrack = w.track;
       _playerTab = w.tab;
-      if (!_isDraggingSlider) _currentPositionSec = w.position;
+      if (w.loading || w.error != null) _scrubPreview = null;
+      _currentPositionSec = w.position;
       _durationSec = w.duration > 0 ? w.duration : 1;
       _activeSegIndex = w.activeIndex;
       _isPlaying = w.playing;
@@ -5788,7 +5809,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     });
   }
 
-  bool get _webCanHide => !_webWide && _activeScreen == 'player' &&
+  bool get _webCanHide => !_isDraggingSlider && !_webWide && _activeScreen == 'player' &&
     (_web?.immersive ?? false) && (_web?.playing ?? false) &&
     (_web?.wantsPlay ?? false) && !(_web?.loading ?? true) &&
     _web?.error == null && !(_web?.waitingGesture ?? true) && !_webMoreOpen;
@@ -5850,6 +5871,33 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   Widget _webHero(AppPalette p) {
     final w = _web;
+    if (w != null && (w.error != null || w.waitingGesture)) {
+      final failed = w.error != null;
+      final label = failed ? 'Audio failed · Retry' : 'Tap to play';
+      return SizedBox.expand(
+        key: const ValueKey('web_audio_hero'),
+        child: FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: failed ? p.surfaceInset : p.accent,
+            foregroundColor: failed ? p.textPrimary : p.accentFg,
+            side: failed ? BorderSide(color: p.border) : null,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          onPressed: () {
+            _webTouch(reveal: false);
+            unawaited(failed ? w.retry() : _onTransportTap());
+          },
+          child: Semantics(
+            liveRegion: true,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, semanticsLabel: w.error ?? 'Tap Play to start audio.',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ),
+      );
+    }
     final requested = w?.wantsPlay ?? false;
     final action = w?.ended == true ? 'Replay' : requested ? 'Pause' : 'Play';
     return Semantics(key: const ValueKey('web_audio_hero'), button: true, excludeSemantics: true,
@@ -5865,6 +5913,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   Widget _webScrubber(AppPalette p) {
     final w = _web;
+    final enabled = w != null && !w.loading && w.error == null;
     return Semantics(label: 'Playback position', child: SliderTheme(
       data: SliderTheme.of(context).copyWith(trackHeight: 7,
         activeTrackColor: p.accent, inactiveTrackColor: p.surface2, thumbColor: p.accent,
@@ -5872,17 +5921,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         disabledInactiveTrackColor: p.surface2, disabledThumbColor: p.textPassed,
         thumbShape: _MetrolistVerticalThumbShape(width: 4, height: 18, borderColor: p.bottomBg),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 10)),
-      child: Slider(value: (_currentPositionSec / _durationSec).clamp(0,1),
-        onChangeStart: w == null || w.loading || w.error != null ? null : (_) => setState(() => _isDraggingSlider = true),
-        onChanged: w == null || w.loading || w.error != null ? null : (v) => setState(() => _currentPositionSec = v * _durationSec),
-        onChangeEnd: w == null || w.loading || w.error != null ? null : (v) async {
-          setState(() => _isDraggingSlider = false);
-          await w.seek(v * w.duration);
-        },
+      child: Listener(
+        onPointerCancel: _cancelScrub,
+        child: Slider(
+          value: (_displayPosition / _durationSec).clamp(0, 1),
+          onChangeStart: enabled ? _beginScrub : null,
+          onChanged: enabled ? _previewScrub : null,
+          onChangeEnd: enabled ? _finishScrub : null,
+        ),
       )));
   }
 
-  Widget _webTime(AppPalette p) => Text('${_formatTime(_currentPositionSec)} / ${_formatTime(_durationSec)}',
+  Widget _webTime(AppPalette p) => Text('${_formatTime(_displayPosition)} / ${_formatTime(_durationSec)}',
     style: TextStyle(color: p.textPassed, fontSize: 11, fontWeight: FontWeight.w700,
       fontFeatures: const [FontFeature.tabularFigures()]));
 
@@ -5892,6 +5942,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       child: LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth >= 1000;
         if (_webWide != wide) {
+          // Crossing the breakpoint replaces the slider and its recognizer.
+          _scrubPreview = null;
           _webWide = wide;
           _webChromeHidden = false;
           _webIdleTimer?.cancel();
@@ -5914,7 +5966,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         final readHeight = box.maxHeight - top - bottom;
         _webTextSize = (readWidth / (immersive ? 25 : 30)).clamp(22,38).toDouble();
         if (_webLastWidth != 0 && (_webLastWidth != readWidth || _webLastFont != _webTextSize || _webLastHeight != readHeight)) {
-          final index = _showReturnBanner ? _webReadIndex : _activeSegIndex;
+          final index = _showReturnBanner ? _webReadIndex : _displaySegment;
           final alignment = _showReturnBanner ? _webReadAlignment : .28;
           _webRestoringAnchor = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5970,25 +6022,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               ]))),
           Positioned(left: 0, right: right, bottom: hidden ? (wide ? 90.0 + pad.bottom : bottomBarH) : bottom,
             child: Semantics(label: _showReturnBanner ? 'Manual transcript reading. Current sentence' : null, child: _buildFullWidthReturnBanner(p))),
-          if (w != null && (w.error != null || w.waitingGesture || !w.saved))
-            Positioned(left: 16, right: right + 16, top: hidden ? (16.0 + pad.top) : (topBarH + 4.0), child: _webStatus(p)),
         ]);
       }));
   }
 
   Widget _buildLessonInlineHeaderIfAvailable(AppPalette p) => _currentLesson == null ? const SizedBox() : _buildLessonInlineHeader(_currentLesson!, p);
-
-  Widget _webStatus(AppPalette p) {
-    final w = _web!;
-    final message = w.error ?? (w.waitingGesture ? 'Tap Play to start audio.'
-      : 'Progress is not saved. It remains available in this session.');
-    return Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: p.deckBg,
-      borderRadius: BorderRadius.circular(12), border: Border.all(color: p.stageBoxBorder)),
-      child: Row(children: [Expanded(child: Text(message, style: TextStyle(color: p.textPrimary))),
-        if (w.error != null) TextButton(style: TextButton.styleFrom(foregroundColor: p.accent), onPressed: () => w.retry(), child: Text('Retry', style: TextStyle(color: p.accent))),
-        if (w.error != null) TextButton(style: TextButton.styleFrom(foregroundColor: p.accent), onPressed: _returnToLibraryScreen, child: Text('Library', style: TextStyle(color: p.accent))),
-      ]));
-  }
 
   Widget _webOptions(AppPalette p, {VoidCallback? refresh, VoidCallback? onSpeed, bool showImmersive = true}) {
     final w = _web;
@@ -6135,6 +6173,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
   void _setNativeAudioLoading(bool loading) {
     if (loading) {
+      _scrubPreview = null;
       _loadingAudio ??= Completer<void>();
       _audioLoadFailed = false;
       _resume.resetSource();
@@ -6649,7 +6688,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         }
       });
       // A retained player can be behind after background playback.
-      _queueTranscriptScroll(_activeSegIndex, immediate: true);
+      _queueTranscriptScroll(_activeSegIndex, _TranscriptMove.immediate);
       if (autoPlayIfPaused && !_globalPlayer.playing) {
         unawaited(_safePlay());
       }
@@ -7155,8 +7194,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final groups = _computeStageGroups(segs, _currentTrack);
     if (segIdx < groups.length && groups[segIdx] != null) {
       final gid = groups[segIdx]!.boxGroupId;
-      if (_collapsedStageBoxIds.contains(gid)) {
-        _collapsedStageBoxIds.remove(gid);
+      if (_collapsedStageBoxIds.remove(gid) && _isDraggingSlider) {
+        // Scrubbing needs the final row positions on the very next frame.
+        // Remount the size tween only when a hidden scene is revealed.
+        _stageLayoutRevision++;
       }
     }
   }
@@ -7281,22 +7322,23 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _followPlayback() {
-    if (_manualTranscriptScroll ||
+    if (_isDraggingSlider ||
+        _manualTranscriptScroll ||
         _showReturnBanner ||
         _activeScreen != 'player' ||
         _playerTab == 'vocab' ||
         _isInteractivePopActive) {
       return;
     }
-    _queueTranscriptScroll(_activeSegIndex, automatic: true);
+    _queueTranscriptScroll(_activeSegIndex, _TranscriptMove.playback);
   }
 
-  // Coalesce rapid seeks and measure only after updated lines have laid out.
-  // A gesture, tab switch or newer cue invalidates an outstanding request.
+  // Coalesce rapid seeks. The list publishes its row positions in its own
+  // post-frame callback, so wait for the frame to finish before measuring.
   void _queueTranscriptScroll(int index,
-      {bool automatic = false, bool immediate = false}) {
+      [_TranscriptMove move = _TranscriptMove.seek]) {
     final revision = ++_scrollRevision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.endOfFrame.then((_) {
       if (!mounted ||
           revision != _scrollRevision ||
           !_itemScrollController.isAttached ||
@@ -7304,16 +7346,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           _playerTab == 'vocab' ||
           _isInteractivePopActive ||
           _manualTranscriptScroll ||
-          (automatic && (_showReturnBanner || _webRestoringAnchor))) {
+          (move == _TranscriptMove.playback &&
+              (_showReturnBanner || _webRestoringAnchor))) {
         return;
       }
-      _scrollTranscript(index, automatic: automatic, immediate: immediate);
+      _scrollTranscript(index, move);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  void _scrollTranscript(int targetIndex,
-      {required bool automatic, required bool immediate}) {
+  void _scrollTranscript(int targetIndex, _TranscriptMove move) {
+    final automatic = move == _TranscriptMove.playback;
+    final scrub = move == _TranscriptMove.scrub || move == _TranscriptMove.settle;
     final segs = _activeSegments;
     if (segs.isEmpty) return;
     final int totalCount = segs.length;
@@ -7362,7 +7406,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final distance = targetPos == null
         ? 1.0
         : (targetPos.itemLeadingEdge - targetAlignment).abs();
-    if (immediate || MediaQuery.disableAnimationsOf(context)) {
+    if (move == _TranscriptMove.immediate || MediaQuery.disableAnimationsOf(context)) {
       if (distance < .003 ||
           (clampedIndex == 0 &&
               targetPos != null &&
@@ -7374,18 +7418,88 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       return;
     }
 
+    if (scrub && targetPos == null) {
+      // A long scrollTo would cross-fade two lists over several screens.
+      // Mount the distant cue close to its destination, then ease the last
+      // few pixels once the row exists. A newer drag cancels that movement.
+      if (move == _TranscriptMove.settle) return;
+      final settle = positions.isNotEmpty &&
+          clampedIndex > 0 && clampedIndex < totalCount - 3;
+      if (settle) {
+        targetAlignment += positions.first.index < clampedIndex ? .04 : -.04;
+      }
+      _itemScrollController.jumpTo(
+          index: clampedIndex, alignment: targetAlignment);
+      if (settle) _queueTranscriptScroll(clampedIndex, _TranscriptMove.settle);
+      return;
+    }
+
     final next = automatic ? nextTranscriptCue(segs, clampedIndex) : null;
     unawaited(_itemScrollController.scrollTo(
       index: clampedIndex,
       alignment: targetAlignment,
-      curve: TranscriptMotion.curve,
-      duration: TranscriptMotion.travel(
-        distance: distance,
-        automatic: automatic,
-        secondsUntilNext: next == null ? null : next - _currentPositionSec,
-        speed: _currentSpeed,
-      ),
+      curve: scrub ? Curves.easeOutCubic : TranscriptMotion.curve,
+      duration: scrub
+          ? const Duration(milliseconds: 160)
+          : TranscriptMotion.travel(
+              distance: distance,
+              automatic: automatic,
+              secondsUntilNext: next == null ? null : next - _currentPositionSec,
+              speed: _currentSpeed,
+            ),
     ));
+  }
+
+  void _beginScrub(double _) {
+    _hideReturnBanner();
+    if (_useWeb) _webIdleTimer?.cancel();
+    // Slider supplies the old value first. Wait for the actual thumb position
+    // before opening a collapsed scene or starting a scroll.
+    _scrubPreview = (seconds: _currentPositionSec, index: null);
+  }
+
+  void _previewScrub(double fraction) {
+    final previous = _scrubPreview;
+    if (previous == null) return; // Gesture canceled or the track changed.
+    final seconds = fraction * _durationSec;
+    final index = _findSegmentIndexForSec(_activeSegments, seconds);
+    if (previous.index == index && previous.seconds == seconds) return;
+    setState(() {
+      _scrubPreview = (seconds: seconds, index: index);
+      if (previous.index != index) _ensureStageBoxExpandedForSegment(index);
+    });
+    if (previous.index != index) _queueTranscriptScroll(index, _TranscriptMove.scrub);
+  }
+
+  Future<void> _finishScrub(double fraction) async {
+    _previewScrub(fraction);
+    final target = _scrubPreview;
+    if (target == null) return;
+    setState(() {
+      _scrubPreview = null;
+      _currentPositionSec = target.seconds;
+      _activeSegIndex = target.index!;
+    });
+    if (_useWeb) {
+      _webTouch();
+      await _web?.seek(target.seconds);
+    } else {
+      await _seekFromUser(
+          Duration(milliseconds: (target.seconds * 1000).round()));
+    }
+  }
+
+  // Flutter's Slider also emits onChangeEnd when its drag is canceled.
+  // Clearing the preview first prevents that callback from seeking.
+  void _cancelScrub(PointerCancelEvent _) {
+    _pointerInSliderZone = false;
+    if (!_isDraggingSlider) return;
+    setState(() {
+      _scrubPreview = null;
+      _ensureStageBoxExpandedForSegment(_activeSegIndex);
+    });
+    if (_useWeb) _webTouch();
+    _queueTranscriptScroll(_activeSegIndex, _TranscriptMove.scrub);
   }
 
   void _snapBackToActiveSentence() {
@@ -7394,7 +7508,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   void _onPositionTick(double sec) {
-    if (!mounted || _isAudioLoading || _isDraggingSlider || _userSeeking ||
+    if (!mounted || _isAudioLoading || _userSeeking ||
         _resume.aligning || !_globalPlayer.playing || !_isPlaying ||
         _globalPlayer.processingState != ProcessingState.ready ||
         !sec.isFinite || sec == _currentPositionSec) {
@@ -7435,7 +7549,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       setState(() {
         _currentPositionSec = sec;
         _activeSegIndex = foundIdx;
-        if (changedSeg) {
+        if (changedSeg && !_isDraggingSlider) {
           _ensureStageBoxExpandedForSegment(foundIdx);
         }
       });
@@ -7541,6 +7655,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _web?.removeListener(_syncWebPlayer);
     _web?.dispose();
     _syncEngine?.removeListener(_onSyncStateChanged);
+    _playbackNotice.clear();
     _pillSyncStatus.dispose();
     if (_ownsSyncEngine) {
       _syncEngine?.dispose();
@@ -7863,7 +7978,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         (vx > 240.0) || (popProgress >= 0.20 && vx >= -100.0);
 
     if (shouldCompletePop) {
-      HapticFeedback.lightImpact();
       setState(() {
         _isInteractivePopActive = false;
         _activeScreen = 'library';
@@ -7913,6 +8027,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// Saves progress snapshot, ensures Layer 0 is already centered while covered at `navT == 1.0`,
   /// and smoothly slides Layer 1 out to `navT == 0.0` with zero post-animation jump or rebuild.
   void _returnToLibraryScreen() {
+    _scrubPreview = null;
     _hideReturnBanner();
     unawaited(_saveProgressSnapshot(forceDiskFlush: true));
     if (_screenTransitionController.value >= 0.98) {
@@ -8087,8 +8202,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             ],
           ),
         ),
-
-        if (_useWeb && _web?.saved == false) _webStatus(p),
 
         // Only this viewport moves when filtering. The deck stays mounted.
         Expanded(
@@ -8572,7 +8685,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         ? const <_StageGroupInfo?>[]
         : _computeStageGroups(segs, _currentTrack);
     final clampedInitialIdx =
-        segs.isEmpty ? 0 : _activeSegIndex.clamp(0, segs.length - 1);
+        segs.isEmpty ? 0 : _displaySegment.clamp(0, segs.length - 1);
     return EpPageSideBySide(
       page: (lesson.lessonId, _playerTab),
       forward: _tabSlideDirection > 0,
@@ -8626,7 +8739,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                             final stageInfo = index < stageGroups.length
                                 ? stageGroups[index]
                                 : null;
-                            final isActive = index == _activeSegIndex;
+                            final isActive = index == _displaySegment;
 
                             final Widget itemWidget = _buildTranscriptItem(
                               seg: seg,
@@ -8682,6 +8795,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             _M3TactileScale(
               pressedScale: 0.93,
               feedback: _TactileFeedback.onConfirmedTap,
+              hapticOnTap: false,
               onTap: _returnToLibraryScreen,
               child: Container(
                 height: 36,
@@ -8913,151 +9027,76 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     required _StageGroupInfo? stageInfo,
     required AppPalette p,
   }) {
-    final bool isBoxCollapsed = stageInfo != null &&
-        _collapsedStageBoxIds.contains(stageInfo.boxGroupId);
-
-    // If this segment is inside a collapsed Stage Box and is NOT the first header item,
-    // smoothly collapse its height to 0 using P21 Accordion timing (`250ms` `easeSmoothOut`).
-    if (stageInfo != null && !stageInfo.isFirstInBox && isBoxCollapsed) {
-      return const AnimatedSize(
-        duration: _M3Motion.durFast,
-        curve: _M3Motion.easeSmoothOut,
-        alignment: Alignment.topCenter,
-        child: SizedBox(width: double.infinity, height: 0),
-      );
-    }
-
-    if (seg.isSection && stageInfo != null && stageInfo.isFirstInBox) {
-      final bool roundBottom = stageInfo.isLastInBox || isBoxCollapsed;
-      return AnimatedContainer(
-        duration: _M3Motion.durFast,
-        curve: _M3Motion.easeSmoothOut,
-        padding: EdgeInsets.fromLTRB(
-          15,
-          13,
-          15,
-          roundBottom ? 13 : 4,
-        ),
-        margin: EdgeInsets.only(
-          top: 6,
-          bottom: roundBottom ? 20 : 0,
-        ),
-        decoration: BoxDecoration(
-          color: p.stageBoxBg,
-          borderRadius: BorderRadius.vertical(
-            top: const Radius.circular(20),
-            bottom: Radius.circular(roundBottom ? 20 : 0),
-          ),
-          border: Border(
-            top: BorderSide(color: p.stageBoxBorder),
-            left: BorderSide(color: p.stageBoxBorder),
-            right: BorderSide(color: p.stageBoxBorder),
-            bottom: roundBottom
-                ? BorderSide(color: p.stageBoxBorder)
-                : BorderSide.none,
-          ),
-        ),
-        child: _buildStageBoxHeaderRow(
-          boxGroupId: stageInfo.boxGroupId,
-          badgeText: stageInfo.badgeText,
-          subText: stageInfo.subText,
-          isCollapsed: isBoxCollapsed,
-          p: p,
-        ),
-      );
-    }
-
-    final sentenceContent = _buildSentenceInnerContent(
-      seg,
-      index,
-      isActive,
-      stageInfo,
-      p,
-    );
-
-    if (stageInfo == null) {
+    Widget sentence() {
+      final text = _buildSentenceInnerContent(seg, index, isActive, stageInfo, p);
       return _M3TactileScale(
         pressedScale: 0.985,
         feedback: _TactileFeedback.none,
         onTap: () => _jumpToSegment(index),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 18),
-          child: sentenceContent,
-        ),
+        child: stageInfo == null
+            ? Padding(padding: const EdgeInsets.only(bottom: 18), child: text)
+            : text,
       );
     }
 
-    final bool roundBottom = stageInfo.isLastInBox || isBoxCollapsed;
-    return AnimatedSize(
-      duration: _M3Motion.durFast,
-      curve: _M3Motion.easeSmoothOut,
-      alignment: Alignment.topCenter,
-      child: AnimatedContainer(
-        duration: _M3Motion.durFast,
-        curve: _M3Motion.easeSmoothOut,
-        margin: EdgeInsets.only(
-          top: stageInfo.isFirstInBox ? 6 : 0,
-          bottom: roundBottom ? 20 : 0,
+    if (stageInfo == null) return sentence();
+
+    // Each sentence keeps its list index. The first and last rows always
+    // paint the same outer corners, even when all sentence heights reach zero.
+    // Animate only the contents so AnimatedSize never clips the bottom arc.
+    final first = stageInfo.isFirstInBox;
+    final last = stageInfo.isLastInBox;
+    final collapsed = _collapsedStageBoxIds.contains(stageInfo.boxGroupId);
+    const corner = Radius.circular(20);
+    final edge = BorderSide(color: p.stageBoxBorder);
+    final content = collapsed
+        ? const SizedBox.shrink()
+        : first && seg.isSection
+            ? const SizedBox(height: 4)
+            : Padding(
+                padding: EdgeInsets.only(
+                    top: first ? 10 : 6, bottom: last ? 0 : 6),
+                child: sentence(),
+              );
+    return Container(
+      margin: EdgeInsets.only(top: first ? 6 : 0, bottom: last ? 20 : 0),
+      constraints: last ? const BoxConstraints(minHeight: 20) : null,
+      padding: EdgeInsets.fromLTRB(15, first ? 13 : 0, 15, last ? 14 : 0),
+      decoration: BoxDecoration(
+        color: p.stageBoxBg,
+        borderRadius: BorderRadius.vertical(
+          top: first ? corner : Radius.zero,
+          bottom: last ? corner : Radius.zero,
         ),
-        padding: EdgeInsets.fromLTRB(
-          15,
-          stageInfo.isFirstInBox ? 13 : 6,
-          15,
-          roundBottom ? 14 : 6,
+        border: Border(
+          top: first ? edge : BorderSide.none,
+          left: edge,
+          right: edge,
+          bottom: last ? edge : BorderSide.none,
         ),
-        decoration: BoxDecoration(
-          color: p.stageBoxBg,
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(stageInfo.isFirstInBox ? 20 : 0),
-            bottom: Radius.circular(roundBottom ? 20 : 0),
-          ),
-          border: Border(
-            top: stageInfo.isFirstInBox
-                ? BorderSide(color: p.stageBoxBorder)
-                : BorderSide.none,
-            left: BorderSide(color: p.stageBoxBorder),
-            right: BorderSide(color: p.stageBoxBorder),
-            bottom: roundBottom
-                ? BorderSide(color: p.stageBoxBorder)
-                : BorderSide.none,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (stageInfo.isFirstInBox) ...[
-              _buildStageBoxHeaderRow(
-                boxGroupId: stageInfo.boxGroupId,
-                badgeText: stageInfo.badgeText,
-                subText: stageInfo.subText,
-                isCollapsed: isBoxCollapsed,
-                p: p,
-              ),
-              AnimatedSize(
-                duration: _M3Motion.durFast,
-                curve: _M3Motion.easeSmoothOut,
-                alignment: Alignment.topCenter,
-                child: isBoxCollapsed
-                    ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: _M3TactileScale(
-                          pressedScale: 0.985,
-                          feedback: _TactileFeedback.none,
-                          onTap: () => _jumpToSegment(index),
-                          child: sentenceContent,
-                        ),
-                      ),
-              ),
-            ] else
-              _M3TactileScale(
-                pressedScale: 0.985,
-                feedback: _TactileFeedback.none,
-                onTap: () => _jumpToSegment(index),
-                child: sentenceContent,
-              ),
-          ],
-        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (first)
+            _buildStageBoxHeaderRow(
+              boxGroupId: stageInfo.boxGroupId,
+              badgeText: stageInfo.badgeText,
+              subText: stageInfo.subText,
+              isCollapsed: collapsed,
+              p: p,
+            ),
+          if (MediaQuery.disableAnimationsOf(context))
+            content
+          else
+            AnimatedSize(
+              key: ValueKey(_stageLayoutRevision),
+              duration: _M3Motion.durFast,
+              curve: _M3Motion.easeSmoothOut,
+              alignment: Alignment.topCenter,
+              child: content,
+            ),
+        ],
       ),
     );
   }
@@ -9175,7 +9214,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _StageGroupInfo? stageInfo,
     AppPalette p,
   ) {
-    final bool isPassed = index < _activeSegIndex;
+    final bool isPassed = index < _displaySegment;
     final bool isLoopingThis = isActive && _singleSentenceLoop;
     final String speakerLabel = _resolveSpeakerDisplayName(seg, stageInfo);
 
@@ -9780,7 +9819,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Widget _buildMetrolistBottomDock(AppPalette p) {
     final canScrub = _useWeb || (!_isAudioLoading && _durationSec > 1);
     final progress = (_durationSec > 0)
-        ? (_currentPositionSec / _durationSec).clamp(0.0, 1.0)
+        ? (_displayPosition / _durationSec).clamp(0.0, 1.0)
         : 0.0;
     final bool isCustomSpeed = (_currentSpeed - 1.0).abs() > 0.01;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -9803,7 +9842,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               Listener(
                 onPointerDown: (_) => _pointerInSliderZone = true,
                 onPointerUp: (_) => _pointerInSliderZone = false,
-                onPointerCancel: (_) => _pointerInSliderZone = false,
+                onPointerCancel: _cancelScrub,
                 child: SizedBox(
                   height: 22,
                   child: TweenAnimationBuilder<double>(
@@ -9831,49 +9870,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                         value: _isDraggingSlider
                             ? progress
                             : animatedSliderValue.clamp(0.0, 1.0),
-                        onChangeStart: (_) {
-                          setState(() {
-                            _isDraggingSlider = true;
-                          });
-                        },
-                        onChanged: canScrub ? (v) {
-                          final targetSec = v * _durationSec;
-                          final segs = _activeSegments;
-                          final targetIdx = _findSegmentIndexForSec(
-                            segs,
-                            targetSec,
-                            fallbackIdx: _activeSegIndex,
-                          );
-                          setState(() {
-                            _currentPositionSec = targetSec;
-                            _activeSegIndex = targetIdx;
-                          });
-                        } : null,
-                        onChangeEnd: (v) async {
-                          final targetSec = v * _durationSec;
-                          final segs = _activeSegments;
-                          final targetIdx = _findSegmentIndexForSec(
-                            segs,
-                            targetSec,
-                            fallbackIdx: _activeSegIndex,
-                          );
-                          _hideReturnBanner();
-                          setState(() {
-                            _isDraggingSlider = false;
-                            _currentPositionSec = targetSec;
-                            _activeSegIndex = targetIdx;
-                            _ensureStageBoxExpandedForSegment(targetIdx);
-                          });
-                          if (_activeScreen == 'player' &&
-                              _playerTab != 'vocab' &&
-                              _itemScrollController.isAttached &&
-                              segs.isNotEmpty) {
-                            _queueTranscriptScroll(targetIdx);
-                          }
-                          await _seekFromUser(
-                            Duration(milliseconds: (targetSec * 1000).round()),
-                          );
-                        },
+                        onChangeStart: canScrub ? _beginScrub : null,
+                        onChanged: canScrub ? _previewScrub : null,
+                        onChangeEnd: canScrub ? _finishScrub : null,
                       ),
                     );
                   },
@@ -9885,7 +9884,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    _formatTime(_currentPositionSec),
+                    _formatTime(_displayPosition),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,

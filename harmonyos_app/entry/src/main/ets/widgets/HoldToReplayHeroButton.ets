@@ -16,7 +16,7 @@ enum HoldStage {
  * - 60vp height squircle (radius 18vp playing / 30vp paused)
  * - Short tap (<150ms): Play / Pause / Replay toggle
  * - Long hold (>150ms): 900ms Sinja sweep fill + Kobra 3D flip ("Hold to replay" -> "Release to replay")
- *   + 360deg CCW chunky replay icon spin & medium haptic at 100% (zero haptic on release!)
+ *   + 360deg CCW chunky replay icon spin & soft tick at 100% (zero haptic on release!)
  */
 @ComponentV2
 export struct HoldToReplayHeroButton {
