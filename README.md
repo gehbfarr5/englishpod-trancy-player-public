@@ -2,9 +2,9 @@
 
 This is the sanitized public continuation of the EnglishPod Trancy Player project. It is the intended canonical source for maintained application code and automation.
 
-## Mobile release 1.0.29 (30)
+## Mobile release 1.0.31 (32)
 
-[Release notes and source pins](release/1.0.29.md) cover iOS, Android and HarmonyOS. The two mobile tags identify the same source tree. Web and WeChat follow separate release schedules.
+[Release notes and source tags](release/1.0.31.md) cover the iOS and HarmonyOS builds tested on physical devices. Both tags point to the same build commit. For the previous Android build, see [1.0.29 (30)](release/1.0.29.md). Web and WeChat follow separate release schedules.
 
 ## Scope
 
