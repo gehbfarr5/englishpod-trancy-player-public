@@ -2,9 +2,9 @@
 
 This is the sanitized public continuation of the EnglishPod Trancy Player project. It is the intended canonical source for maintained application code and automation.
 
-## iOS 1.0.39 (40) and HarmonyOS 1.0.40 (41)
+## iOS and HarmonyOS 1.0.45 (46)
 
-[Release notes and source tags](release/1.0.39.md) identify the iOS build tested under a separate QA identifier and the HarmonyOS build tested as an in-place update. The two tags point to different commits because HarmonyOS received a follow-up fix for the Paste button. Earlier releases include [iOS and HarmonyOS 1.0.31 (32)](release/1.0.31.md) and [Android 1.0.29 (30)](release/1.0.29.md). Web and WeChat follow separate release schedules.
+[Release notes and source tags](release/1.0.45.md) identify the shared source commit verified on both physical iPhone 17 (in-place Wi-Fi upgrade on the original bundle identifier) and HUAWEI Pura X View (in-place HDC upgrade), alongside iOS Simulator and Android API 35 Emulator cold-launch verification. Earlier releases include [iOS 1.0.39 (40) / HarmonyOS 1.0.40 (41) pre-release](release/1.0.39.md), [iOS and HarmonyOS 1.0.31 (32)](release/1.0.31.md), and [Android 1.0.29 (30)](release/1.0.29.md). Web and WeChat follow separate release schedules.
 
 ## Scope
 
