@@ -59,7 +59,11 @@ void main() {
       expect(key('top_live_card_0001').hitTestable(), findsOneWidget);
     }
 
+    expect(prefs.containsKey('ep_last_lesson_id'), isFalse);
     await enterPlayer();
+    // An intentional open counts even at 00:00 on the preloaded lesson.
+    await prefs.reload();
+    expect(prefs.getString('ep_last_lesson_id'), '0001');
     final player = tester.getRect(key('screen_player'));
     await tester.timedDragFrom(
       player.topLeft + Offset(player.width * 0.15, player.height * 0.4),

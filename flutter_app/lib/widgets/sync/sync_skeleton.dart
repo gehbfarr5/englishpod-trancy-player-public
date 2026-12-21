@@ -113,6 +113,18 @@ class SyncQrSkeleton extends StatefulWidget {
   final double size;
   final SyncPaletteTokens tokens;
 
+  // A failed first fetch has no ticket to fade. Reuse the decorative matrix
+  // without a shimmer, label or encoded data under the same Refresh control.
+  static Widget inactiveMatrix(SyncPaletteTokens t) => ClipRect(
+        child: CustomPaint(
+          painter: _QrSkeletonPainter(
+            color: Color.alphaBlend(t.surfaceInset, t.mobileSheetBg),
+            ink: t.textSecondary,
+            slotColor: Colors.transparent,
+          ),
+        ),
+      );
+
   @override
   State<SyncQrSkeleton> createState() => _SyncQrSkeletonState();
 }

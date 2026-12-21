@@ -238,8 +238,9 @@ void main() {
     expect(find.text('Enter pairing code'), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_submit_claim_btn')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Enter pairing code'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_code_text_field')), findsNothing);
     expect(api.claimCalls, 0);
 
     await tester.pumpWidget(const SizedBox.shrink());

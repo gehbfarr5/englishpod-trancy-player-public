@@ -150,7 +150,7 @@ void main() {
       expect(tester.getRect(panel), qr);
       expect(tester.getRect(surface), initial);
     }
-    expect(capsuleLabel('Try again'), findsOneWidget);
+    expect(capsuleLabel('Refresh'), findsOneWidget);
     api.nextError = null;
     await tester.tap(retry);
     await pumpSheet(tester);

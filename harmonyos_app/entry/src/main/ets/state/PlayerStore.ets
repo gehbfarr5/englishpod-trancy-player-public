@@ -82,6 +82,7 @@ export class PlayerStore {
   private bgKeeper: BackgroundAudioKeeper = new BackgroundAudioKeeper();
   private avSession: AvSessionController = new AvSessionController();
   private avSessionInitPromise?: Promise<void>;
+  private avSessionDeferredTimer: number = -1;
   private lastAvMetaKey: string = '';
   private lastLessonId: string = '0001';
   private lastTrack: string = 'pb';
@@ -96,6 +97,9 @@ export class PlayerStore {
   private cachedAudioBuf?: ArrayBuffer;
 
   attachAbilityContext(context: common.UIAbilityContext): void {
+    // The singleton can survive UIAbility recreation within the same process.
+    this.flutterReady = false;
+    this.splashDismissed = false;
     this.abilityContext = context;
     if (!this.hostPrefs) {
       try {
@@ -109,8 +113,18 @@ export class PlayerStore {
       }
       this.recomputeEffectiveTheme();
     }
-    if (!this.avSessionInitPromise) {
-      this.avSessionInitPromise = this.avSession.init(context, {
+    if (!this.avSessionInitPromise && this.avSessionDeferredTimer === -1) {
+      // Defer AVSession creation slightly so EntryAbility cold start reaches frame 1 faster.
+      this.avSessionDeferredTimer = setTimeout(() => {
+        this.avSessionDeferredTimer = -1;
+        this.ensureAvSessionInit();
+      }, 250);
+    }
+  }
+
+  private ensureAvSessionInit(): Promise<void> | undefined {
+    if (!this.avSessionInitPromise && this.abilityContext) {
+      this.avSessionInitPromise = this.avSession.init(this.abilityContext, {
         onPlay: () => this.sendCommandToWeb('play'),
         onPause: () => this.sendCommandToWeb('pause'),
         onPlayNext: () => this.sendCommandToWeb('next'),
@@ -118,6 +132,7 @@ export class PlayerStore {
         onSeek: (positionSec: number) => this.sendCommandToWeb(`seek:${positionSec.toFixed(2)}`)
       });
     }
+    return this.avSessionInitPromise;
   }
 
   attachMainWindow(win: window.Window): void {
@@ -233,6 +248,11 @@ export class PlayerStore {
       this.pairingClipboard.setSheetVisible(this.syncModalVisible);
       return;
     }
+    if (msg === '[EP_LIBRARY_PAINTED]') {
+      this.flutterReady = true;
+      this.pushSafeInsetsToWeb();
+      return;
+    }
     if (msg.startsWith('[EP_BRIDGE]')) {
       const rawJson = msg.substring('[EP_BRIDGE]'.length);
       hilog.info(LOG_DOMAIN, LOG_TAG, '[EP_BRIDGE]%{public}s', rawJson);
@@ -244,10 +264,6 @@ export class PlayerStore {
             void this.handleScanQrFromWeb(parsed.scanId);
           }
           return;
-        }
-        if (parsed.ready === true && !this.flutterReady) {
-          this.flutterReady = true;
-          this.pushSafeInsetsToWeb();
         }
         if (typeof parsed.themePref === 'string' && parsed.themePref !== this.themePref) {
           if (parsed.themePref === 'dark' || parsed.themePref === 'light' || parsed.themePref === 'system') {
@@ -343,8 +359,9 @@ export class PlayerStore {
   }
 
   private async syncAvSessionFromBridge(forceStateUpdate: boolean): Promise<void> {
-    if (this.avSessionInitPromise) {
-      await this.avSessionInitPromise;
+    const initPromise = this.ensureAvSessionInit();
+    if (initPromise) {
+      await initPromise;
     }
     const metaKey = `${this.lastLessonId}|${this.lastTrack}|${this.isDark}|${this.lastTitle}|${this.lastSubtitle}|${this.lastSentence}|${this.lastDurationSec}`;
     if (metaKey !== this.lastAvMetaKey) {
@@ -365,8 +382,9 @@ export class PlayerStore {
   }
 
   private async syncAvPlaybackState(isPlaying: boolean, posSec: number, speed: number): Promise<void> {
-    if (this.avSessionInitPromise) {
-      await this.avSessionInitPromise;
+    const initPromise = this.ensureAvSessionInit();
+    if (initPromise) {
+      await initPromise;
     }
     await this.avSession.updatePlaybackState(isPlaying, posSec, speed);
   }
@@ -604,6 +622,10 @@ export class PlayerStore {
   }
 
   dispose(): void {
+    if (this.avSessionDeferredTimer !== -1) {
+      clearTimeout(this.avSessionDeferredTimer);
+      this.avSessionDeferredTimer = -1;
+    }
     this.pairingClipboard.setSheetVisible(false);
     this.cachedAudioPath = '';
     this.cachedAudioBuf = undefined;

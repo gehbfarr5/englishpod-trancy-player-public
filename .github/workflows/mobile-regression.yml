@@ -86,6 +86,9 @@ jobs:
           # This sanitized source tree intentionally omits platform signing projects.
           # Generate disposable, unsigned wrappers only on the hosted test runner.
           flutter create --no-pub --platforms=android,ios --project-name=englishpod_trancy --org=example.com .
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp -R android_launch/res/. android/app/src/main/res/
+          fi
           if [ "$RUNNER_OS" = macOS ]; then
             # The template may regenerate the lockfile. Use the IPA's versions.
             git show HEAD:flutter_app/pubspec.lock > pubspec.lock

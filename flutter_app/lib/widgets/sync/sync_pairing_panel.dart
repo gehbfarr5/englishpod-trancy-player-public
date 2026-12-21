@@ -41,9 +41,7 @@ class SyncPairingPanel extends StatelessWidget {
     }
     final valid = retry == null;
     Widget qr = payload == null
-        ? DecoratedBox(
-            decoration: BoxDecoration(
-                color: t.surfaceInset, borderRadius: BorderRadius.circular(14)))
+        ? SyncQrSkeleton.inactiveMatrix(t)
         : SyncQrCodeWidget(
             key: const ValueKey('sync_pairing_qr_widget'),
             payload: payload!,

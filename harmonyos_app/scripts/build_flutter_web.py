@@ -102,15 +102,14 @@ CLEAN_INDEX_HTML = """<!DOCTYPE html>
       overscroll-behavior: none;
       -webkit-overscroll-behavior: none;
       touch-action: manipulation;
-      background: #070709;
+      background: inherit;
       -webkit-tap-highlight-color: transparent;
       user-select: none;
       -webkit-user-select: none;
     }
+    html { background-color: #070709; }
     @media (prefers-color-scheme: light) {
-      html, body {
-        background: #F2EDE2;
-      }
+      html { background-color: #F2EDE2; }
     }
   </style>
   <script>
@@ -161,6 +160,14 @@ CLEAN_INDEX_HTML = """<!DOCTYPE html>
       }
 
       const origConsoleLog = console.log.bind(console);
+      // A bridge update originates in build(), before the library is painted.
+      // Both orders are possible on an uncached ArkWeb start.
+      let announced = false;
+      window.epFrameReady = function () {
+        if (announced || !window.englishpodBootComplete || !window.epBridgeState?.ready) return;
+        announced = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => origConsoleLog('[EP_LIBRARY_PAINTED]')));
+      };
       console.log = function () {
         for (let i = 0; i < arguments.length; i++) {
           const msg = String(arguments[i] || '');
@@ -170,6 +177,7 @@ CLEAN_INDEX_HTML = """<!DOCTYPE html>
               if (typeof window.epBridgeState.isDark === 'boolean' && typeof window.__epApplyHtmlTheme === 'function') {
                 window.__epApplyHtmlTheme(window.epBridgeState.isDark);
               }
+              window.epFrameReady();
               syncWebMediaSession(window.epBridgeState);
             } catch (_) {}
           }
@@ -443,7 +451,7 @@ def patch_staged_app(stage_dir: Path) -> None:
         "      'isPlaying': _isPlaying,\n"
         "      'tab': _playerTab,\n"
         "      'track': _currentTrack,\n"
-        "      'lesson': curLesson?.lessonId ?? _lastPlayedLessonId,\n"
+        "      'lesson': curLesson?.lessonId ?? _libraryLessonId,\n"
         "      'filter': _libraryFilter,\n"
         "      'title': lessonTitle,\n"
         "      'subtitle': lessonSub,\n"

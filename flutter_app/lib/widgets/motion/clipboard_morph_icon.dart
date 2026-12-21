@@ -32,7 +32,9 @@ class _ClipboardPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 24, size.height / 24);
-    if (paste) {
+    // Use a single stroke for both checks. Repeated coincident lines make
+    // Copy look heavier than Paste on high-density displays.
+    if (paste || progress == 1) {
       _paintPaste(canvas);
       canvas.restore();
       return;

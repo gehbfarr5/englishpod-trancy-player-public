@@ -1,210 +1,90 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
-import '../optical_capsule.dart';
-import 'clipboard_morph_icon.dart';
-import 'motion_tokens.dart';
 
-/// M02: a single stable control; only a real clipboard acknowledgement
-/// starts the feedback. Replacing/expiring its payload invalidates late results.
+import 'package:flutter/material.dart';
+
+import '../optical_capsule.dart';
+import '../sync/pairing_clipboard_button.dart';
+import '../sync/sync_theme.dart';
+
+/// Only a real clipboard acknowledgement starts the feedback. Replacing or
+/// expiring the payload invalidates late results and any previous check.
 class InlineCopyFeedback extends StatefulWidget {
   const InlineCopyFeedback({
     super.key,
     required this.payload,
     required this.enabled,
     required this.onCopy,
-    required this.surface,
-    required this.border,
-    required this.accent,
-    this.accentForeground = Colors.white,
-    this.desktop = false,
+    required this.tokens,
   });
   final String payload;
-  final bool enabled, desktop;
+  final bool enabled;
   final Future<bool> Function() onCopy;
-  final Color surface, border, accent, accentForeground;
+  final SyncPaletteTokens tokens;
+
   @override
   State<InlineCopyFeedback> createState() => _InlineCopyFeedbackState();
 }
 
-class _InlineCopyFeedbackState extends State<InlineCopyFeedback>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _motion = AnimationController(vsync: this);
+class _InlineCopyFeedbackState extends State<InlineCopyFeedback> {
   Timer? _hold;
   int _generation = 0;
+  int _payloadRevision = 0;
   bool _working = false;
+  bool _confirmed = false;
   bool _failed = false;
-  bool _pressed = false;
-  double _from = 0, _to = 0;
-  double get _position =>
-      _from + (_to - _from) * MotionTokens.continuous.transform(_motion.value);
-
-  void _animate(double next) {
-    final position = _position;
-    _motion.stop();
-    _from = position;
-    _to = next;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (reduced) {
-      _motion.value = 1;
-      return;
-    }
-    _motion.duration = Duration(
-        milliseconds: reduced
-            ? MotionTokens.reducedMs
-            : next == 1
-                ? MotionTokens.feedbackSuccess(widget.desktop)
-                : MotionTokens.feedbackReset(widget.desktop));
-    _motion.forward(from: 0);
-  }
-
-  void _invalidate() {
-    _generation++;
-    _hold?.cancel();
-    _working = false;
-    _failed = false;
-    _motion.stop();
-    _from = _to = 0;
-  }
 
   @override
   void didUpdateWidget(covariant InlineCopyFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.payload != oldWidget.payload || !widget.enabled) _invalidate();
+    if (widget.payload != oldWidget.payload ||
+        widget.enabled != oldWidget.enabled) {
+      _payloadRevision++;
+      _generation++;
+      _hold?.cancel();
+      _working = _confirmed = _failed = false;
+    }
   }
 
   Future<void> _activate() async {
     if (_working || !widget.enabled) return;
     final generation = ++_generation;
-    _hold?.cancel();
-    setState(() {
-      _working = true;
-      _failed = false;
-    });
-    bool ok = false;
+    _working = true;
+    bool ok;
     try {
       ok = await widget.onCopy();
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('Pairing code copy failed (${error.runtimeType}).');
+      ok = false;
+    }
     if (!mounted || generation != _generation || !widget.enabled) return;
+    _hold?.cancel();
     setState(() {
       _working = false;
+      _confirmed = ok;
       _failed = !ok;
     });
-    _animate(ok ? 1 : 0);
-    _hold = Timer(const Duration(seconds: 2), () {
+    _hold = Timer(PairingClipboardButton.feedbackDuration, () {
       if (!mounted || generation != _generation) return;
-      setState(() => _failed = false);
-      _animate(0);
+      setState(() => _confirmed = _failed = false);
     });
   }
 
   @override
   void dispose() {
-    _generation++;
     _hold?.cancel();
-    _motion.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    return AnimatedBuilder(
-      animation: _motion,
-      builder: (context, _) {
-        final p = _position.clamp(0.0, 1.0).toDouble();
-        final copied = p >= .5 && !_failed;
-        final label = _failed
-            ? 'Retry'
-            : copied
-                ? 'Copied'
-                : 'Copy';
-        final foreground =
-            Color.lerp(widget.accent, widget.accentForeground, p)!;
-        return Semantics(
-          button: true,
-          enabled: widget.enabled,
-          label: _failed
-              ? 'Copy failed. Try again'
-              : copied
-                  ? 'Pairing code copied'
-                  : 'Copy pairing code',
-          liveRegion: copied || _failed,
-          child: ExcludeSemantics(
-              child: InkWell(
-            onTap: widget.enabled ? _activate : null,
-            onHighlightChanged: (pressed) {
-              if (mounted && _pressed != pressed) {
-                setState(() => _pressed = pressed);
-              }
-            },
-            borderRadius: BorderRadius.circular(999),
-            child: AnimatedScale(
-                scale: !reduced && _pressed ? .97 : 1,
-                duration: Duration(milliseconds: reduced ? 0 : 140),
-                child: Container(
-                  height: 32,
-                  width: 120,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                      color: Color.lerp(widget.surface, widget.accent, p),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: widget.border)),
-                  child: Opacity(
-                      opacity: widget.enabled ? 1 : .45,
-                      child: Center(
-                        child: AnimatedSwitcher(
-                          key: const ValueKey('inline_copy_content'),
-                          duration: Duration(milliseconds: reduced ? 0 : 380),
-                          reverseDuration:
-                              Duration(milliseconds: reduced ? 0 : 250),
-                          layoutBuilder: (current, previous) => Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              ...previous,
-                              if (current != null) current
-                            ],
-                          ),
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                            opacity: animation,
-                            child: SlideTransition(
-                              position: Tween(
-                                      begin: const Offset(0, .3),
-                                      end: Offset.zero)
-                                  .animate(animation),
-                              child: child,
-                            ),
-                          ),
-                          child: OpticalCapsuleContent(
-                            key: ValueKey(label),
-                            height: 32,
-                            fontSize: 11.5,
-                            leadingKind: OpticalCapsuleAdornment.icon,
-                            leadingSize: 15,
-                            leading: ClipboardMorphIcon(
-                                key: ValueKey(
-                                    copied ? 'copy_check' : 'copy_icon'),
-                                progress: copied ? 1 : 0,
-                                color: foreground),
-                            label: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: StaggeredCapsuleLabel(
-                                    label: label,
-                                    reduced: reduced,
-                                    style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: foreground))),
-                          ),
-                        ),
-                      )),
-                )),
-          )),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => PairingClipboardButton(
+        key: ValueKey(_payloadRevision),
+        tokens: widget.tokens,
+        paste: false,
+        confirmed: _confirmed,
+        failed: _failed,
+        onPressed: widget.enabled ? _activate : null,
+      );
 }
 
 /// Uses the player's staggered entrance rhythm while the entire icon/label

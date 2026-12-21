@@ -5,12 +5,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="description" content="EnglishPod listening player">
-  <meta name="theme-color" content="#13151c">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2EDE2">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#070709">
   <title>EnglishPod</title>
   <style>
     :root {
+      --launch-paper: #F2EDE2;
+      --launch-ink: #CC785C;
       --ep-sat: env(safe-area-inset-top, 0px);
       --ep-sab: env(safe-area-inset-bottom, 0px);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --launch-paper: #070709; --launch-ink: #1ED760; }
     }
     html, body {
       margin: 0;
@@ -21,17 +27,26 @@
       overscroll-behavior: none;
       -webkit-overscroll-behavior: none;
       touch-action: manipulation;
-      background: #13151c;
+      background: var(--launch-paper);
       color: #fff;
       font-family: system-ui;
     }
-    #loading { padding: 2rem; }
+    #loading {
+      position: fixed; inset: 0; z-index: 100;
+      display: grid; place-items: center; background: var(--launch-paper);
+      color: var(--launch-ink);
+    }
+    #loading button {
+      border: none; padding: 12px 22px; border-radius: 24px;
+      font: 600 15px system-ui; background: var(--launch-ink); color: var(--launch-paper);
+    }
+    #loading ~ #build { visibility: hidden; }
     #build { position: fixed; right: 6px; bottom: 4px; z-index: 10;
       font: 10px system-ui; color: #888; text-decoration: none; }
   </style>
 </head>
 <body>
-  <div id="loading" role="status">Loading EnglishPod…</div>
+  <div id="loading" role="status" aria-label="Loading EnglishPod"></div>
   <a id="build" href="build-info.json" target="_blank" rel="noopener">Build details</a>
   <script>
     (function () {

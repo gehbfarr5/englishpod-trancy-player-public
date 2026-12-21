@@ -1,3 +1,4 @@
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { PlayerStore } from '../state/PlayerStore';
 
@@ -168,9 +169,13 @@ const SAFETY_TIMEOUT_MS = 4500;
 @ComponentV2
 export struct NativeSmileySplash {
   @Local store: PlayerStore = PlayerStore.getInstance();
+  @Param onAnimationStarted?: () => void = undefined;
   @Local zoomScale: number = 1.0;
   @Local contentOpacity: number = 1.0;
   @Local bgOpacity: number = 1.0;
+  @Local showRetry: boolean = false;
+  private fallbackTimer: number = -1;
+  private startedNotified: boolean = false;
 
   private readonly ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private ds?: displaySync.DisplaySync;
@@ -178,6 +183,7 @@ export struct NativeSmileySplash {
   private canvasReady: boolean = false;
   private startMs: number = 0;
   private zoomStartMs: number = 0;
+  private clockMode: 'none' | 'displaySync' | 'wall' = 'none';
   private skipRequested: boolean = false;
   private lastDrawProgress: number = -1;
   private lastBloom: number = -1;
@@ -281,7 +287,7 @@ export struct NativeSmileySplash {
     this.ctx.shadowColor = 'transparent';
 
     const tHead = clamp01(drawProgress / 0.44);
-    const drawPHead = Math.max(0.025, easeOutCubic(tHead));
+    const drawPHead = tHead > 0 ? easeOutCubic(tHead) : 0.0;
     const tLE = clamp01((drawProgress - 0.44) / 0.14);
     const pLE = easeOutCubic(tLE);
     const tRE = clamp01((drawProgress - 0.58) / 0.14);
@@ -289,11 +295,13 @@ export struct NativeSmileySplash {
     const tSmile = clamp01((drawProgress - 0.72) / 0.28);
     const pSmile = easeOutCubic(tSmile);
 
-    // 1. Head loop counter-clockwise
-    this.ctx.save();
-    this.applyHeadClip(drawPHead);
-    this.ctx.fill(CANONICAL_HEAD, 'evenodd');
-    this.ctx.restore();
+    // 1. Head loop counter-clockwise (starts cleanly from empty canvas, no static dot)
+    if (drawPHead > 0.001) {
+      this.ctx.save();
+      this.applyHeadClip(drawPHead);
+      this.ctx.fill(CANONICAL_HEAD, 'evenodd');
+      this.ctx.restore();
+    }
 
     // 2. Left eye top-to-bottom
     if (tLE > 0.0) {
@@ -335,12 +343,21 @@ export struct NativeSmileySplash {
     this.ctx.restore();
   }
 
+  private notifyStarted(): void {
+    if (this.startedNotified) {
+      return;
+    }
+    this.startedNotified = true;
+    this.onAnimationStarted?.();
+  }
+
   private onFrame(nowMs: number): void {
     if (this.finished) {
       return;
     }
     if (this.startMs === 0) {
-      this.startMs = nowMs;
+      // Seed one frame back so the very first tick already sweeps cleanly instead of pausing at 0.
+      this.startMs = nowMs - 16;
     }
     const elapsedMs = Math.max(0, nowMs - this.startMs);
 
@@ -356,24 +373,34 @@ export struct NativeSmileySplash {
     } else if (elapsedMs < PHASE12_DURATION_MS) {
       v = 0.85 * (elapsedMs / PHASE12_DURATION_MS);
     } else {
-      v = 0.85;
-      if (this.store.flutterReady || elapsedMs >= SAFETY_TIMEOUT_MS) {
-        this.zoomStartMs = nowMs;
+      // Hold cleanly at v=0.85 (scale=1.0, full bloom) until WebView paints its first library frame.
+      if (this.store.flutterReady) {
+        this.showRetry = false;
+        // Start zoom immediately with one frame of forward progress so there is no stall frame.
+        this.zoomStartMs = nowMs - 8;
+        v = Math.min(1.0, 0.85 + 0.15 * (8 / PHASE3_DURATION_MS));
+      } else {
+        v = 0.85;
+        if (elapsedMs >= SAFETY_TIMEOUT_MS && !this.showRetry) {
+          this.showRetry = true;
+        }
       }
     }
 
     const drawProgress = clamp01(v / 0.80);
-    const pulseT = clamp01((v - 0.80) / 0.05);
-    const pulseScale = 1.0 + 0.045 * Math.sin(Math.PI * pulseT);
-    const bloom = pulseT;
+    const bloom = clamp01((v - 0.80) / 0.05);
 
+    // Single monotonic exit zoom (1.0 -> 3.8): no pre-zoom scale bounce that snaps back to 1.0.
     const zoomT = clamp01((v - 0.85) / 0.15);
     const curvedZoom = easeInOutCubic(zoomT);
-    const nextScale = pulseScale * (1.0 + 2.8 * curvedZoom);
+    const nextScale = 1.0 + 2.8 * curvedZoom;
     const nextOpacity = clamp01(1.0 - 1.25 * curvedZoom);
 
     if (drawProgress < 1.0 || bloom < 1.0 || this.lastDrawProgress < 1.0 || this.lastBloom < 1.0 || this.lastDark !== this.store.isDark) {
       this.drawCanvasFrame(drawProgress, bloom);
+    }
+    if (elapsedMs >= 16) {
+      this.notifyStarted();
     }
 
     this.zoomScale = nextScale;
@@ -395,20 +422,31 @@ export struct NativeSmileySplash {
       const sync = displaySync.create();
       sync.setExpectedFrameRateRange({ expected: 120, min: 60, max: 120 });
       const cb = (info: displaySync.IntervalInfo): void => {
-        const nowMs = info.timestamp > 0 ? info.timestamp / 1_000_000 : Date.now();
+        if (this.clockMode === 'none') {
+          this.clockMode = info.timestamp > 0 ? 'displaySync' : 'wall';
+        }
+        if (this.clockMode === 'displaySync' && info.timestamp <= 0) {
+          return;
+        }
+        const nowMs = this.clockMode === 'displaySync' ? info.timestamp / 1_000_000 : Date.now();
         this.onFrame(nowMs);
       };
+      this.ds = sync;
       this.dsCallback = cb;
       sync.on('frame', cb);
       sync.start();
-      this.ds = sync;
     } catch {
-      this.finished = true;
-      this.store.markSplashDismissed();
+      this.stopDisplaySync();
+      hilog.warn(0xE001, 'EpSplash', 'DisplaySync unavailable, using a timer for the launch animation');
+      this.fallbackTimer = setInterval(() => this.onFrame(Date.now()), 16);
     }
   }
 
   private stopDisplaySync(): void {
+    if (this.fallbackTimer !== -1) {
+      clearInterval(this.fallbackTimer);
+      this.fallbackTimer = -1;
+    }
     if (!this.ds) {
       return;
     }
@@ -440,6 +478,27 @@ export struct NativeSmileySplash {
           this.drawCanvasFrame(0.0, 0.0);
           this.startDisplaySync();
         })
+      if (this.showRetry) {
+        Button('Retry')
+          .fontSize(15)
+          .fontColor(this.store.isDark ? '#070709' : '#FFFFFF')
+          .backgroundColor(this.store.isDark ? '#1ED760' : '#92371C')
+          .height(44)
+          .width(116)
+          .translate({ y: 100 })
+          .onClick(() => {
+            if (this.store.flutterReady) {
+              return;
+            }
+            try {
+              this.store.webController.refresh();
+              this.showRetry = false;
+              this.startMs = 0;
+            } catch {
+              hilog.error(0xE001, 'EpSplash', 'The library could not be reloaded');
+            }
+          })
+      }
     }
     .width('100%')
     .height('100%')

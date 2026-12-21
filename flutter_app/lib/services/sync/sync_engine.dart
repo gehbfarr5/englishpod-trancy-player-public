@@ -48,6 +48,11 @@ class SyncEngine extends ChangeNotifier {
   bool _pairCommandActive = false;
   bool _pairMutationInProgress = false;
   bool _ticketVerified = false;
+  // A lost create response belongs on the QR panel. A lost claim response
+  // belongs on Connect. Both must reuse the journaled request.
+  bool _pendingCreation = false;
+  bool get needsCodeRefresh =>
+      _pairOutcome == SyncPairOutcome.unknownOutcome && _pendingCreation;
   int _membershipGeneration = 0;
   int _devicesRequest = 0;
   Future<void>? _nameWrite;
@@ -190,9 +195,13 @@ class SyncEngine extends ChangeNotifier {
             : SyncStatus.synced)
         : SyncStatus.unlinked;
     try {
-      if (await _attempts.read() != null)
+      final attempt = await _attempts.read();
+      if (attempt != null) {
+        _pendingCreation = attempt['action'] == 'create';
         _pairOutcome = SyncPairOutcome.unknownOutcome;
-    } catch (_) {
+      }
+    } catch (error) {
+      debugPrint('Pairing recovery unavailable (${error.runtimeType})');
       _pairOutcome = SyncPairOutcome.unknownOutcome;
     }
     _initialized = true;
@@ -244,7 +253,9 @@ class SyncEngine extends ChangeNotifier {
       stopPairingPoll();
       return await _createPairingCode();
     } catch (e) {
-      if (await _attempts.read() != null) {
+      final pending = await _attempts.read();
+      if (pending != null) {
+        _pendingCreation = pending['action'] == 'create';
         if (PairAttemptJournal.definitive(e)) {
           await _attempts.clear();
         } else {
@@ -622,6 +633,7 @@ class SyncEngine extends ChangeNotifier {
     final prevDeviceCount = _state.devices.length;
     bool membershipCommitted = false;
     _pairOutcome = SyncPairOutcome.none;
+    _pendingCreation = false;
 
     _errorMessage = null;
     _errorCode = null;

@@ -20,6 +20,7 @@ import '../motion/panel_reveal.dart';
 import '../motion/page_side_by_side.dart';
 import '../optical_capsule.dart';
 import '../player_transport_icons.dart';
+import 'pairing_clipboard_button.dart';
 import 'pairing_paste_button.dart';
 import 'sync_pairing_panel.dart';
 import 'sync_code_keypad.dart';
@@ -61,7 +62,7 @@ void prepareLinkedSheetLayout({
                       entrance: kAlwaysCompleteAnimation,
                       engine: engine,
                       tokens: tokens,
-                      completedCount: completedCount,
+                      completedCount: () => completedCount,
                       totalCount: totalCount,
                       isMobileSheet: true,
                     ),
@@ -81,7 +82,7 @@ Future<void> showProgressSyncModal({
   required BuildContext context,
   required SyncEngine engine,
   required SyncPaletteTokens tokens,
-  required int completedCount,
+  required ValueGetter<int> completedCount,
   required int totalCount,
   QrScannerCallback? onScanQr,
 }) async {
@@ -128,7 +129,7 @@ class _ProgressSyncDialog extends StatefulWidget {
   final bool layoutOnly;
   final SyncEngine engine;
   final SyncPaletteTokens tokens;
-  final int completedCount;
+  final ValueGetter<int> completedCount;
   final int totalCount;
   final bool isMobileSheet;
   final QrScannerCallback? onScanQr;
@@ -298,7 +299,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       );
 
   Widget _sharedProgressLabel() => Text(
-        '${widget.completedCount} / ${widget.totalCount} Done',
+        '${widget.completedCount()} / ${widget.totalCount} Done',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: _progressStyle,
@@ -317,8 +318,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   void initState() {
     super.initState();
     if (widget.layoutOnly) return;
-    if (widget.engine.pairOutcome == SyncPairOutcome.unknownOutcome)
-      _mode = _ModalViewMode.result;
+    if (widget.engine.needsCodeRefresh) {
+      _mode = _ModalViewMode.showCode;
+      _qrSettled = true;
+    } else if (widget.engine.pairOutcome == SyncPairOutcome.unknownOutcome) {
+      _mode = _ModalViewMode.enterCode;
+    }
     widget.engine.addListener(_onEngineChanged);
     if (PairingClipboard.host != null) {
       WidgetsBinding.instance.addPostFrameCallback(_positionNativePaste);
@@ -417,12 +422,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _focusAfterFrame(_resultFocus, _ModalViewMode.result);
       return;
     }
-    if (_mode == _ModalViewMode.showCode &&
-        widget.engine.pairOutcome == SyncPairOutcome.unknownOutcome) {
-      setState(() => _mode = _ModalViewMode.result);
-      _focusAfterFrame(_resultFocus, _ModalViewMode.result);
-      return;
-    }
     if (_mode == _ModalViewMode.showCode && st?.status == 'expired') {
       if (!_ticketExpired) {
         setState(() => _ticketExpired = true);
@@ -434,6 +433,11 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   Future<void> _handleGenerateCode() async {
     if (_busy || _qrRequestActive) return;
+    if (widget.engine.pairOutcome == SyncPairOutcome.unknownOutcome &&
+        !widget.engine.needsCodeRefresh) {
+      _enterManualCodeMode();
+      return;
+    }
     final regenerate = _mode == _ModalViewMode.showCode && _ticketExpired;
     final opening = _mode != _ModalViewMode.showCode;
     _floatingNotice.clear();
@@ -474,19 +478,21 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                   widget.engine.pairingRemainingMs <= 0);
         }
       });
-      // A recoverable request may already have moved to the result page.
+      // A failed refresh stays in the QR slot, even for an unconfirmed create.
       // Never surface a late error after the user has gone back.
       if (_mode == _ModalViewMode.showCode) {
         _showTransientNotice(_qrErrorLabel(e));
-      } else if (_mode == _ModalViewMode.result &&
-          _feedback == PairFeedback.unknown) {
-        _showTransientNotice(_pairErrorLabel(e));
       }
     }
   }
 
   Future<void> _handleScanQr() async {
     if (_busy || _scanActive) return;
+    // Resolve an unconfirmed creation before inspecting any scanned code.
+    if (widget.engine.needsCodeRefresh) {
+      _enterManualCodeMode();
+      return;
+    }
     final scanner = widget.onScanQr;
     if (scanner == null) {
       _enterManualCodeMode();
@@ -529,6 +535,15 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
 
   void _enterManualCodeMode() {
     if (_busy || _mode == _ModalViewMode.enterCode) return;
+    if (widget.engine.needsCodeRefresh) {
+      setState(() {
+        _mode = _ModalViewMode.showCode;
+        _qrSettled = true;
+        _pageDirection = 1;
+      });
+      _showTransientNotice('Refresh first');
+      return;
+    }
     _floatingNotice.clear();
     _clearNotice();
     widget.engine.prepareForNewPairing();
@@ -556,13 +571,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _resolveMerge(false);
       return;
     }
-    if (_shouldKeepOwnCodeEntry) {
-      // The in-panel Back control must follow the same guard as system Back
-      // and route-level dismissals, including a short iOS clipboard result
-      // window where the value may be empty or split into edits.
-      handleExternalDismissAttempt();
-      return;
-    }
+    // Only automatic dismissals are guarded. Back is explicit user intent.
     if (_busy && !_qrRequestActive) return;
     final wasQr = _mode == _ModalViewMode.showCode;
     _scanEpoch++;
@@ -570,6 +579,10 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (wasQr) _qrSettled = false;
     if (_mode == _ModalViewMode.enterCode) {
       _pasteEpoch++;
+      _pasteReadToken++;
+      _pasteReadActive = false;
+      _pasteDismissGuardTimer?.cancel();
+      _pasteDismissGuard = false;
       _pasteFeedbackTimer?.cancel();
       _pasteFillTimer?.cancel();
       _codeFocusNode.unfocus();
@@ -616,11 +629,12 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       raw = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     } catch (_) {
       releaseReadGuard();
-      _armPasteDismissGuard();
       if (mounted &&
           epoch == _pasteEpoch &&
           _mode == _ModalViewMode.enterCode &&
           !_busy) {
+        _armPasteDismissGuard();
+        _endPasteFeedback();
         _showTransientNotice('Clipboard unavailable.');
       }
       return;
@@ -698,6 +712,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     }
     final epoch = ++_pasteEpoch;
     _pasteFillTimer?.cancel();
+    if (status != 'pasted') _endPasteFeedback();
     if (status == 'pasted') {
       _fillPaste(payload, epoch);
     } else if (status == 'invalid') {
@@ -715,9 +730,17 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     }
   }
 
+  void _endPasteFeedback() {
+    _pasteFeedbackTimer?.cancel();
+    if (mounted && _mode == _ModalViewMode.enterCode && _pasteConfirmed) {
+      setState(() => _pasteConfirmed = false);
+    }
+  }
+
   void _fillPaste(String? raw, int epoch) {
     final code = raw == null ? null : normalizePairingCode(raw);
     if (code == null) {
+      _endPasteFeedback();
       if (raw != null && raw.trim().isNotEmpty) {
         setState(() {
           _codeInputInvalid = true;
@@ -740,11 +763,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       _codeInputInvalid = false;
       _ownDetectedCode = own ? code : null;
     });
-    _pasteFeedbackTimer = Timer(const Duration(milliseconds: 1600), () {
-      if (mounted && _mode == _ModalViewMode.enterCode) {
-        setState(() => _pasteConfirmed = false);
-      }
-    });
+    _pasteFeedbackTimer =
+        Timer(PairingClipboardButton.feedbackDuration, _endPasteFeedback);
     if (own) {
       final formatted = formatDisplayPairingCode(code);
       _codeInputController.value = TextEditingValue(
@@ -1037,7 +1057,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       PairFeedback.completed => "You're all set.",
       PairFeedback.alreadyConnected => 'Already connected.',
       PairFeedback.pending => 'Device connected.',
-      PairFeedback.unknown => 'Connection not confirmed.',
+      PairFeedback.unknown => '',
       PairFeedback.disconnected => 'Device disconnected.',
       PairFeedback.syncing => 'Syncing your progress…',
       _ => 'Connecting…',
@@ -1048,8 +1068,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       PairFeedback.alreadyConnected =>
         'This device is already in your sync group.',
       PairFeedback.pending => 'Progress sync is pending. You can try again.',
-      PairFeedback.unknown =>
-        'Recover the original request before pairing again.',
+      PairFeedback.unknown => '',
       PairFeedback.disconnected => 'Your local progress is preserved.',
       PairFeedback.syncing =>
         'Your device is connected. Checking learning progress.',
@@ -1354,7 +1373,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       setState(() {
         _codeInputInvalid = false;
         _clearNotice();
-        _pasteConfirmed = false;
+        // Text input can echo a programmatic paste on iOS. The feedback
+        // timer owns the check; a text callback must not cancel it.
         _ownDetectedCode = clean;
       });
       _showTransientNotice(_ownPairingCodeNotice);
@@ -1675,7 +1695,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
         ]),
         SyncShowcase(
             tokens: t,
-            completedCount: widget.completedCount,
+            completedCount: widget.completedCount(),
             totalCount: widget.totalCount,
             currentPlatform: widget.engine.platform),
         _pairingActions(t, linked: false, enabled: configured && !_busy),
@@ -1767,7 +1787,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               loading: loading,
               payload: display?.qrPayload,
               displayCode: display?.displayCode,
-              status: display != null && ticket?.code == display.code
+              status: valid && display != null && ticket.code == display.code
                   ? PairingCountdownText(
                       key: ValueKey('countdown_${display.code}'),
                       remainingMs: () => widget.engine.pairingRemainingMs,
@@ -1781,14 +1801,14 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         }
                       },
                     )
-                  : Text('Code unavailable', style: t.pairingStatusStyle),
+                  : const SizedBox.shrink(),
               retry: valid
                   ? null
                   : SizedBox(
                       width: (qrSize - 8).clamp(0.0, 176.0),
                       child: _PrimaryButton(
                         key: const ValueKey('sync_regenerate_code_btn'),
-                        label: expired ? 'Refresh' : 'Try again',
+                        label: 'Refresh',
                         icon: Icons.refresh_rounded,
                         tokens: t,
                         feedbackCapable: true,
@@ -1799,18 +1819,13 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
             ),
             const SizedBox(height: 8),
             SizedBox(
-                height: 32,
+                height: PairingClipboardButton.height,
                 child: Center(
                     child: InlineCopyFeedback(
                   key: const ValueKey('sync_copy_code_btn'),
                   payload: display?.code ?? '',
                   enabled: valid,
-                  desktop: !widget.isMobileSheet &&
-                      MediaQuery.sizeOf(context).width >= 600,
-                  surface: t.surfaceInset,
-                  border: t.border,
-                  accent: t.accent,
-                  accentForeground: t.accentFg,
+                  tokens: t,
                   onCopy: () async {
                     final current = SyncPresentation.fromEngine(widget.engine,
                             canScanQr: _canScan)
@@ -2022,8 +2037,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         key: const ValueKey('sync_paste_code_btn'),
                         tokens: t,
                         confirmed: _pasteConfirmed,
-                        nativeAnchor:
-                            nativePaste && !inputLocked ? _pasteAnchor : null,
+                        nativeAnchor: nativePaste ? _pasteAnchor : null,
                         onPaste: inputLocked || nativePaste
                             ? null
                             : _pastePairingCode,

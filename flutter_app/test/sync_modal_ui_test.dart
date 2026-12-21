@@ -169,7 +169,7 @@ void main() {
       await tester.tap(paste);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Pasted'), findsOneWidget);
+      expect(find.byKey(const ValueKey('Pasted')), findsOneWidget);
       expect(tester.widget<TextField>(input).controller!.text, '2345-6789');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
       expect(tester.takeException(), isNull);

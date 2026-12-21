@@ -787,12 +787,14 @@ void main() {
         findsOneWidget);
     expect(api.claimCalls, 0);
     await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
-    await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Enter pairing code'), findsOneWidget);
-    await systemBack(tester);
-    expect(find.text('Enter pairing code'), findsOneWidget);
-    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
-        findsOneWidget);
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_code_text_field')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'), findsNothing);
+    expect(api.claimCalls, 0);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
@@ -956,6 +958,46 @@ void main() {
     engine.dispose();
   });
 
+  testWidgets('an iOS edit echo preserves Paste feedback until a failed retry',
+      (tester) async {
+    final engine = await openSync(tester, platform: 'ios');
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    var clipboard = ownCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': clipboard};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    final check = find.byKey(const ValueKey('paste_check'));
+    await tester.tap(paste);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.enterText(field, '');
+    await tester.enterText(field, ownCode);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(check, findsOneWidget);
+    expect(find.byKey(const ValueKey('Pasted')), findsOneWidget);
+    clipboard = '';
+    await tester.tap(paste);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(check, findsNothing);
+    expect(find.byKey(const ValueKey('Paste')), findsOneWidget);
+    expect(capsuleLabel('Clipboard is empty'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets(
       'a second Paste of a different code can connect after a self paste',
       (tester) async {
@@ -979,7 +1021,7 @@ void main() {
     await pumpSheet(tester);
     expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
         findsOneWidget);
-    expect(find.text('Pasted'), findsOneWidget);
+    expect(find.byKey(const ValueKey('Pasted')), findsOneWidget);
     clipboard = 'A2C3-E4G5';
     await tester.tap(paste);
     await pumpSheet(tester);
@@ -1424,6 +1466,28 @@ void main() {
     engine.dispose();
   });
 
+  testWidgets('scan cannot replace a pending QR request', (tester) async {
+    final api = _MergeApi();
+    var scans = 0;
+    final engine = await openSync(tester, api: api, platform: 'ios',
+        scanner: (_) async {
+      scans++;
+      return 'epsync://v1/pair?c=K7M9P2XR';
+    });
+    api.nextError = const SyncApiException(
+        statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_qr_to_scan_btn')));
+    await pumpSheet(tester);
+    expect(scans, 0);
+    expect(capsuleLabel('Refresh first'), findsOneWidget);
+    expect(api.inspectCalls, 0);
+    expect(await engine.hasPendingPairAttempt(), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
   testWidgets('web recovery retains only the main dialog close control',
       (tester) async {
     final api = _MergeApi();
@@ -1432,7 +1496,7 @@ void main() {
         statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
     await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
     await pumpSheet(tester);
-    expect(find.byKey(const ValueKey('sync_pair_retry_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_regenerate_code_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('sync_modal_close_btn')), findsOneWidget);
     expect(find.text('Close'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1448,12 +1512,23 @@ void main() {
         statusCode: 0, code: 'NETWORK_ERROR', message: 'private diagnostics');
     await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
     await pumpSheet(tester);
-    final retry = find.byKey(const ValueKey('sync_pair_retry_btn'));
+    final retry = find.byKey(const ValueKey('sync_regenerate_code_btn'));
     expect(
         find.descendant(
-            of: retry, matching: capsuleLabel('No network connection')),
+            of: retry, matching: capsuleLabel('Offline')),
         findsOneWidget);
+    expect(find.text('Connection not confirmed.'), findsNothing);
+    expect(find.byKey(const ValueKey('sync_qr_expiry_filter')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sync_display_pairing_code')), findsNothing);
     final frame = tester.getRect(retry);
+    await tester.tapAt(const Offset(10, 25));
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('top_right_progress_sync_pill')));
+    await pumpSheet(tester);
+    expect(find.text('Pairing code'), findsOneWidget);
+    expect(capsuleLabel('Refresh'), findsOneWidget);
+    expect(api.createCalls, 1);
+    expect(tester.getRect(retry), frame);
     await tester.pump(const Duration(seconds: 3));
     await pumpSheet(tester);
     expect(tester.getRect(retry), frame);
@@ -1462,7 +1537,7 @@ void main() {
     expect(api.createCalls, 2);
     expect(
         find.descendant(
-            of: retry, matching: capsuleLabel('No network connection')),
+            of: retry, matching: capsuleLabel('Offline')),
         findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsNothing);
     expect(tester.getRect(retry), frame);

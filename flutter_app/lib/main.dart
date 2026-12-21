@@ -36,6 +36,7 @@ import 'widgets/motion/panel_reveal.dart';
 import 'widgets/motion/library_reveal.dart';
 import 'widgets/motion/transcript_motion.dart';
 import 'widgets/motion/player_motion.dart';
+import 'widgets/motion/replay_glyph_motion.dart';
 import 'widgets/motion/page_side_by_side.dart';
 import 'widgets/optical_capsule.dart';
 import 'widgets/sync/harmony_sheet_warmup.dart';
@@ -2655,11 +2656,11 @@ class _KobraFullPhraseSwitcherState extends State<_KobraFullPhraseSwitcher>
     _currentAction = widget.actionWord;
     _enterCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 380),
+      duration: ReplayGlyphMotion.enter,
     )..forward();
     _exitCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 250),
+      duration: ReplayGlyphMotion.exit,
       value: 1.0,
     );
   }
@@ -2705,71 +2706,14 @@ class _KobraFullPhraseSwitcherState extends State<_KobraFullPhraseSwitcher>
     int globalIdx,
     double rawT, {
     required bool isEntering,
-  }) {
-    final double delayFrac =
-        (globalIdx * (isEntering ? 0.034 : 0.036)).clamp(0.0, 0.58);
-    final double spanFrac = 1.0 - delayFrac;
-    final double localLinear =
-        ((rawT - delayFrac) / spanFrac).clamp(0.0, 1.0);
-
-    if (isEntering) {
-      final double curved = _M3Motion.easeBounce.transform(localLinear);
-      final double opacity = localLinear.clamp(0.0, 1.0);
-      final double dy = (1.0 - curved) * 6.5;
-      final double rotX = (1.0 - curved) * (-40.0 * math.pi / 180.0);
-      final double scale = 0.90 + 0.10 * curved;
-
-      final matrix = Matrix4.identity()
-        ..setEntry(3, 2, 0.004)
-        ..translateByDouble(0.0, dy, 0.0, 1.0)
-        ..rotateX(rotX)
-        ..scaleByDouble(scale, scale, 1.0, 1.0);
-
-      return Opacity(
-        opacity: opacity,
-        child: Transform(
-          alignment: Alignment.bottomCenter,
-          transform: matrix,
-          child: Text(
-            ch,
-            style: widget.style,
-            textHeightBehavior: const TextHeightBehavior(
-              applyHeightToFirstAscent: false,
-              applyHeightToLastDescent: false,
-            ),
-          ),
-        ),
+  }) =>
+      ReplayGlyphMotion.build(
+        index: globalIdx,
+        progress: rawT,
+        entering: isEntering,
+        child: Text(ch, style: widget.style,
+            textHeightBehavior: kOpticalCapsuleTextHeightBehavior),
       );
-    } else {
-      final double curved = _M3Motion.easeSmoothOut.transform(localLinear);
-      final double opacity = (1.0 - curved).clamp(0.0, 1.0);
-      final double dy = -4.5 * curved;
-      final double rotX = curved * (26.0 * math.pi / 180.0);
-      final double scale = 1.0 - 0.06 * curved;
-
-      final matrix = Matrix4.identity()
-        ..setEntry(3, 2, 0.004)
-        ..translateByDouble(0.0, dy, 0.0, 1.0)
-        ..rotateX(rotX)
-        ..scaleByDouble(scale, scale, 1.0, 1.0);
-
-      return Opacity(
-        opacity: opacity,
-        child: Transform(
-          alignment: Alignment.bottomCenter,
-          transform: matrix,
-          child: Text(
-            ch,
-            style: widget.style,
-            textHeightBehavior: const TextHeightBehavior(
-              applyHeightToFirstAscent: false,
-              applyHeightToLastDescent: false,
-            ),
-          ),
-        ),
-      );
-    }
-  }
 
   Widget _buildFullPhraseRow(
     String w1,
@@ -4269,8 +4213,8 @@ class _HandDrawnSmileyPainter extends CustomPainter {
     // 4. Smile curve left-to-right (0.72 ~ 1.00)
     final double tHead = (progress / 0.44).clamp(0.0, 1.0);
     final double pHead = Curves.easeOutCubic.transform(tHead);
-    // Guarantee that on frame 0, the head stroke is ALREADY visibly emerging and drawing!
-    final double drawPHead = math.max(0.025, pHead);
+    // Start cleanly from empty canvas so the OS launch handoff never freezes on a static dot.
+    final double drawPHead = tHead > 0.0 ? pHead : 0.0;
 
     final double tLE = ((progress - 0.44) / 0.14).clamp(0.0, 1.0);
     final double pLE = Curves.easeOutCubic.transform(tLE);
@@ -4281,11 +4225,13 @@ class _HandDrawnSmileyPainter extends CustomPainter {
     final double tSmile = ((progress - 0.72) / 0.28).clamp(0.0, 1.0);
     final double pSmile = Curves.easeOutCubic.transform(tSmile);
 
-    // 1. Draw head (counter-clockwise) - unconditionally drawn so frame 0 has active stroke!
-    canvas.save();
-    canvas.clipPath(_createHeadClip(drawPHead));
-    canvas.drawPath(_canonicalHead, fillPaint);
-    canvas.restore();
+    // 1. Draw head (counter-clockwise)
+    if (drawPHead > 0.001) {
+      canvas.save();
+      canvas.clipPath(_createHeadClip(drawPHead));
+      canvas.drawPath(_canonicalHead, fillPaint);
+      canvas.restore();
+    }
 
     // 2. Draw left eye (top to bottom)
     if (tLE > 0.0) {
@@ -4359,19 +4305,25 @@ class _EnglishPodAnimatedSplashOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final double v = controller.value.clamp(0.0, 1.0);
 
+    // The OS chooses its launch palette before the app can read a manual
+    // theme. Ease toward that preference during the first part of the stroke.
+    final launch = MediaQuery.platformBrightnessOf(context) == Brightness.dark
+        ? AppPalette.dark
+        : AppPalette.paper;
+    final handoff = Curves.easeInOut.transform((v / .18).clamp(0.0, 1.0));
+    final paper = Color.lerp(launch.bgWell, palette.bgWell, handoff)!;
+    final ink = Color.lerp(launch.accent, palette.accent, handoff)!;
+
     // Phase 1: Hand-drawn stroke progress (0.00 ~ 0.80)
     final double drawProgress = (v / 0.80).clamp(0.0, 1.0);
 
-    // Phase 2: Joyful pulse and bloom on finished smile (0.80 ~ 0.85)
-    final double pulseT = ((v - 0.80) / 0.05).clamp(0.0, 1.0);
-    final double pulseScale = 1.0 + 0.045 * math.sin(math.pi * pulseT);
-    final double bloom = pulseT;
+    // Phase 2: Soft light bloom hold on finished smile (0.80 ~ 0.85, steady scale 1.0)
+    final double bloom = ((v - 0.80) / 0.05).clamp(0.0, 1.0);
 
-    // Phase 3: Hero Camera Zoom (0.85 ~ 1.00) - Only triggers after smile is finished!
+    // Phase 3: Single monotonic Camera Zoom (Scale 1.0 -> 3.8) with zero snap-back
     final double zoomT = ((v - 0.85) / 0.15).clamp(0.0, 1.0);
     final double curvedZoom = Curves.easeInOutCubic.transform(zoomT);
-    final double zoomScale = 1.0 + 2.8 * curvedZoom; // 1.0 -> 3.8
-    final double totalScale = pulseScale * zoomScale;
+    final double totalScale = 1.0 + 2.8 * curvedZoom; // 1.0 -> 3.8
 
     // Splash background and content opacities
     final double bgOpacity = (1.0 - 1.25 * curvedZoom).clamp(0.0, 1.0);
@@ -4383,7 +4335,7 @@ class _EnglishPodAnimatedSplashOverlay extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onSkip,
         child: ColoredBox(
-          color: palette.bgWell.withValues(alpha: bgOpacity),
+          color: paper.withValues(alpha: bgOpacity),
           child: Center(
             child: Opacity(
               opacity: contentOpacity,
@@ -4393,7 +4345,7 @@ class _EnglishPodAnimatedSplashOverlay extends StatelessWidget {
                   size: const Size(160, 160),
                   painter: _HandDrawnSmileyPainter(
                     progress: drawProgress,
-                    color: palette.accent,
+                    color: ink,
                     isDark: palette.isDark,
                     bloom: bloom,
                   ),
@@ -4475,7 +4427,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   RegExp? _vocabHighlightRegex;
 
   Map<String, LessonProgressRecord> _progressMap = {};
-  String _lastPlayedLessonId = '0001';
+  // Preloading a library card is not a learning event. Until a lesson was
+  // opened locally or restored, there is no last-opened value to persist or send.
+  String? _lastOpenedLessonId;
+  String get _libraryLessonId =>
+      _lastOpenedLessonId ?? _lessons.firstOrNull?.lessonId ?? '0001';
 
   int _activeSegIndex = 0;
   double _currentPositionSec = 0.0;
@@ -5447,7 +5403,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         });
         return out;
       },
-      onExportLastOpened: () => _lastPlayedLessonId,
+      onExportLastOpened: () => _lastOpenedLessonId,
       onCurrentActivePlayback: () {
         final lesson = _currentLesson;
         if (lesson == null) return null;
@@ -5481,15 +5437,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           changed = true;
         }
 
-        final switchLesson = idle && lastOpened != null &&
-            lastOpened.lessonId != _lastPlayedLessonId &&
-            _lessons.any((l) => l.lessonId == lastOpened.lessonId);
-        if (switchLesson) _lastPlayedLessonId = lastOpened.lessonId;
-        if (!changed && !switchLesson) return;
-        final persisted = _flushProgressToPrefs(_lastPlayedLessonId, strict: true);
+        final previousCard = _libraryLessonId;
+        if (idle && lastOpened != null &&
+            _lessons.any((l) => l.lessonId == lastOpened.lessonId)) {
+          // A remote first lesson is meaningful even if already preloaded.
+          _lastOpenedLessonId = lastOpened.lessonId;
+          changed = true;
+        }
+        if (!changed) return;
+        final persisted = _flushProgressToPrefs(strict: true);
         setState(() {});
-        if (switchLesson) {
-          unawaited(_loadLesson(_lastPlayedLessonId));
+        if (previousCard != _libraryLessonId) {
+          unawaited(_loadLesson(_libraryLessonId));
         } else if (idle) {
           unawaited(_alignLibrary());
         }
@@ -5629,7 +5588,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     try{
       if(_syncEngine==null)await _initSyncEngine(webPlayer:_web);
       if(!mounted||_syncEngine==null)return;
-      final completedCount = _progressMap.values.where((r) => r.isCompleted).length;
+      int completedCount() => _progressMap.values.where((r) => r.isCompleted).length;
       final totalCount=_lessons.length;
       var canScan = false;
       if (!syncIsWeb && _syncEngine!.platform != 'web') {
@@ -5759,7 +5718,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     setState(() {
       _lessons = w.lessons;
       _currentLesson = w.lesson;
-      _lastPlayedLessonId = w.lastOpened ?? w.lessons.firstOrNull?.lessonId ?? '0001';
+      _lastOpenedLessonId = w.lastOpened;
       _currentTrack = w.track;
       _playerTab = w.tab;
       if (w.loading || w.error != null) _scrubPreview = null;
@@ -6279,7 +6238,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (_useWeb) { await _initWebPlayer(); return; }
     await _prepareBrandArtUris();
     final prefs = await SharedPreferences.getInstance();
-    final savedLastLesson = prefs.getString('ep_last_lesson_id') ?? '0001';
+    final savedLastLesson = prefs.getString('ep_last_lesson_id');
     final rawProgress = prefs.getString('ep_study_progress_v1');
 
     final Map<String, LessonProgressRecord> loadedProgress = {};
@@ -6301,16 +6260,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         .toList();
 
     if (!mounted) return;
-    final targetId = lessons.isNotEmpty
-        ? (lessons.any((l) => l.lessonId == savedLastLesson)
-            ? savedLastLesson
-            : lessons.first.lessonId)
-        : savedLastLesson;
+    final restoredId = lessons.any((l) => l.lessonId == savedLastLesson)
+        ? savedLastLesson
+        : null;
+    final targetId = restoredId ?? lessons.firstOrNull?.lessonId;
 
     setState(() {
       _lessons = lessons;
       _progressMap = loadedProgress;
-      _lastPlayedLessonId = targetId;
+      _lastOpenedLessonId = restoredId;
       // The index can render before the lesson JSON and its audio arrive.
       final saved = loadedProgress[targetId];
       _currentPositionSec = saved?.pbPosSec ?? 0;
@@ -6323,7 +6281,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _centerActiveLessonInLibrary(animate: false);
     });
 
-    if (lessons.isNotEmpty) {
+    if (targetId != null) {
       // The library resumes Podcast. Dialogue retains its own checkpoint.
       await _loadLesson(targetId);
       if (mounted && _activeScreen == 'library') {
@@ -6410,15 +6368,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// call time, so a later tick cannot retroactively change what an earlier write
   /// persists. Writes therefore land in revision order even when the platform
   /// store is slow, and a failure is recorded instead of breaking the queue.
-  Future<void> _flushProgressToPrefs(String lastLessonId, {bool strict = false}) {
+  Future<void> _flushProgressToPrefs({bool strict = false}) {
     _lastDiskFlushMs = DateTime.now().millisecondsSinceEpoch;
     final int revision = ++_progressRevision;
-    final String lessonSnapshot = lastLessonId;
+    final lessonSnapshot = _lastOpenedLessonId;
     final String encoded =
         jsonEncode(_progressMap.map((k, v) => MapEntry(k, v.toJson())));
     final write = _progressWrites.then((_) async {
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString('ep_last_lesson_id', lessonSnapshot) ||
+      if ((lessonSnapshot != null &&
+              !await prefs.setString('ep_last_lesson_id', lessonSnapshot)) ||
           !await prefs.setString('ep_study_progress_v1', encoded)) {
         throw StateError('Progress storage refused snapshot $revision');
       }
@@ -6458,7 +6417,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         nowMs: nowMs,
         isSeeking: userSeek,
       );
-      _lastPlayedLessonId = lid;
+      if (_lastOpenedLessonId != lid) {
+        _lastOpenedLessonId = lid;
+        _syncEngine?.recordLocalLastOpened(lid);
+      }
     }
 
     if (!_resume.hasLocalChange) {
@@ -6475,7 +6437,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _resume.didFlush();
     // Queue the exact snapshot and mark the matching track dirty in the
     // same turn. Never read the player again after awaiting storage.
-    final persisted = _flushProgressToPrefs(lid);
+    final persisted = _flushProgressToPrefs();
     _syncEngine?.recordLocalCommit(
       lessonId: lid,
       track: _currentTrack,
@@ -6650,6 +6612,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     final bool isAlreadyLoadedLesson = _currentLesson?.lessonId == lessonId;
     if (isAlreadyLoadedLesson) {
+      final firstOpen = _lastOpenedLessonId != lessonId;
+      _lastOpenedLessonId = lessonId;
+      if (firstOpen || !resume) _syncEngine?.recordLocalLastOpened(lessonId);
+      if (firstOpen || rec?.hasStarted != true) {
+        _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
+          hasStarted: true,
+        );
+        unawaited(_flushProgressToPrefs());
+      }
       if (shouldStartAtZero) {
         await _restartCurrentTrackFromBeginning(
           forceTrack: 'pb',
@@ -6660,13 +6631,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         );
         return;
       }
-      if (rec?.hasStarted != true) {
-        _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
-          hasStarted: true,
-        );
-        unawaited(_flushProgressToPrefs(lessonId));
-      }
-      if (!resume) _syncEngine?.recordLocalLastOpened(lessonId);
       if (_currentTrack != 'pb') {
         final play = autoPlayIfPaused || _isPlaying;
         _resetTranscriptScrollController();
@@ -6705,7 +6669,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
       hasStarted: true,
     );
-    unawaited(_flushProgressToPrefs(lessonId));
+    _lastOpenedLessonId = lessonId;
+    unawaited(_flushProgressToPrefs());
     _syncEngine?.recordLocalLastOpened(lessonId);
 
     _resetTranscriptScrollController();
@@ -6713,7 +6678,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _animateToPlayerScreen();
       _playerTab = targetTrack;
       _currentTrack = targetTrack;
-      _lastPlayedLessonId = lessonId;
       if (shouldStartAtZero) {
         _currentPositionSec = 0.0;
         _activeSegIndex = 0;
@@ -6739,7 +6703,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (_useWeb) { await _web?.navigate(delta); return; }
     if (_lessons.isEmpty) return;
 
-    final curLid = _currentLesson?.lessonId ?? _lastPlayedLessonId;
+    final curLid = _currentLesson?.lessonId ?? _libraryLessonId;
     final lessonIds = _lessons.map((l) => l.lessonId).toList();
     final intent = isAutoNext
         ? CourseEntryIntent.autoNext
@@ -6778,7 +6742,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         hasStarted: true,
       );
     }
-    unawaited(_flushProgressToPrefs(targetLessonId));
+    _lastOpenedLessonId = targetLessonId;
+    unawaited(_flushProgressToPrefs());
     _syncEngine?.recordLocalLastOpened(targetLessonId);
 
     // Switching episode defaults to Podcast ('pb') main course
@@ -6789,7 +6754,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       if (_playerTab != 'vocab') {
         _playerTab = nextTrack;
       }
-      _lastPlayedLessonId = targetLessonId;
       if (isCompleted) {
         _currentPositionSec = 0.0;
         _activeSegIndex = 0;
@@ -6864,7 +6828,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
       _currentPositionSec = savedSec;
       _activeSegIndex = initialIdx;
-      _lastPlayedLessonId = lessonId;
       _collapsedStageBoxIds.clear();
       _expandedVocabWords
         ..clear()
@@ -8044,7 +8007,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   }
 
   /// Positions the Course Library scroll view so the currently playing episode
-  /// (`_currentLesson?.lessonId ?? _lastPlayedLessonId`) sits at the vertical center (`alignment: 0.5`)
+  /// (`_currentLesson?.lessonId ?? _libraryLessonId`) sits at the vertical center (`alignment: 0.5`)
   /// of the scrollable viewport.
   void _centerActiveLessonInLibrary({
     bool animate = false,
@@ -8057,7 +8020,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       return;
     }
 
-    final targetId = _currentLesson?.lessonId ?? _lastPlayedLessonId;
+    final targetId = _currentLesson?.lessonId ?? _libraryLessonId;
     final filtered = _filteredLessonsFor(_libraryFilter);
     if (!filtered.any((l) => l.lessonId == targetId)) {
       return;
@@ -8401,7 +8364,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final lesson = _currentLesson;
     LessonSummary? summary;
     for (final l in _lessons) {
-      if (l.lessonId == _lastPlayedLessonId) {
+      if (l.lessonId == _libraryLessonId) {
         summary = l;
         break;
       }
@@ -8596,7 +8559,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final pct = _libraryPercent(item.lessonId);
     final isDone = rec?.isCompleted ?? false;
     final hasStarted = (rec?.hasStarted ?? false) || isDone || pct > 0;
-    final isCurrent = item.lessonId == _lastPlayedLessonId;
+    final isCurrent = item.lessonId == _libraryLessonId;
 
     String statusLabel = 'New';
     double displayBarValue = (pct / 100.0).clamp(0.0, 1.0);
