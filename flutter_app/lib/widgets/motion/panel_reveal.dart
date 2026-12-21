@@ -14,6 +14,8 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
     required super.barrierLabel,
     super.barrierColor,
     this.centered = false,
+    this.canDismiss,
+    this.onDismissBlocked,
   }) : super(
           transitionDuration: reducedMotion
               ? Duration.zero
@@ -23,6 +25,21 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
         );
 
   final bool centered;
+
+  /// Lets a panel keep an in-progress nested interaction on screen when an
+  /// outside tap or a sheet drag would otherwise pop the route directly.
+  final bool Function()? canDismiss;
+  final VoidCallback? onDismissBlocked;
+
+  bool tryDismiss() {
+    if (!isCurrent) return false;
+    if (canDismiss?.call() == false) {
+      onDismissBlocked?.call();
+      return false;
+    }
+    navigator?.pop();
+    return true;
+  }
 
   @override
   Duration get reverseTransitionDuration => transitionDuration == Duration.zero
@@ -52,7 +69,7 @@ class EpPanelRoute<T> extends RawDialogRoute<T> {
       semanticsLabel: barrierLabel,
       barrierSemanticsDismissible: semanticsDismissible,
       onDismiss: () {
-        if (isCurrent) navigator?.pop();
+        tryDismiss();
       },
     );
   }
@@ -298,7 +315,7 @@ class _SheetDragState extends State<_SheetDrag> {
     if (!cancelled && dismiss) {
       motion.height = _height;
       motion.releaseVelocity = velocity;
-      Navigator.of(context).pop();
+      widget.route.tryDismiss();
     } else if (widget.route.centered) {
       setState(() => _webOffset = 0);
     } else {

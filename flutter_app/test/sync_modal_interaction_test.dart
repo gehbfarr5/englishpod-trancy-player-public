@@ -70,29 +70,82 @@ Future<SyncEngine> openSync(
 class _DelayedApi extends FakeSyncApiClient {
   final gate = Completer<void>();
   @override
-  Future<SyncClaimResult> claimPairingTicket({String? bearerToken, required String code,
-      required String deviceName, required String platform}) async {
+  Future<SyncClaimResult> claimPairingTicket(
+      {String? bearerToken,
+      required String code,
+      required String deviceName,
+      required String platform}) async {
     await gate.future;
-    return super.claimPairingTicket(bearerToken: bearerToken, code: code,
-      deviceName: deviceName, platform: platform);
+    return super.claimPairingTicket(
+        bearerToken: bearerToken,
+        code: code,
+        deviceName: deviceName,
+        platform: platform);
   }
 }
 
 class _MergeApi extends FakeSyncApiClient implements SyncPairingConsentApi {
   int inspectCalls = 0;
   @override
-  Future<SyncPairInspection> inspectPairingCode({String? bearerToken, required String code}) async {
+  Future<SyncPairInspection> inspectPairingCode(
+      {String? bearerToken, required String code}) async {
     inspectCalls++;
-    return const SyncPairInspection(kind: SyncPairKind.mergeRequired, expiresAtMs: 1795400300000, confirmation: 'consent');
+    return const SyncPairInspection(
+        kind: SyncPairKind.mergeRequired,
+        expiresAtMs: 1795400300000,
+        confirmation: 'consent');
   }
+
   @override
-  Future<SyncPairingTicket> createRecoverablePairingTicket({String? bearerToken, required String deviceName, required String platform, String? attemptKey}) =>
-      createPairingTicket(bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+  Future<SyncPairingTicket> createRecoverablePairingTicket(
+          {String? bearerToken,
+          required String deviceName,
+          required String platform,
+          String? attemptKey}) =>
+      createPairingTicket(
+          bearerToken: bearerToken, deviceName: deviceName, platform: platform);
   @override
-  Future<SyncClaimResult> claimInspectedPairingTicket({String? bearerToken, required String code,
-      required String deviceName, required String platform, String? confirmation, String? attemptKey}) {
-    if (confirmation != 'consent' || attemptKey == null) throw StateError('Missing merge consent');
-    return claimPairingTicket(bearerToken: bearerToken, code: code, deviceName: deviceName, platform: platform);
+  Future<SyncClaimResult> claimInspectedPairingTicket(
+      {String? bearerToken,
+      required String code,
+      required String deviceName,
+      required String platform,
+      String? confirmation,
+      String? attemptKey}) {
+    if (confirmation != 'consent' || attemptKey == null) {
+      throw StateError('Missing merge consent');
+    }
+    return claimPairingTicket(
+        bearerToken: bearerToken,
+        code: code,
+        deviceName: deviceName,
+        platform: platform);
+  }
+}
+
+class _SameGroupApi extends _MergeApi {
+  @override
+  Future<SyncPairInspection> inspectPairingCode(
+      {String? bearerToken, required String code}) async {
+    inspectCalls++;
+    expect(bearerToken, isNotEmpty);
+    return SyncPairInspection.fromJson({
+      'kind': 'ALREADY_CONNECTED',
+      'expiresAtMs': serverTimeMs + 300000,
+    });
+  }
+
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
+    String? attemptKey,
+  }) async {
+    claimCalls++;
+    throw StateError('Inspection already confirmed membership');
   }
 }
 
@@ -109,7 +162,8 @@ Future<void> systemBack(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('a native timeout appears inside Connect and accepts a retry', (tester) async {
+  testWidgets('a native timeout appears inside Connect and accepts a retry',
+      (tester) async {
     const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
     final messenger = tester.binding.defaultBinaryMessenger;
     var attempts = 0;
@@ -120,7 +174,8 @@ void main() {
       return 'epsync://v1/pair?c=K7M9P2XR';
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final engine = await openSync(tester, platform: 'android', useHostScanner: true);
+    final engine =
+        await openSync(tester, platform: 'android', useHostScanner: true);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
@@ -135,7 +190,8 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('camera discovery failure keeps code entry available', (tester) async {
+  testWidgets('camera discovery failure keeps code entry available',
+      (tester) async {
     const channel = MethodChannel('com.englishpod.trancy/qr_scanner');
     final messenger = tester.binding.defaultBinaryMessenger;
     final calls = <String>[];
@@ -144,7 +200,8 @@ void main() {
       throw PlatformException(code: 'UNAVAILABLE');
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final engine = await openSync(tester, platform: 'ios', useHostScanner: true);
+    final engine =
+        await openSync(tester, platform: 'ios', useHostScanner: true);
     expect(calls, ['supportsQrScan']);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
@@ -178,7 +235,8 @@ void main() {
     Future<void> devices(WidgetTester tester, SyncEngine engine,
         FakeSyncApiClient api, int count) async {
       api.serverDevices = [
-        ...engine.devices.where((d) => d.deviceId == 'dev-a' || d.deviceId == 'dev-b'),
+        ...engine.devices
+            .where((d) => d.deviceId == 'dev-a' || d.deviceId == 'dev-b'),
         for (var i = 3; i <= count; i++)
           SyncDeviceSummary(
             deviceId: 'extra-$i',
@@ -194,7 +252,8 @@ void main() {
       expect(find.text('Devices ($count)'), findsOneWidget);
     }
 
-    testWidgets('iPhone disconnect returns to pairing inside the original panel',
+    testWidgets(
+        'iPhone disconnect returns to pairing inside the original panel',
         (tester) async {
       final api = FakeSyncApiClient();
       final engine = await linked(tester, api, platform: 'ios');
@@ -207,10 +266,47 @@ void main() {
       expect(enter, findsOneWidget);
       final pairing = find.byKey(const ValueKey('sync_enter_code_btn'));
       expect(pairing, findsOneWidget);
-      expect(tester.getCenter(pairing).dx, lessThan(tester.getCenter(enter).dx));
+      expect(
+          tester.getCenter(pairing).dx, lessThan(tester.getCenter(enter).dx));
       await tester.pump(const Duration(milliseconds: 200));
       expect(enter, findsNothing);
       expect(pairing.hitTestable(), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
+    testWidgets('same group stays in entry even if the initial pull fails',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'ios');
+      api.nextClaimResult = SyncClaimResult(
+        groupId: engine.groupId,
+        deviceId: engine.deviceId,
+        deviceToken: '',
+        serverSeq: api.serverSeq,
+        serverTimeMs: api.serverTimeMs,
+        devices: engine.devices,
+        alreadyInGroup: true,
+      );
+      api.nextPullResult = SyncPullResponse(
+        serverSeq: 0,
+        serverTimeMs: api.serverTimeMs,
+        hasMore: true,
+        lessons: const [],
+      );
+      await tester.tap(enter);
+      await pumpSheet(tester);
+      final input = find.byKey(const ValueKey('sync_code_text_field'));
+      await tester.enterText(input, 'A2C3-E4G5');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+      await pumpSheet(tester);
+      expect(api.claimCalls, 2);
+      expect(engine.remoteChecked, isFalse);
+      expect(find.text('Enter pairing code'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, 'A2C3-E4G5');
+      expect(capsuleLabel('✨ This device is already in your sync group.'),
+          findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       engine.dispose();
     });
@@ -230,7 +326,8 @@ void main() {
       await tester.tap(enter);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 70));
-      expect(tester.getSize(surface).height, inExclusiveRange(three.height, 620));
+      expect(
+          tester.getSize(surface).height, inExclusiveRange(three.height, 620));
       await pumpSheet(tester);
       expect(tester.getSize(surface).height, 620);
       await systemBack(tester);
@@ -246,7 +343,8 @@ void main() {
       engine.dispose();
     });
 
-    testWidgets('scrolls only the rows and keeps a scroll-to-top drag in the list',
+    testWidgets(
+        'scrolls only the rows and keeps a scroll-to-top drag in the list',
         (tester) async {
       final api = FakeSyncApiClient();
       final engine = await linked(tester, api);
@@ -266,7 +364,8 @@ void main() {
       await tester.drag(viewport, const Offset(0, 410));
       await tester.pumpAndSettle();
       expect(tester.getRect(surface), bounds);
-      expect(find.byKey(const ValueKey('sync_leave_group_btn')).hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync_leave_group_btn')).hitTestable(),
+          findsOneWidget);
       // At the top, a fresh pull below 29% of the 620px sheet returns.
       await tester.drag(viewport, const Offset(0, 125));
       await tester.pumpAndSettle();
@@ -278,7 +377,8 @@ void main() {
       engine.dispose();
     });
 
-    testWidgets('failed removal floats above the sheet without resetting a scrolled list',
+    testWidgets(
+        'failed removal floats above the sheet without resetting a scrolled list',
         (tester) async {
       final api = FakeSyncApiClient();
       final engine = await linked(tester, api);
@@ -292,7 +392,10 @@ void main() {
       expect(offset, greaterThan(0));
       await tester.tap(last);
       await tester.pumpAndSettle();
-      api.nextError = const SyncApiException(statusCode: 503, code: 'NETWORK_ERROR', message: 'private diagnostics');
+      api.nextError = const SyncApiException(
+          statusCode: 503,
+          code: 'NETWORK_ERROR',
+          message: 'private diagnostics');
       await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
       await pumpSheet(tester);
       final notice = find.text("Couldn't remove device.");
@@ -332,7 +435,8 @@ void main() {
       engine.dispose();
     });
 
-    testWidgets('short mobile height and safe inset leave both actions reachable',
+    testWidgets(
+        'short mobile height and safe inset leave both actions reachable',
         (tester) async {
       final api = FakeSyncApiClient();
       final engine = await linked(tester, api, platform: 'ios');
@@ -345,8 +449,10 @@ void main() {
       expect(add.hitTestable(), findsOneWidget);
       await tester.drag(viewport, const Offset(0, -175));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('sync_revoke_extra-5')).hitTestable(), findsOneWidget);
-      await tester.drag(find.byKey(const ValueKey('sync_sheet_drag_handle')), const Offset(0, 140));
+      expect(find.byKey(const ValueKey('sync_revoke_extra-5')).hitTestable(),
+          findsOneWidget);
+      await tester.drag(find.byKey(const ValueKey('sync_sheet_drag_handle')),
+          const Offset(0, 140));
       await tester.pumpAndSettle();
       expect(surface, findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -390,17 +496,20 @@ void main() {
     });
   });
 
-  testWidgets('a revoked device can enter a code and pair again', (tester) async {
+  testWidgets('a revoked device can enter a code and pair again',
+      (tester) async {
     final api = FakeSyncApiClient();
     final engine = await openSync(tester, api: api);
     await engine.generatePairingCode();
-    api.nextError = const SyncApiException(statusCode: 401, code: 'DEVICE_REVOKED', message: 'revoked');
+    api.nextError = const SyncApiException(
+        statusCode: 401, code: 'DEVICE_REVOKED', message: 'revoked');
     await engine.syncNow(forcePull: true);
     expect(engine.status, SyncStatus.revoked);
     expect(engine.isLinked, isFalse);
     api.nextError = null;
     await tester.pump();
-    await tester.ensureVisible(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await tester
+        .ensureVisible(find.byKey(const ValueKey('sync_enter_code_btn')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
@@ -417,11 +526,15 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('scanner retry clears the old error, fills the code and opens devices directly', (tester) async {
+  testWidgets(
+      'scanner retry clears the old error, fills the code and opens devices directly',
+      (tester) async {
     final api = _DelayedApi();
     var scans = 0;
-    final engine = await openSync(tester, api: api,
-      scanner: (_) async => ++scans == 1 ? 'invalid' : 'epsync://v1/pair?c=K7M9P2XR');
+    final engine = await openSync(tester,
+        api: api,
+        scanner: (_) async =>
+            ++scans == 1 ? 'invalid' : 'epsync://v1/pair?c=K7M9P2XR');
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
@@ -432,7 +545,14 @@ void main() {
     await tester.tap(scan);
     await pumpSheet(tester);
     expect(capsuleLabel('Invalid pairing QR code'), findsNothing);
-    expect(tester.widget<TextField>(find.byKey(const ValueKey('sync_code_text_field'))).controller!.text.replaceAll('-', ''), 'K7M9P2XR');
+    expect(
+        tester
+            .widget<TextField>(
+                find.byKey(const ValueKey('sync_code_text_field')))
+            .controller!
+            .text
+            .replaceAll('-', ''),
+        'K7M9P2XR');
     expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
     expect(capsuleLabel('Connecting…'), findsOneWidget);
     api.gate.complete();
@@ -446,10 +566,13 @@ void main() {
   });
 
   for (final platform in ['android', 'ios']) {
-    testWidgets('$platform scanner ignores duplicate taps and restores retry and Paste on cancel', (tester) async {
+    testWidgets(
+        '$platform scanner ignores duplicate taps and restores retry and Paste on cancel',
+        (tester) async {
       final api = FakeSyncApiClient();
       final scans = <Completer<String?>>[];
-      final engine = await openSync(tester, platform: platform, api: api, scanner: (_) {
+      final engine =
+          await openSync(tester, platform: platform, api: api, scanner: (_) {
         final scan = Completer<String?>();
         scans.add(scan);
         return scan.future;
@@ -483,7 +606,8 @@ void main() {
         if (call.method == 'Clipboard.getData') return {'text': 'K7M9-P2XR'};
         return null;
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
       await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
       await pumpSheet(tester);
       expect(tester.widget<TextField>(field).controller!.text, 'K7M9-P2XR');
@@ -493,12 +617,15 @@ void main() {
     });
   }
 
-  testWidgets('scanner callbacks from a previous visit or a closed sheet are ignored', (tester) async {
+  testWidgets(
+      'scanner callbacks from a previous visit or a closed sheet are ignored',
+      (tester) async {
     final api = FakeSyncApiClient();
     final oldScan = Completer<String?>();
     final currentScan = Completer<String?>();
     var calls = 0;
-    final engine = await openSync(tester, api: api,
+    final engine = await openSync(tester,
+        api: api,
         scanner: (_) => ++calls == 1 ? oldScan.future : currentScan.future);
     final enter = find.byKey(const ValueKey('sync_enter_code_btn'));
     final scan = find.byKey(const ValueKey('sync_scan_qr_btn'));
@@ -513,7 +640,8 @@ void main() {
     await pumpSheet(tester);
     expect(api.claimCalls, 0);
     await tester.tap(scan);
-    expect(calls, 2, reason: 'the old result must not unlock the active scanner');
+    expect(calls, 2,
+        reason: 'the old result must not unlock the active scanner');
     await tester.tapAt(const Offset(12, 40));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('sync_modal_surface')), findsNothing);
@@ -527,8 +655,8 @@ void main() {
   testWidgets('current Harmony device keeps its mark with a legacy Web record',
       (tester) async {
     final api = FakeSyncApiClient();
-    final engine = await openSync(tester, api: api,
-        scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
+    final engine = await openSync(tester,
+        api: api, scanner: (_) async => 'epsync://v1/pair?c=K7M9P2XR');
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
@@ -561,6 +689,7 @@ void main() {
         final py = (y * 66 / 24).floor();
         return pixels.getUint8((py * 66 + px) * 4 + 3);
       }
+
       expect(alpha(5.5, 16), greaterThan(100));
       expect(alpha(7.9, 13.4), greaterThan(100));
       expect(alpha(7.9, 18.8), greaterThan(100));
@@ -576,44 +705,451 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('invalid code clears all on delete, while HTTP failure deletes one character', (tester) async {
+  testWidgets(
+      'pasting this device own pairing code shows a playful inline hint and stays open',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': ownCode};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, ownCode);
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, ownCode);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, ownCode);
+    expect(api.claimCalls, 0);
+
+    // iOS may emit a transient empty edit while it dismisses the paste UI.
+    // The local-code guard must survive that callback until the user enters a
+    // different character or uses the explicit keypad controls.
+    await tester.enterText(field, '');
+    await tester.pump();
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'iOS paste and text-input submit of this device code stay in code entry',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': ownCode};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, ownCode);
+
+    // iOS may deliver a text-input action after a paste from the keyboard.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(api.claimCalls, 0);
+    await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('iOS back during a pending clipboard read stays in code entry',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+
+    final clipboard = Completer<Map<String, String>?>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return clipboard.future;
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump();
+    final pop = tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Enter pairing code'), findsOneWidget);
+
+    clipboard.complete({'text': ownCode});
+    await tester.pump(const Duration(milliseconds: 350));
+    await pop;
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(api.claimCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('iOS partial text paste of this device code stays in code entry',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    // A physical text connection can report the pasted code in multiple
+    // editing values. The first value is still a prefix of our own code.
+    await tester.enterText(field, ownCode.substring(0, 4));
+    await tester.pump();
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(api.claimCalls, 0);
+    await tester.pump(const Duration(seconds: 3));
+    await systemBack(tester);
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'iOS empty clipboard result keeps code entry during the dismissal race',
+      (tester) async {
+    final engine = await openSync(tester, platform: 'ios');
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return null;
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump();
+    expect(capsuleLabel('Clipboard is empty'), findsOneWidget);
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('own code blocks scrim dismissal of the sync sheet',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    await tester.enterText(
+        find.byKey(const ValueKey('sync_code_text_field')), ownCode);
+    await tester.pump();
+    await tester.tapAt(const Offset(12, 40));
+    await tester.pump();
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(api.claimCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'system text paste of this device own code shows the hint and stays open',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    await tester.enterText(field, ownCode);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, ownCode);
+    expect(api.claimCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('same group inspection keeps the invitation and skips claim',
+      (tester) async {
+    final api = _SameGroupApi();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final invitation = engine.activeTicket!;
+    final status = engine.status;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    await tester.enterText(input, 'A2C3-E4G5');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await pumpSheet(tester);
+    expect(api.inspectCalls, 1);
+    expect(api.claimCalls, 0);
+    expect(await engine.hasPendingPairAttempt(), isFalse);
+    expect(engine.activeTicket, same(invitation));
+    expect(engine.status, status);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'A2C3-E4G5');
+    expect(capsuleLabel('✨ This device is already in your sync group.'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'a second Paste of a different code can connect after a self paste',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    var clipboard = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': clipboard};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
+    await tester.tap(paste);
+    await pumpSheet(tester);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(find.text('Pasted'), findsOneWidget);
+    clipboard = 'A2C3-E4G5';
+    await tester.tap(paste);
+    await pumpSheet(tester);
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
+    expect(tester.widget<TextField>(field).controller!.text, clipboard);
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await pumpSheet(tester);
+    expect(api.claimCalls, 1);
+    expect(find.text('Devices (2)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'the last successful Copy stays local when the displayed ticket changes',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? copied;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      if (call.method == 'Clipboard.getData') return {'text': copied};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    Future<void> tap(String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await pumpSheet(tester);
+    }
+
+    await tap('sync_generate_code_btn');
+    await tap('sync_copy_code_btn');
+    expect(copied, engine.activeTicket!.displayCode);
+    await tap('sync_modal_back_btn');
+    api.nextCreateResult = SyncPairingTicket(
+        groupId: engine.groupId,
+        deviceId: engine.deviceId,
+        code: 'A2C3E4G5',
+        displayCode: 'A2C3-E4G5',
+        qrPayload: 'epsync://v1/pair?c=A2C3E4G5',
+        expiresAtMs: api.serverTimeMs + 300000,
+        serverTimeMs: api.serverTimeMs);
+    await engine.generatePairingCode(regenerate: true);
+    await tap('sync_generate_code_btn');
+    expect(engine.activeTicket!.displayCode, isNot(copied));
+    await tap('sync_modal_back_btn');
+    await tap('sync_enter_code_btn');
+    await tap('sync_paste_code_btn');
+    await tester.pump(const Duration(seconds: 3));
+    await tap('sync_submit_claim_btn');
+    expect(api.claimCalls, 0);
+    expect(capsuleLabel('✨ You found your own code. Use it on another device.'),
+        findsOneWidget);
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets('pasting this device code then tapping Connect stays in entry',
+      (tester) async {
+    final api = FakeSyncApiClient();
+    final engine = await openSync(tester, platform: 'ios', api: api);
+    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+    await pumpSheet(tester);
+    final ownCode = engine.activeTicket!.displayCode;
+    await systemBack(tester);
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': ownCode};
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    expect(api.claimCalls, 0);
+    // Finishing the hint must neither navigate automatically nor trap the
+    // user on this screen when they explicitly tap Back later.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Enter pairing code'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sync_modal_back_btn')));
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'ordinary iOS paste releases the clipboard read guard before back',
+      (tester) async {
+    final engine = await openSync(tester, platform: 'ios');
+    await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
+    await pumpSheet(tester);
+    final input = find.byKey(const ValueKey('sync_code_text_field'));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        return {'text': 'K7M9P2XR'};
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('sync_paste_code_btn')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+    await systemBack(tester);
+    expect(find.text('Enter pairing code'), findsNothing);
+    expect(find.byKey(const ValueKey('sync_enter_code_btn')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    engine.dispose();
+  });
+
+  testWidgets(
+      'invalid code clears all on delete, while HTTP failure deletes one character',
+      (tester) async {
     final api = FakeSyncApiClient();
     final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    final field=find.byKey(const ValueKey('sync_code_text_field'));
+    final field = find.byKey(const ValueKey('sync_code_text_field'));
     final firstCell = find.byKey(const ValueKey('sync_code_opacity_0'));
     await tester.enterText(field, 'K7M9P2XR');
     await tester.pump();
     final settledCell = tester.getCenter(firstCell);
     final inputBounds = tester.getRect(field);
-    api.nextError=const SyncApiException(statusCode:404,code:'CODE_NOT_FOUND',message:'invalid');
+    api.nextError = const SyncApiException(
+        statusCode: 404, code: 'CODE_NOT_FOUND', message: 'invalid');
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:35));
+    await tester.pump(const Duration(milliseconds: 35));
     expect(tester.getCenter(firstCell).dx, greaterThan(settledCell.dx + 1));
-    expect(tester.getRect(field), inputBounds, reason: 'shake the boxes without moving the focused input');
-    await tester.pump(const Duration(milliseconds:350));
+    expect(tester.getRect(field), inputBounds,
+        reason: 'shake the boxes without moving the focused input');
+    await tester.pump(const Duration(milliseconds: 350));
     expect(capsuleLabel('Invalid pairing code'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
     await tester.pump();
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     await tester.enterText(field, 'K7M9P2XR');
     await tester.pump();
-    api.nextError=const SyncApiException(statusCode:404,code:'HTTP_404',message:'request failed');
+    api.nextError = const SyncApiException(
+        statusCode: 404, code: 'HTTP_404', message: 'request failed');
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:350));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(capsuleLabel('Sync request failed (404)'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('sync_key_delete')));
     await tester.pump();
-    expect(tester.widget<TextField>(field).controller!.text.replaceAll('-', ''), 'K7M9P2X');
+    expect(tester.widget<TextField>(field).controller!.text.replaceAll('-', ''),
+        'K7M9P2X');
     await tester.enterText(field, 'K7M9P2XR');
     await tester.pump();
-    api.nextError=const SyncApiException(statusCode:410,code:'CODE_USED',message:'used');
+    api.nextError = const SyncApiException(
+        statusCode: 410, code: 'CODE_USED', message: 'used');
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds:350));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(capsuleLabel('Code already used'), findsOneWidget);
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
@@ -623,19 +1159,26 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('Harmony connection animates the entered characters and uses the player loader', (tester) async {
+  testWidgets(
+      'Harmony connection animates the entered characters and uses the player loader',
+      (tester) async {
     final api = _DelayedApi();
     final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.enterText(
+        find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(EpHarmonyLoadingIcon), findsOneWidget);
-    final first = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_0'))).opacity;
-    final later = tester.widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_3'))).opacity;
+    final first = tester
+        .widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_0')))
+        .opacity;
+    final later = tester
+        .widget<Opacity>(find.byKey(const ValueKey('sync_code_opacity_3')))
+        .opacity;
     expect(first, isNot(equals(later)));
     api.gate.complete();
     await tester.pump();
@@ -646,7 +1189,8 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('peer removal confirms in the row before folding and closing the gap',
+  testWidgets(
+      'peer removal confirms in the row before folding and closing the gap',
       (tester) async {
     final api = FakeSyncApiClient();
     final engine = await openSync(tester, api: api);
@@ -761,27 +1305,36 @@ void main() {
     expect(siblingOffset(), lessThan(siblingTop));
     expect(find.text('Device removed.'), findsNothing);
     expect(tester.getRect(surface).bottom, bounds.bottom);
-    expect(bounds.height - tester.getSize(surface).height, closeTo(rowHeight, 1));
+    expect(
+        bounds.height - tester.getSize(surface).height, closeTo(rowHeight, 1));
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
 
-  testWidgets('scanner permission failure is shown in Connect without a nested dialog', (tester) async {
+  testWidgets(
+      'scanner permission failure is shown in Connect without a nested dialog',
+      (tester) async {
     final engine = await openSync(tester,
-      scanner: (_) async => throw const SyncQrScanException('Camera access denied'));
+        scanner: (_) async =>
+            throw const SyncQrScanException('Camera access denied'));
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     await tester.tap(find.byKey(const ValueKey('sync_scan_qr_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.descendant(of: find.byKey(const ValueKey('sync_submit_claim_btn')),
-        matching: capsuleLabel('Camera access denied')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('sync_submit_claim_btn')),
+            matching: capsuleLabel('Camera access denied')),
+        findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
 
-  testWidgets('merge confirmation stays in the sheet and cancel preserves the code', (tester) async {
+  testWidgets(
+      'merge confirmation stays in the sheet and cancel preserves the code',
+      (tester) async {
     final api = _MergeApi();
     final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
@@ -794,7 +1347,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('sync_submit_claim_btn')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byKey(const ValueKey('sync_merge_confirmation')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('sync_merge_confirmation')), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(tester.getRect(surface), bounds);
     expect(api.claimCalls, 0);
@@ -815,7 +1369,9 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('a missing inspect route reports service unavailability and retains the pairing code', (tester) async {
+  testWidgets(
+      'a missing inspect route reports service unavailability and retains the pairing code',
+      (tester) async {
     final calls = <String>[];
     final api = HttpSyncApiClient(
       baseUrl: 'https://sync.example.test/api/sync/v1',
@@ -835,7 +1391,11 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.descendant(of: button, matching: capsuleLabel('Pairing temporarily unavailable')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: button,
+            matching: capsuleLabel('Pairing temporarily unavailable')),
+        findsOneWidget);
     expect(capsuleLabel('Invalid pairing code'), findsNothing);
     expect(calls, ['POST /api/sync/v1/pair/inspect']);
     expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
@@ -844,21 +1404,32 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('unconfigured sync explains local storage in the disabled button', (tester) async {
+  testWidgets('unconfigured sync explains local storage in the disabled button',
+      (tester) async {
     final engine = await openSync(tester, baseUrl: '');
     final button = find.byKey(const ValueKey('sync_generate_code_btn'));
-    expect(find.descendant(of: button, matching: capsuleLabel('Sync unavailable · Saved locally')), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(find.descendant(of: button,
-        matching: find.byType(ElevatedButton))).onPressed, isNull);
+    expect(
+        find.descendant(
+            of: button,
+            matching: capsuleLabel('Sync unavailable · Saved locally')),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<ElevatedButton>(find.descendant(
+                of: button, matching: find.byType(ElevatedButton)))
+            .onPressed,
+        isNull);
     expect(find.byIcon(Icons.close_rounded), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
 
-  testWidgets('web recovery retains only the main dialog close control', (tester) async {
+  testWidgets('web recovery retains only the main dialog close control',
+      (tester) async {
     final api = _MergeApi();
     final engine = await openSync(tester, api: api, platform: 'web');
-    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    api.nextError = const SyncApiException(
+        statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
     await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
     await pumpSheet(tester);
     expect(find.byKey(const ValueKey('sync_pair_retry_btn')), findsOneWidget);
@@ -868,15 +1439,20 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('recovering an uncertain ticket puts errors in retry and reuses the request',
+  testWidgets(
+      'recovering an uncertain ticket puts errors in retry and reuses the request',
       (tester) async {
     final api = _MergeApi();
     final engine = await openSync(tester, api: api);
-    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'private diagnostics');
+    api.nextError = const SyncApiException(
+        statusCode: 0, code: 'NETWORK_ERROR', message: 'private diagnostics');
     await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
     await pumpSheet(tester);
     final retry = find.byKey(const ValueKey('sync_pair_retry_btn'));
-    expect(find.descendant(of: retry, matching: capsuleLabel('No network connection')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: retry, matching: capsuleLabel('No network connection')),
+        findsOneWidget);
     final frame = tester.getRect(retry);
     await tester.pump(const Duration(seconds: 3));
     await pumpSheet(tester);
@@ -884,7 +1460,10 @@ void main() {
     await tester.tap(retry);
     await pumpSheet(tester);
     expect(api.createCalls, 2);
-    expect(find.descendant(of: retry, matching: capsuleLabel('No network connection')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: retry, matching: capsuleLabel('No network connection')),
+        findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsNothing);
     expect(tester.getRect(retry), frame);
     api.nextError = null;
@@ -892,21 +1471,26 @@ void main() {
     await pumpSheet(tester);
     await tester.tap(retry);
     await pumpSheet(tester);
-    expect(find.byKey(const ValueKey('sync_pairing_qr_widget')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('sync_pairing_qr_widget')), findsOneWidget);
     expect(api.createCalls, 3);
     expect(await engine.hasPendingPairAttempt(), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
 
-  testWidgets('unknown connection checks the original attempt without another inspection', (tester) async {
+  testWidgets(
+      'unknown connection checks the original attempt without another inspection',
+      (tester) async {
     final api = _MergeApi();
     final engine = await openSync(tester, api: api);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
-    await tester.enterText(find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
+    await tester.enterText(
+        find.byKey(const ValueKey('sync_code_text_field')), 'K7M9P2XR');
     await tester.pump();
-    api.nextError = const SyncApiException(statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
+    api.nextError = const SyncApiException(
+        statusCode: 0, code: 'NETWORK_ERROR', message: 'offline');
     final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
     await tester.tap(connect);
     await tester.pump();
@@ -914,14 +1498,18 @@ void main() {
     await tester.tap(connect);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.descendant(of: connect, matching: capsuleLabel('Connection unknown · Check')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: connect, matching: capsuleLabel('Connection unknown · Check')),
+        findsOneWidget);
     expect(api.inspectCalls, 1);
     expect(api.claimCalls, 1);
     api.nextError = null;
     await tester.tap(connect);
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(api.inspectCalls, 1, reason: 'recovery must reuse the existing attempt');
+    expect(api.inspectCalls, 1,
+        reason: 'recovery must reuse the existing attempt');
     expect(api.claimCalls, 2);
     expect(find.text('Connected · Done'), findsNothing);
     expect(find.text('Devices (2)'), findsOneWidget);
@@ -1009,23 +1597,34 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('invalid clipboard and typed characters use the connect feedback without moving controls', (tester) async {
+  testWidgets(
+      'invalid clipboard and typed characters use the connect feedback without moving controls',
+      (tester) async {
     final engine = await openSync(tester);
     await tester.tap(find.byKey(const ValueKey('sync_enter_code_btn')));
     await pumpSheet(tester);
     final input = find.byKey(const ValueKey('sync_code_text_field'));
     final paste = find.byKey(const ValueKey('sync_paste_code_btn'));
     final connect = find.byKey(const ValueKey('sync_submit_claim_btn'));
-    final bounds = [tester.getRect(input), tester.getRect(paste), tester.getRect(connect)];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    final bounds = [
+      tester.getRect(input),
+      tester.getRect(paste),
+      tester.getRect(connect)
+    ];
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.getData') return {'text': 'INVALID-000'};
       return null;
     });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
     await tester.tap(paste);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.descendant(of: connect, matching: capsuleLabel('Invalid pairing code')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: connect, matching: capsuleLabel('Invalid pairing code')),
+        findsOneWidget);
     expect(tester.getRect(input), bounds[0]);
     expect(tester.getRect(paste), bounds[1]);
     expect(tester.getRect(connect), bounds[2]);
@@ -1033,7 +1632,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.widget<TextField>(input).controller!.text, 'K');
-    expect(find.descendant(of: connect, matching: capsuleLabel('Invalid pairing code')), findsOneWidget);
+    expect(
+        find.descendant(
+            of: connect, matching: capsuleLabel('Invalid pairing code')),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     engine.dispose();
   });
@@ -1061,9 +1663,9 @@ void main() {
     expect(tester.getTopLeft(input).dy - tester.getBottomLeft(hint).dy,
         closeTo(10, 1));
     expect(tester.getTopLeft(paste).dy - tester.getBottomLeft(input).dy,
-        closeTo(8, 1));
+        closeTo(5, 1));
     expect(tester.getTopLeft(keypad).dy - tester.getBottomLeft(paste).dy,
-        closeTo(12, 1));
+        closeTo(9, 1));
     final scan = tester
         .widget<TextButton>(find.byKey(const ValueKey('sync_scan_qr_btn')));
     expect(scan.style!.overlayColor!.resolve({WidgetState.pressed}),

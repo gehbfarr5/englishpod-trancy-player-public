@@ -73,6 +73,19 @@ final _slider = find.byType(Slider);
 final _list = find.byType(ScrollablePositionedList);
 final _indicator = find.byType(EpSentenceIndicator);
 
+Finder _dialogueHeading({bool fullTrack = false}) => find
+    .descendant(
+      of: _list,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Text &&
+            (w.data ?? '')
+                .toUpperCase()
+                .contains(fullTrack ? 'FULL DIALOGUE TRACK' : 'DIALOGUE'),
+      ),
+    )
+    .first;
+
 Future<TestGesture> _holdCenter(WidgetTester t) async {
   final finger = await t.startGesture(t.getCenter(_slider));
   await t.pump(const Duration(milliseconds: 140));
@@ -172,17 +185,18 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'a quick tap into a closed scene commits once with reduced motion',
-      (t) async {
+  testWidgets('Dialogue heading stays open with reduced motion', (t) async {
     t.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(
         t.binding.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final (_, audio) = await _open(t, count: 80, section: true);
-    await t.tap(find.text('Scene Transcript'));
+    final heading = _dialogueHeading();
+    expect(heading, findsOneWidget);
+    await t.tap(heading);
     await t.pumpAndSettle();
-    expect(find.text('Tap to expand'), findsOneWidget);
+    expect(find.text('Tap to expand'), findsNothing);
+    expect(heading, findsOneWidget);
     await t.tap(_slider);
     await t.pumpAndSettle();
     _expectActive(t, 41);
@@ -234,12 +248,11 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('scrubbing into a collapsed scene reveals its actual target',
+  testWidgets('scrubbing keeps Dialogue visible at its actual target',
       (t) async {
     final (_, audio) = await _open(t, count: 80, section: true);
-    await t.tap(find.text('Scene Transcript'));
-    await t.pumpAndSettle();
-    expect(find.text('Tap to expand'), findsOneWidget);
+    expect(_dialogueHeading(), findsOneWidget);
+    expect(find.text('Tap to expand'), findsNothing);
     final finger = await _holdCenter(t);
     await t.pumpAndSettle();
     _expectActive(t, 41);
@@ -250,8 +263,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'a Dialogue above the list anchor stays under the finger while toggling',
+  testWidgets('Dialogue above the list anchor stays open after a header tap',
       (t) async {
     final (player, audio) = await _open(t, count: 100, dialogueStart: 40);
     await player.setPlaying(false);
@@ -261,45 +273,40 @@ void main() {
     final list = t.widget<ScrollablePositionedList>(_list);
     list.itemScrollController!.jumpTo(index: 45, alignment: .84);
     await t.pumpAndSettle();
-    final header = find.text('Scene Transcript');
+    final header = _dialogueHeading();
     final y = t.getCenter(header).dy;
     expect(t.getRect(_list).contains(t.getCenter(header)), isTrue);
     final position = player.position;
-    for (final state in ['Tap to expand', 'Scene Transcript']) {
-      await t.tapAt(Offset(t.getCenter(_list).dx, y));
-      await t.pump();
-      final label = find.text(state);
-      for (var frame = 0; frame < 16; frame++) {
-        await t.pump(const Duration(milliseconds: 16));
-        expect(t.getCenter(label).dy, closeTo(y, 1.0));
-      }
-      await t.pumpAndSettle();
-      expect(t.getCenter(label).dy, closeTo(y, 1.0));
-    }
+    await t.tapAt(Offset(t.getCenter(_list).dx, y));
+    await t.pumpAndSettle();
+    expect(find.text('Tap to expand'), findsNothing);
+    expect(t.getCenter(header).dy, closeTo(y, 1.0));
     expect(audio.seeks, isEmpty);
     expect(player.position, position);
     await t.pumpWidget(const SizedBox());
   });
 
   for (final track in ['pb', 'dg']) {
-    testWidgets('$track stage outer corners stay round throughout both motions',
+    testWidgets('$track Dialogue uses a static rounded frame and heading',
         (t) async {
       final (player, _) = await _open(t, count: 3, section: true);
       if (track == 'dg') {
         await player.switchTrack('dg');
         await t.pumpAndSettle();
       }
+      final heading = _dialogueHeading(fullTrack: track == 'dg');
+      expect(heading, findsOneWidget);
+      final data = t.getSemantics(heading).getSemanticsData();
+      expect(data.flagsCollection.isButton, isFalse);
+      expect(data.hasAction(SemanticsAction.tap), isFalse);
+      expect(find.text('Tap to expand'), findsNothing);
       final stage = find.byWidgetPredicate((w) =>
           w is DecoratedBox &&
           w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).color == AppPalette.dark.stageBoxBg);
-      final lastBody = find
-          .descendant(of: stage.last, matching: find.byType(AnimatedSize))
-          .first;
-      final bodyWidth = t.getSize(lastBody).width;
-      expect(bodyWidth, greaterThan(0));
-      double checkCorners() {
-        expect(t.getSize(lastBody).width, closeTo(bodyWidth, .01));
+          (w.decoration as BoxDecoration).color ==
+              AppPalette.dark.textPrimary.withValues(alpha: .031));
+      expect(stage, findsWidgets);
+      void checkCorners() {
         final boxes = t.widgetList<DecoratedBox>(stage);
         final first = boxes.first.decoration as BoxDecoration;
         final last = boxes.last.decoration as BoxDecoration;
@@ -310,30 +317,13 @@ void main() {
             [top.topLeft, top.topRight, bottom.bottomLeft, bottom.bottomRight],
             everyElement(radius));
         expect(t.getSize(stage.last).height, greaterThanOrEqualTo(20));
-        for (var i = 1; i < boxes.length; i++) {
-          expect(t.getBottomLeft(stage.at(i - 1)).dy,
-              closeTo(t.getTopLeft(stage.at(i)).dy, .01));
-        }
-        return t.getBottomLeft(stage.last).dy - t.getTopLeft(stage.first).dy;
       }
 
-      final expanded = checkCorners();
-      final subtitle = track == 'dg' ? 'Original Scene' : 'Scene Transcript';
-      await t.tap(find.text(subtitle));
-      await t.pump(); // Anchor the header before changing row heights.
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 60));
-      final closing = checkCorners();
+      checkCorners();
+      await t.tap(heading);
       await t.pumpAndSettle();
-      final collapsed = checkCorners();
-      expect(closing, inExclusiveRange(collapsed, expanded));
-      await t.tap(find.text('Tap to expand'));
-      await t.pump(); // Anchor the header before changing row heights.
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 60));
-      expect(checkCorners(), inExclusiveRange(collapsed, expanded));
-      await t.pumpAndSettle();
-      expect(checkCorners(), closeTo(expanded, .01));
+      expect(find.text('Tap to expand'), findsNothing);
+      checkCorners();
       await t.pumpWidget(const SizedBox());
     });
   }

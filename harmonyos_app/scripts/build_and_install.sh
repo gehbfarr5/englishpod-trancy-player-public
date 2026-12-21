@@ -3,6 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+python3 "${SCRIPT_DIR}/check_flutter_web.py"
+
 DMG_PATH="${HOME}/Downloads/devecostudio-mac-arm-26.0.1.290/deveco-studio-26.0.1.290-aarch64.dmg"
 DEVECO_APP="/Volumes/DevEco-Studio/DevEco-Studio.app"
 if [ -d "/Applications/DevEco-Studio.app" ]; then

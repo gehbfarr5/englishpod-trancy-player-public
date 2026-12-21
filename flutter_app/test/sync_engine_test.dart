@@ -194,8 +194,7 @@ class FakeSyncApiClient implements SyncApiClient {
   }) async {
     revokeCalls++;
     if (nextError != null) throw nextError!;
-    serverDevices =
-        serverDevices.where((d) => d.deviceId != deviceId).toList();
+    serverDevices = serverDevices.where((d) => d.deviceId != deviceId).toList();
     return serverTimeMs;
   }
 }
@@ -524,12 +523,18 @@ void main() {
     expect(engine.pendingCount, 1);
   });
 
-  test('M01 manual sync coalesces, verifies a new remote pass, and never succeeds on failure or revocation', () async {
+  test(
+      'M01 manual sync coalesces, verifies a new remote pass, and never succeeds on failure or revocation',
+      () async {
     final player = make();
     final api = FakeSyncApiClient();
-    final engine = SyncEngine(apiClient: api, kvStore: InMemorySyncKeyValueStore(),
-      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened:false),
-      baseUrl:'https://sync.example.test/api/sync/v1', platform:'web', defaultDeviceName:'Browser');
+    final engine = SyncEngine(
+        apiClient: api,
+        kvStore: InMemorySyncKeyValueStore(),
+        bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+        baseUrl: 'https://sync.example.test/api/sync/v1',
+        platform: 'web',
+        defaultDeviceName: 'Browser');
     await engine.initialize();
     expect(await engine.manualSyncNow(), ManualSyncResult.disconnected);
     await engine.claimPairingCode('K7M9P2XR');
@@ -539,17 +544,127 @@ void main() {
     expect(identical(first, duplicate), isTrue);
     expect(await first, ManualSyncResult.success);
     expect(api.pullCalls, before + 1);
-    api.nextPullResult = SyncPullResponse(serverTimeMs:api.serverTimeMs,serverSeq:api.serverSeq,hasMore:true,lessons:const []);
+    api.nextPullResult = SyncPullResponse(
+        serverTimeMs: api.serverTimeMs,
+        serverSeq: api.serverSeq,
+        hasMore: true,
+        lessons: const []);
     expect(await engine.manualSyncNow(), ManualSyncResult.error);
     expect(engine.remoteChecked, isFalse);
     api.nextPullResult = null;
-    api.nextError = const SyncApiException(statusCode:503, code:'NETWORK_ERROR', message:'offline');
+    api.nextError = const SyncApiException(
+        statusCode: 503, code: 'NETWORK_ERROR', message: 'offline');
     expect(await engine.manualSyncNow(), ManualSyncResult.offline);
-    api.nextError = const SyncApiException(statusCode:401, code:'DEVICE_REVOKED', message:'revoked');
+    api.nextError = const SyncApiException(
+        statusCode: 401, code: 'DEVICE_REVOKED', message: 'revoked');
     expect(await engine.manualSyncNow(), ManualSyncResult.disconnected);
     engine.dispose();
     player.dispose();
   });
+  test('own live pairing code stays local and never claims itself', () async {
+    final player = make();
+    final api = FakeSyncApiClient();
+    final engine = SyncEngine(
+      apiClient: api,
+      kvStore: InMemorySyncKeyValueStore(),
+      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'harmonyos',
+      defaultDeviceName: 'Pura X View',
+    );
+    await engine.initialize();
+    final ticket = await engine.generatePairingCode();
+    expect(engine.isCurrentDevicePairingCode(ticket.displayCode), isTrue);
+    expect(
+        engine.isCurrentDevicePairingCode(ticket.code.toLowerCase()), isTrue);
+    expect(engine.isCurrentDevicePairingCode('A2C3-E4G5'), isFalse);
+    await expectLater(
+      engine.claimPairingCode(ticket.displayCode),
+      throwsA(isA<SyncApiException>()
+          .having((e) => e.code, 'code', 'OWN_PAIRING_CODE')),
+    );
+    expect(api.claimCalls, 0);
+    expect(engine.activeTicket?.code, ticket.code);
+    expect(engine.isLinked, isTrue);
+    engine.dispose();
+    player.dispose();
+  });
+
+  test('own pairing code survives a sync engine recreation', () async {
+    final store = InMemorySyncKeyValueStore();
+    final api = FakeSyncApiClient();
+    final firstPlayer = make();
+    final first = SyncEngine(
+      apiClient: api,
+      kvStore: store,
+      bridge:
+          WebContractSyncBridge(firstPlayer, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'ios',
+      defaultDeviceName: 'iPhone',
+    );
+    await first.initialize();
+    final ticket = await first.generatePairingCode();
+    first.dispose();
+    firstPlayer.dispose();
+
+    final secondPlayer = make();
+    final second = SyncEngine(
+      apiClient: api,
+      kvStore: store,
+      bridge:
+          WebContractSyncBridge(secondPlayer, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'ios',
+      defaultDeviceName: 'iPhone',
+    );
+    await second.initialize();
+    expect(second.isCurrentDevicePairingCode(ticket.displayCode), isTrue);
+    await expectLater(
+      second.claimPairingCode(ticket.displayCode),
+      throwsA(isA<SyncApiException>()
+          .having((e) => e.code, 'code', 'OWN_PAIRING_CODE')),
+    );
+    expect(api.claimCalls, 0);
+    second.dispose();
+    secondPlayer.dispose();
+  });
+
+  test('own pairing code remains local when the ticket omits device id',
+      () async {
+    final player = make();
+    final api = FakeSyncApiClient()
+      ..nextCreateResult = const SyncPairingTicket(
+        groupId: 'grp-1',
+        deviceId: '',
+        deviceToken: 'tok-a',
+        code: 'K7M9P2XR',
+        displayCode: 'K7M9-P2XR',
+        qrPayload: 'epsync://v1/pair?c=K7M9P2XR',
+        expiresAtMs: 1795400300000,
+        serverTimeMs: 1795400000000,
+      );
+    final engine = SyncEngine(
+      apiClient: api,
+      kvStore: InMemorySyncKeyValueStore(),
+      bridge: WebContractSyncBridge(player, preloadRemoteLastOpened: false),
+      baseUrl: 'https://sync.example.test/api/sync/v1',
+      platform: 'ios',
+      defaultDeviceName: 'iPhone',
+    );
+    await engine.initialize();
+    final ticket = await engine.generatePairingCode();
+    expect(engine.isCurrentDevicePairingCode(ticket.displayCode), isTrue);
+    await expectLater(
+      engine.claimPairingCode(ticket.displayCode),
+      throwsA(isA<SyncApiException>()
+          .having((e) => e.code, 'code', 'OWN_PAIRING_CODE')),
+    );
+    expect(api.claimCalls, 0);
+    engine.dispose();
+    player.dispose();
+  });
+
   test('pairing code normalization, formatting, and 335-lesson whitelist', () {
     var validCount = 0;
     for (var i = 1; i <= 365; i++) {
@@ -578,7 +693,9 @@ void main() {
     expect(formatDisplayPairingCode('K7M9P2XR'), 'K7M9-P2XR');
   });
 
-  test('claimPairingCode batches >80 lessons, merges pull, and supports Plan A smart merge', () async {
+  test(
+      'claimPairingCode batches >80 lessons, merges pull, and supports Plan A smart merge',
+      () async {
     final player = make();
     player.lessons = [
       for (var i = 1; i <= 120; i++)
@@ -691,7 +808,9 @@ void main() {
     player.dispose();
   });
 
-  test('active playback guard, uncommitted 00:00 protection, 45s heartbeat, and revocation preserve local data', () async {
+  test(
+      'active playback guard, uncommitted 00:00 protection, 45s heartbeat, and revocation preserve local data',
+      () async {
     var clockNow = DateTime.fromMillisecondsSinceEpoch(1795400000000);
     final player = make();
     player.record('0001').tracks['pb']!.position = 30.0;

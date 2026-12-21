@@ -279,21 +279,20 @@ class _MetrolistVerticalThumbShape extends SliderComponentShape {
 
 enum _TranscriptMove { seek, playback, immediate, scrub, settle }
 
-/// Metadata describing whether a transcript segment belongs to a non-host
-/// Stage Container Box (`Dialogue`, `Examples`, or `Phrase / Section`).
+/// A dialogue or example group shares a frame across indexed transcript rows.
 class _StageGroupInfo {
   final int boxGroupId;
-  final String kind; // 'dialogue', 'example', 'phrase'
+  final String kind;
   final String badgeText;
-  final String subText;
   final bool isFirstInBox;
   final bool isLastInBox;
+
+  bool get isDialogue => kind == 'dialogue';
 
   const _StageGroupInfo({
     required this.boxGroupId,
     required this.kind,
     required this.badgeText,
-    required this.subText,
     required this.isFirstInBox,
     required this.isLastInBox,
   });
@@ -7089,7 +7088,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           boxGroupId: 0,
           kind: 'dialogue',
           badgeText: '🎭 FULL DIALOGUE TRACK',
-          subText: 'Original Scene',
           isFirstInBox: i == 0,
           isLastInBox: i == n - 1,
         ),
@@ -7126,11 +7124,14 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         customBadge[i] = '💡 EXAMPLES · IN ACTION';
         if (i + 1 < n &&
             !segs[i + 1].isSection &&
+            !segs[i + 1].inDialogueBlock &&
             segs[i + 1].speaker != 'M' &&
             segs[i + 1].speaker != 'Voice') {
           rawKind[i + 1] = 'example';
           final firstSpk = segs[i + 1].speaker;
-          if (i + 2 < n && !segs[i + 2].isSection) {
+          if (i + 2 < n &&
+              !segs[i + 2].isSection &&
+              !segs[i + 2].inDialogueBlock) {
             final secSpk = segs[i + 2].speaker;
             final secTxt = segs[i + 2].text.trim();
             final isPairedTurn = (firstSpk == 'A' && secSpk == 'B') ||
@@ -7174,13 +7175,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           badge = '💡 EXAMPLES · IN ACTION';
         }
       }
-      final sub = k == 'dialogue' ? 'Scene Transcript' : 'Usage Examples';
-
       result[idx] = _StageGroupInfo(
         boxGroupId: currentBoxId,
         kind: k,
         badgeText: badge,
-        subText: sub,
         isFirstInBox: isFirst,
         isLastInBox: isLast,
       );
@@ -7191,14 +7189,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   void _ensureStageBoxExpandedForSegment(int segIdx) {
     final segs = _activeSegments;
     if (segIdx < 0 || segIdx >= segs.length) return;
-    final groups = _computeStageGroups(segs, _currentTrack);
-    if (segIdx < groups.length && groups[segIdx] != null) {
-      final gid = groups[segIdx]!.boxGroupId;
-      if (_collapsedStageBoxIds.remove(gid) && _isDraggingSlider) {
-        // Scrubbing needs the final row positions on the very next frame.
-        // Remount the size tween only when a hidden scene is revealed.
-        _stageLayoutRevision++;
-      }
+    final group = _computeStageGroups(segs, _currentTrack)[segIdx];
+    if (group == null || group.isDialogue) return;
+    if (_collapsedStageBoxIds.remove(group.boxGroupId) && _isDraggingSlider) {
+      // Reveal the examples at their final heights before locating a scrubbed cue.
+      _stageLayoutRevision++;
     }
   }
 
@@ -8098,6 +8093,21 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   // SCREEN 1: COURSE LIBRARY (EDGE-TO-EDGE GRADIENT TOP DECK + RECESSED WELL)
   // ===========================================================================
 
+  Future<void> _showInstalledVersion() async {
+    String? version;
+    try {
+      version = await _wakelockChannel.invokeMethod<String>('installedAppVersion');
+    } on PlatformException catch (error) {
+      debugPrint('Could not read app version: ${error.code}');
+    } on MissingPluginException {
+      debugPrint('Missing app version channel');
+    }
+    if (!mounted) return;
+    _playbackNotice.show(context,
+        version == null ? 'Version unavailable' : 'EnglishPod $version',
+        dark: _isDarkTheme);
+  }
+
   Widget _buildCourseLibraryScreen(AppPalette p) {
     final topInset = MediaQuery.of(context).padding.top;
     final double deckSidePad =
@@ -8146,15 +8156,20 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'EnglishPod',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
-                            color: p.textPrimary,
+                        GestureDetector(
+                          onLongPress: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                              ? _showInstalledVersion
+                              : null,
+                          child: Text(
+                            'EnglishPod',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.6,
+                              color: p.textPrimary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -9018,8 +9033,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     );
   }
 
-  /// Renders either an open host commentary sentence or a contiguous Stage Container Box
-  /// segment (`Dialogue`, `Examples`, `Phrase Drill`, `Section`) with P21 Accordion support.
+  /// Keep each sentence at its own list index for playback and scrub previews.
   Widget _buildTranscriptItem({
     required TranscriptSegment seg,
     required int index,
@@ -9041,54 +9055,71 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     if (stageInfo == null) return sentence();
 
-    // Each sentence keeps its list index. The first and last rows always
-    // paint the same outer corners, even when all sentence heights reach zero.
-    // Animate only the contents so AnimatedSize never clips the bottom arc.
+    // Only examples can collapse. The outer corners belong to the frame,
+    // outside the examples' size animation.
     final first = stageInfo.isFirstInBox;
     final last = stageInfo.isLastInBox;
-    final collapsed = _collapsedStageBoxIds.contains(stageInfo.boxGroupId);
+    final dialogue = stageInfo.isDialogue;
+    final collapsed =
+        !dialogue && _collapsedStageBoxIds.contains(stageInfo.boxGroupId);
     const corner = Radius.circular(20);
-    final edge = BorderSide(color: p.stageBoxBorder);
-    final content = collapsed
+    final side = dialogue ? 12.0 : 15.0;
+    final content = collapsed || seg.isSection
         ? const SizedBox.shrink()
-        : first && seg.isSection
-            ? const SizedBox(height: 4)
-            : Padding(
-                padding: EdgeInsets.only(
-                    top: first ? 10 : 6, bottom: last ? 0 : 6),
-                child: sentence(),
-              );
+        : Padding(
+            padding: EdgeInsets.only(
+                top: first && !dialogue ? 10 : 6, bottom: last ? 0 : 6),
+            child: sentence(),
+          );
+    final edge = BorderSide(color: p.stageBoxBorder);
     return Container(
       margin: EdgeInsets.only(top: first ? 6 : 0, bottom: last ? 20 : 0),
       constraints: last ? const BoxConstraints(minHeight: 20) : null,
-      padding: EdgeInsets.fromLTRB(15, first ? 13 : 0, 15, last ? 14 : 0),
+      padding: EdgeInsets.fromLTRB(
+          side, first ? (dialogue ? 14 : 13) : 0, side, last ? 14 : 0),
       decoration: BoxDecoration(
-        color: p.stageBoxBg,
+        color: dialogue ? p.textPrimary.withValues(alpha: .031) : p.stageBoxBg,
         borderRadius: BorderRadius.vertical(
           top: first ? corner : Radius.zero,
           bottom: last ? corner : Radius.zero,
         ),
-        border: Border(
-          top: first ? edge : BorderSide.none,
-          left: edge,
-          right: edge,
-          bottom: last ? edge : BorderSide.none,
-        ),
+        border: dialogue
+            ? null
+            : Border(
+                top: first ? edge : BorderSide.none,
+                left: edge,
+                right: edge,
+                bottom: last ? edge : BorderSide.none,
+              ),
       ),
       child: Column(
         // Keep the line width fixed while AnimatedSize reveals its height.
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (first)
-            _buildStageBoxHeaderRow(
+          if (dialogue && (first || seg.isSection))
+            Semantics(
+              container: true,
+              header: true,
+              child: Text(
+                stageInfo.badgeText,
+                style: TextStyle(
+                  color: p.textPrimary.withValues(alpha: .64),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                  letterSpacing: .6,
+                ),
+              ),
+            )
+          else if (first)
+            _buildExamplesHeader(
               index: index,
               boxGroupId: stageInfo.boxGroupId,
               badgeText: stageInfo.badgeText,
-              subText: stageInfo.subText,
               isCollapsed: collapsed,
               p: p,
             ),
-          if (MediaQuery.disableAnimationsOf(context))
+          if (dialogue || MediaQuery.disableAnimationsOf(context))
             content
           else
             AnimatedSize(
@@ -9103,12 +9134,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     );
   }
 
-  /// Stage Box Header Row with P21 Accordion toggle (`transitions.dev/detail.html?t=accordion`)
-  Widget _buildStageBoxHeaderRow({
+  Widget _buildExamplesHeader({
     required int index,
     required int boxGroupId,
     required String badgeText,
-    required String subText,
     required bool isCollapsed,
     required AppPalette p,
   }) {
@@ -9187,7 +9216,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  isCollapsed ? 'Tap to expand' : subText,
+                  isCollapsed ? 'Tap to expand' : 'Usage Examples',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,

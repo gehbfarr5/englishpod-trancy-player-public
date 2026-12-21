@@ -10,24 +10,22 @@ struct MainShellPage {
 
   @Builder
   pairingPasteButton() {
-    // The Web view reserves this entire slot. The native button is visible and
-    // unobstructed, with system-provided text and icon in both themes.
+    // ArkUI owns clipboard authorization, while Flutter owns the label and
+    // completion morph. The security control remains full-size so every part
+    // of the button is tappable, but it has no system text. This prevents
+    // HarmonyOS from replacing the shared English label with 粘贴.
     Row() {
       PasteButton({
         icon: PasteIconStyle.LINES,
-        text: PasteDescription.PASTE,
         buttonType: ButtonType.Capsule
       })
         .width('100%')
         .height('100%')
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .iconSize(16)
-        .textIconSpace(6)
-        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-        .fontColor(this.store.pasteBounds?.dark ? '#FAFAFA' : '#241F1C')
-        .iconColor(this.store.pasteBounds?.dark ? '#70DF93' : '#A34C32')
-        .backgroundColor(this.store.pasteBounds?.dark ? '#2B2C36' : '#EFE8DE')
+        .iconSize(18)
+        .align(Alignment.Start)
+        .padding({ left: 12, right: 76, top: 4, bottom: 4 })
+        .iconColor(this.store.pasteBounds?.dark ? '#50EF87' : '#92371C')
+        .backgroundColor(this.store.pasteBounds?.dark ? '#332B2C36' : '#33EFE8DE')
         .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
           void this.store.pairingClipboard.onNativePaste(this.store.pasteBounds?.id ?? '', result);
         })

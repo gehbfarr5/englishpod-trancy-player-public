@@ -74,6 +74,14 @@ private final class SystemAppearanceObserverView: UIView {
         return
       }
       switch call.method {
+      case "installedAppVersion":
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+          result(FlutterError(code: "VERSION_UNAVAILABLE", message: "Missing app version", details: nil))
+          return
+        }
+        result("\(version) (\(build))")
+
       case "setKeepScreenOn":
         let args = call.arguments as? [String: Any]
         let enable = (args?["enable"] as? Bool) ?? false

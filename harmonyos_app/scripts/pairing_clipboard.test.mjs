@@ -56,6 +56,18 @@ function fixture() {
   return { api, show, state, board, controller, permission: JSON.parse(exports.PAIRING_PERMISSION) };
 }
 
+test('native paste authorization stays full-size while Flutter owns label and animation', () => {
+  const page = source('pages/MainShellPage.ets');
+  const button = page.match(/PasteButton\(\{[\s\S]*?\.onClick\(/)?.[0];
+  assert.ok(button);
+  assert.match(button, /icon: PasteIconStyle\.LINES/);
+  assert.doesNotMatch(button, /text: PasteDescription\.PASTE|\.opacity/);
+  assert.match(button, /\.width\('100%'\)\s*\.height\('100%'\)/);
+  assert.match(button, /\.align\(Alignment\.Start\)/);
+  assert.match(button, /\.iconSize\(18\)/);
+  assert.match(button, /\.backgroundColor\(.*'#332B2C36' : '#33EFE8DE'\)/);
+});
+
 test('only two methods are exposed to the local player and neither reads clipboard data', () => {
   const { api, show, state, permission } = fixture();
   const page = source('pages/MainShellPage.ets');
