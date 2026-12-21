@@ -34,12 +34,12 @@ void main() {
         double progress() => tester.widget<ClipboardMorphIcon>(glyph).progress;
         await tester.pumpWidget(build(false));
         final frame = tester.getRect(button);
-        final iconBounds = tester.getRect(glyph);
-        final icon = tester.element(glyph);
+        final slot = find.descendant(
+            of: button, matching: find.byType(TweenAnimationBuilder<double>));
+        final iconBounds = tester.getRect(slot);
         void checkLayout() {
           expect(tester.getRect(button), frame);
-          expect(tester.getRect(glyph), iconBounds);
-          expect(tester.element(glyph), same(icon));
+          expect(tester.getRect(slot), iconBounds);
           if (anchor != null) {
             expect(tester.getRect(find.byKey(anchor)), frame);
           }
@@ -48,8 +48,13 @@ void main() {
         expect(frame.size, const Size(108, 36));
         expect(iconBounds.size, const Size.square(18));
         expect(iconBounds.right - frame.left, lessThan(44));
-        expect(tester.widget<ClipboardMorphIcon>(glyph).paste, isTrue);
-        expect(progress(), 0);
+        if (native) {
+          // The actual ArkUI PasteButton already displays a system icon.
+          expect(glyph, findsNothing);
+        } else {
+          expect(tester.widget<ClipboardMorphIcon>(glyph).paste, isTrue);
+          expect(progress(), 0);
+        }
         expect(find.text('Paste'), findsOneWidget);
         checkLayout();
         await tester.tapAt(iconBounds.center);
@@ -59,12 +64,30 @@ void main() {
         for (final confirmed in [true, false]) {
           await tester.pumpWidget(build(confirmed));
           final end = confirmed ? 1.0 : 0.0;
-          if (reduced) expect(progress(), end);
+          if (reduced && !native) expect(progress(), end);
           await tester.pump(const Duration(milliseconds: 190));
-          expect(progress(), reduced ? end : closeTo(.5, .01));
+          if (native && !confirmed) {
+            expect(glyph, findsNothing);
+          } else if (native) {
+            expect(progress(), 1, reason: 'Show only the check on HarmonyOS');
+            final fade =
+                find.descendant(of: slot, matching: find.byType(Opacity));
+            expect(tester.widget<Opacity>(fade).opacity,
+                reduced ? 1.0 : closeTo(.5, .01));
+          } else {
+            expect(progress(), reduced ? end : closeTo(.5, .01));
+          }
+          if (!reduced) {
+            expect(find.text('Paste'), findsOneWidget);
+            expect(find.text('Pasted'), findsOneWidget);
+          }
           checkLayout();
           await tester.pump(const Duration(milliseconds: 200));
-          expect(progress(), end);
+          if (native && !confirmed) {
+            expect(glyph, findsNothing);
+          } else {
+            expect(progress(), end);
+          }
           // AnimatedSwitcher disposes its outgoing text after the final frame.
           await tester.pump(const Duration(milliseconds: 16));
           expect(

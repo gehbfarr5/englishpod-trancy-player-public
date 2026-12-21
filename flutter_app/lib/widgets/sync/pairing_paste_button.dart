@@ -27,8 +27,7 @@ class PairingPasteButton extends StatelessWidget {
         tokens.isDark ? const Color(0xFF2B2C36) : const Color(0xFFEFE8DE);
     final ink =
         tokens.isDark ? const Color(0xFF50EF87) : const Color(0xFF92371C);
-    // Harmony's native security control is icon-only. Flutter keeps the
-    // English label and completion morph on every platform.
+    // Match the ink under the lightly tinted ArkUI control.
     final iconColor = Color.alphaBlend(background.withAlpha(0x33), ink);
     final duration =
         reduced ? Duration.zero : const Duration(milliseconds: 380);
@@ -60,14 +59,24 @@ class PairingPasteButton extends StatelessWidget {
                 left: 21,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(end: confirmed ? 1 : 0),
-                  duration: duration,
+                  duration: native && !confirmed ? Duration.zero : duration,
                   curve: Curves.easeInOut,
-                  builder: (context, progress, child) => ClipboardMorphIcon(
-                    progress: progress,
-                    color: iconColor,
-                    paste: true,
-                    size: 18,
-                  ),
+                  builder: (context, progress, child) {
+                    // The full-size ArkUI PasteButton paints its own idle
+                    // icon. Never draw a second clipboard underneath it.
+                    if (native && !confirmed) {
+                      return const SizedBox.square(dimension: 18);
+                    }
+                    final icon = ClipboardMorphIcon(
+                      progress: native ? 1 : progress,
+                      color: iconColor,
+                      paste: true,
+                      size: 18,
+                    );
+                    return native
+                        ? Opacity(opacity: progress, child: icon)
+                        : icon;
+                  },
                 ),
               ),
               Positioned(
@@ -76,7 +85,7 @@ class PairingPasteButton extends StatelessWidget {
                 child: Center(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: native || reduced
+                    child: reduced
                         ? label
                         : AnimatedSwitcher(
                             duration: duration,

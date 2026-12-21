@@ -65,6 +65,7 @@ test('native paste authorization stays full-size while Flutter owns label and an
   assert.match(button, /\.width\('100%'\)\s*\.height\('100%'\)/);
   assert.match(button, /\.align\(Alignment\.Start\)/);
   assert.match(button, /\.iconSize\(18\)/);
+  assert.match(button, /\.padding\(\{ left: 21, right: 69,/);
   assert.match(button, /\.backgroundColor\(.*'#332B2C36' : '#33EFE8DE'\)/);
 });
 

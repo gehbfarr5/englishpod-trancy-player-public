@@ -732,6 +732,8 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _clearPasteDismissGuard();
     final own = _isOwnPairingCode(code);
     _pasteFeedbackTimer?.cancel();
+    // Retire ArkUI's idle icon before painting the confirmation frame.
+    PairingClipboard.host?.hidePaste();
     setState(() {
       _clearNotice();
       _pasteConfirmed = true;

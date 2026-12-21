@@ -10,10 +10,8 @@ struct MainShellPage {
 
   @Builder
   pairingPasteButton() {
-    // ArkUI owns clipboard authorization, while Flutter owns the label and
-    // completion morph. The security control remains full-size so every part
-    // of the button is tappable, but it has no system text. This prevents
-    // HarmonyOS from replacing the shared English label with 粘贴.
+    // ArkUI draws the only idle icon and accepts taps across the whole pill.
+    // Align it with Flutter's 18-unit check in the 108-unit Paste button.
     Row() {
       PasteButton({
         icon: PasteIconStyle.LINES,
@@ -23,7 +21,7 @@ struct MainShellPage {
         .height('100%')
         .iconSize(18)
         .align(Alignment.Start)
-        .padding({ left: 12, right: 76, top: 4, bottom: 4 })
+        .padding({ left: 21, right: 69, top: 4, bottom: 4 })
         .iconColor(this.store.pasteBounds?.dark ? '#50EF87' : '#92371C')
         .backgroundColor(this.store.pasteBounds?.dark ? '#332B2C36' : '#33EFE8DE')
         .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
