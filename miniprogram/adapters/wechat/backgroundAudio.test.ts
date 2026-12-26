@@ -406,27 +406,113 @@ describe('BackgroundAudioAdapter · 切轨防旧源污染与进度同步', () =>
   });
 });
 
+// Page() runs only on the first import. Keep the definitions, but isolate each
+// test's data, player instance and event callbacks.
+let pages: any[] | undefined;
+async function pageDefinitions(): Promise<any[]> {
+  if (pages) return pages;
+  const env = globalThis as any;
+  const originalPage = env.Page;
+  const definitions: any[] = [];
+  env.Page = (page: unknown) => definitions.push(page);
+  try {
+    await import('../../pages/player/index');
+    await import('../../pages/library/index');
+    pages = definitions;
+    return pages;
+  } finally {
+    env.Page = originalPage;
+  }
+}
+
+test('player loading follows real audio events, including out-of-order waiting and pause', async (t) => {
+  const [definition] = await pageDefinitions();
+  function setup() {
+    resetBam();
+    const noop = () => {};
+    const player = {
+      ...definition,
+      data: { ...definition.data, playerLoading: false, isAudioLoading: false },
+      detail: { lessonId: '0001' },
+      startTick: noop, stopTick: noop, setKeepScreenOn: noop, commitProgress: noop,
+      refreshTrackUnderline: noop, tick: noop,
+      setData(patch: object) { Object.assign(this.data, patch); },
+    };
+    player.setupAudio();
+    return player;
+  }
+  function playing() {
+    const player = setup();
+    player.play();
+    shared.bam.paused = false;
+    shared.handlers.onPlay!();
+    return player;
+  }
+  for (const event of ['onPause', 'onStop']) {
+    for (const order of [['onWaiting', event], [event, 'onWaiting']]) {
+      await t.test(order.join(' → ') + ' leaves Play available', () => {
+        const player = playing();
+        for (const name of order) {
+          if (name === event) shared.bam.paused = true;
+          shared.handlers[name]!();
+          assert.equal(player.data.isAudioLoading, player.data.isPlaying);
+        }
+        assert.equal(player.data.isPlaying, false);
+        assert.equal(player.data.isAudioLoading, false);
+        assert.equal(player.data.playerLoading, false);
+        assert.equal(shared.calls.playCount, 1, 'late waiting must not restart playback');
+      });
+    }
+  }
+  await t.test('a fresh play request may wait before onPlay, and rebuffering ends on canplay', () => {
+    const player = setup();
+    player.play();
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, true);
+    shared.handlers.onPlay!();
+    assert.equal(player.data.isAudioLoading, false);
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, true);
+    shared.handlers.onCanplay!();
+    assert.equal(player.data.isAudioLoading, false);
+    assert.equal(player.data.isPlaying, true);
+  });
+  await t.test('a new source keeps its loading state and its seek until it is ready', () => {
+    const player = setup();
+    player.setData({ isAudioLoading: true });
+    player.audio.load('https://media.example.com/lessons/0001_pb.m4a');
+    player.audio.seek(9);
+    player.play();
+    shared.handlers.onPause!(); // old source, suppressed by the adapter
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, true);
+    assert.deepEqual(shared.calls.seek, []);
+    shared.bam.duration = 60;
+    shared.handlers.onCanplay!();
+    assert.deepEqual(shared.calls.seek, [9]);
+    assert.equal(player.data.isAudioLoading, true);
+    shared.handlers.onPlay!();
+    assert.equal(player.data.isAudioLoading, false);
+    assert.equal(player.data.isPlaying, true);
+  });
+  resetBam();
+});
+
 test('transport taps buzz once on accepted audio events only, including Continue Listening', async (t) => {
   resetBam();
   const env = globalThis as any;
   const taps: string[] = [];
-  const originalPage = env.Page;
   const originalVibrate = env.wx.vibrateShort;
   const originalNavigateTo = env.wx.navigateTo;
   const navigations: string[] = [];
-  const definitions: any[] = [];
-  env.Page = (page: unknown) => definitions.push(page);
   env.wx.vibrateShort = ({ type }: {type:string}) => taps.push(type);
   env.wx.navigateTo = ({ url }: {url:string}) => navigations.push(url);
   t.after(() => {
-    env.Page = originalPage;
     env.wx.vibrateShort = originalVibrate;
     env.wx.navigateTo = originalNavigateTo;
     resetBam();
   });
-  await import('../../pages/player/index');
-  await import('../../pages/library/index');
-  const [player, library] = definitions;
+  const [player, library] = (await pageDefinitions()).map(def => ({ ...def, data: { ...def.data } }));
   const noop = () => {};
   player.setData = (patch: object) => Object.assign(player.data, patch);
   Object.assign(player, {

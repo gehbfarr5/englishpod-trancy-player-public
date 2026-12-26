@@ -3,6 +3,16 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
+/// just_audio can stay in buffering after a pause or a paused seek.
+/// Leave the decoder alone, but keep Play available on both the player
+/// and system controls. A source that is still loading remains loading.
+ProcessingState transportProcessingState(PlayerState state) {
+  if (!state.playing && state.processingState == ProcessingState.buffering) {
+    return ProcessingState.ready;
+  }
+  return state.processingState;
+}
+
 /// Custom AudioHandler that intercepts lock-screen / Bluetooth headphone
 /// "Previous Track" and "Next Track" buttons and routes them directly to
 /// "Previous Sentence" and "Next Sentence" in the active EnglishPod transcript.
@@ -80,10 +90,11 @@ class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
+    final state = PlayerState(player.playing, player.processingState);
     return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
-        if (player.playing) MediaControl.pause else MediaControl.play,
+        if (state.playing) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
       ],
       systemActions: const {
@@ -98,8 +109,8 @@ class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
         ProcessingState.buffering: AudioProcessingState.buffering,
         ProcessingState.ready: AudioProcessingState.ready,
         ProcessingState.completed: AudioProcessingState.completed,
-      }[player.processingState]!,
-      playing: player.playing,
+      }[transportProcessingState(state)]!,
+      playing: state.playing,
       updatePosition: player.position,
       bufferedPosition: player.bufferedPosition,
       speed: player.speed,

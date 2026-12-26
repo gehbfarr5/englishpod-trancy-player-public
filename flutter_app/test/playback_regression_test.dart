@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/models/lesson_models.dart';
+import 'package:englishpod_trancy/services/sentence_audio_handler.dart';
 import 'package:englishpod_trancy/services/transcript_navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart' show PlayerState, ProcessingState;
@@ -51,7 +52,7 @@ LessonProgressRecord advance(
     );
 
 void main() {
-  group('HarmonyOS paused transport', () {
+  group('Native and HarmonyOS transport', () {
     test('a late buffering event cannot mask the Play button after pause', () {
       final states = [
         PlayerState(true, ProcessingState.ready),
@@ -62,22 +63,25 @@ void main() {
         PlayerState(true, ProcessingState.ready),
       ];
       expect(
-        states.map((s) => shouldShowPlayerBuffering(s, harmonyHost: true)),
+        states.map(shouldShowPlayerBuffering),
         [false, false, false, true, false, false],
       );
     });
 
-    test('initial loads and other native platforms retain their indicator', () {
+    test('only paused buffering changes for the player and media controls', () {
       for (final playing in [false, true]) {
-        final loading = PlayerState(playing, ProcessingState.loading);
-        expect(shouldShowPlayerBuffering(loading, harmonyHost: true), isTrue);
         for (final state in ProcessingState.values) {
+          final input = PlayerState(playing, state);
           expect(
-            shouldShowPlayerBuffering(
-              PlayerState(playing, state),
-              harmonyHost: false,
-            ),
-            state == ProcessingState.loading || state == ProcessingState.buffering,
+            transportProcessingState(input),
+            !playing && state == ProcessingState.buffering
+                ? ProcessingState.ready
+                : state,
+          );
+          expect(
+            shouldShowPlayerBuffering(input),
+            state == ProcessingState.loading ||
+                (playing && state == ProcessingState.buffering),
           );
         }
       }
