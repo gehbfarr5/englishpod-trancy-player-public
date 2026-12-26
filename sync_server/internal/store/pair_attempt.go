@@ -45,29 +45,97 @@ func newPairAttempt(proof, action string, caller *AuthenticatedDevice, fields ..
 	return &pairAttempt{hash:hex.EncodeToString(lookup[:]),requestHash:hex.EncodeToString(request[:]),aead:aead}, nil
 }
 
-func replayPairAttempt[T any](ctx context.Context, tx *sql.Tx, attempt *pairAttempt, now int64) (*T,error) {
-	if attempt == nil { return nil,nil }
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func replayPairAttempt[T any](ctx context.Context, q rowQuerier, attempt *pairAttempt, now int64) (*T, error) {
+	if attempt == nil {
+		return nil, nil
+	}
 	var requestHash, deviceID, groupID string
 	var expiry int64
 	var sealed []byte
-	err := tx.QueryRowContext(ctx, `SELECT request_hash, sealed_result, result_device_id, result_group_id, expires_at_ms FROM pairing_attempts WHERE attempt_hash=?`,attempt.hash).Scan(&requestHash,&sealed,&deviceID,&groupID,&expiry)
-	if errors.Is(err,sql.ErrNoRows) { return nil,nil }
-	if err != nil { return nil,err }
-	if requestHash != attempt.requestHash { return nil,ErrPairAttemptMismatch }
-	if now >= expiry { return nil,ErrPairAttemptExpired }
+	err := q.QueryRowContext(ctx, `SELECT request_hash, sealed_result, result_device_id, result_group_id, expires_at_ms FROM pairing_attempts WHERE attempt_hash=?`, attempt.hash).Scan(&requestHash, &sealed, &deviceID, &groupID, &expiry)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if requestHash != attempt.requestHash {
+		return nil, ErrPairAttemptMismatch
+	}
+	if now >= expiry {
+		return nil, ErrPairAttemptExpired
+	}
 	var currentGroup string
 	var revoked sql.NullInt64
-	err = tx.QueryRowContext(ctx,`SELECT group_id, revoked_at_ms FROM sync_devices WHERE device_id=?`,deviceID).Scan(&currentGroup,&revoked)
-	if errors.Is(err,sql.ErrNoRows) || revoked.Valid { return nil,ErrDeviceRevoked }
-	if err != nil { return nil,err }
-	if currentGroup != groupID { return nil,ErrPairAttemptChanged }
+	err = q.QueryRowContext(ctx, `SELECT group_id, revoked_at_ms FROM sync_devices WHERE device_id=?`, deviceID).Scan(&currentGroup, &revoked)
+	if errors.Is(err, sql.ErrNoRows) || revoked.Valid {
+		return nil, ErrDeviceRevoked
+	}
+	if err != nil {
+		return nil, err
+	}
+	if currentGroup != groupID {
+		return nil, ErrPairAttemptChanged
+	}
 	n := attempt.aead.NonceSize()
-	if len(sealed)<n { return nil,ErrPairAttemptMismatch }
-	data,err := attempt.aead.Open(nil,sealed[:n],sealed[n:],[]byte(attempt.requestHash))
-	if err != nil { return nil,ErrPairAttemptMismatch }
+	if len(sealed) < n {
+		return nil, ErrPairAttemptMismatch
+	}
+	data, err := attempt.aead.Open(nil, sealed[:n], sealed[n:], []byte(attempt.requestHash))
+	if err != nil {
+		return nil, ErrPairAttemptMismatch
+	}
 	var result T
-	if err := json.Unmarshal(data,&result); err != nil { return nil,err }
-	return &result,nil
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// LookupCreatePairAttempt checks for an existing valid create replay without consuming rate-limit slots.
+func (s *Store) LookupCreatePairAttempt(
+	ctx context.Context,
+	existing *AuthenticatedDevice,
+	deviceName string,
+	platform string,
+	attemptProof string,
+) (*CreatePairResult, error) {
+	if attemptProof == "" {
+		return nil, nil
+	}
+	attempt, err := newPairAttempt(attemptProof, "create", existing, deviceName, platform)
+	if err != nil {
+		return nil, err
+	}
+	return replayPairAttempt[CreatePairResult](ctx, s.readDB, attempt, s.now().UnixMilli())
+}
+
+// LookupClaimPairAttempt checks for an existing valid claim replay without consuming rate-limit slots.
+func (s *Store) LookupClaimPairAttempt(
+	ctx context.Context,
+	existingCaller *AuthenticatedDevice,
+	normalizedCode string,
+	deviceName string,
+	platform string,
+	confirmation string,
+	attemptProof string,
+) (*ClaimPairResult, error) {
+	if attemptProof == "" {
+		return nil, nil
+	}
+	attempt, err := newPairAttempt(attemptProof, "claim", existingCaller, normalizedCode, deviceName, platform, confirmation)
+	if err != nil {
+		return nil, err
+	}
+	replay, err := replayPairAttempt[ClaimPairResult](ctx, s.readDB, attempt, s.now().UnixMilli())
+	if replay != nil {
+		replay.Replayed = true
+	}
+	return replay, err
 }
 
 func savePairAttempt(ctx context.Context, tx *sql.Tx, attempt *pairAttempt, now int64, deviceID, groupID string, result any) error {

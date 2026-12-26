@@ -5,7 +5,16 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = {'AppPalette': '3773b95a56442c1dc89f034e35e8612853b5341a86e95db66faf745f2d3b0cd5', '_HandDrawnSmileyPainter': 'b17d6227b02eda0fe8c2149da7f585353a82f58d856eb822cf084054caeacbd4', '_HoldToReplayCourseCard': '2f398b36342c8916f95c941fd839fe90ca36ab25add48da6b3703f5d17cd1800', '_HoldToReplayCourseCardState': 'cc5a80f223bd2965556c5773cbe9535f525ca07485778f82f4c9ac3b0fdae0fb', '_HoldToReplayTopLiveCard': '90eb1342718a741025426c313834141fdfde04edf1e7332f001ff10fd2f7261b', '_HoldToReplayTopLiveCardState': '380ae7111df0ea6fb467357a0c5553bc05088d5ba4fb0ad516d90edd3e898577'}
+# Shared mobile-v1.0.29-b30 cards (lazy hold animation and audioPulse),
+# with one buttonHaptic() call at hold completion on each card.
+EXPECTED = {
+    'AppPalette': '0188bab8bca850dd475d0b505755ee954ec20a4d1dfd8a0d2b8b53c6dd83843a',
+    '_HandDrawnSmileyPainter': '26b7ef228ad07f260134f9ef008931a371bf99f987192b14ab6e7df46232b53f',
+    '_HoldToReplayCourseCard': '2f398b36342c8916f95c941fd839fe90ca36ab25add48da6b3703f5d17cd1800',
+    '_HoldToReplayCourseCardState': '2ddd12739351e498fa1215a7dba6de5bbdc6e06450f78360a77f82bc1ae7dc7d',
+    '_HoldToReplayTopLiveCard': '735bcbaafaac44b78e13b2694df94929e17eb529430ecaee259805af05017bb3',
+    '_HoldToReplayTopLiveCardState': '6b868dee9ae3f74585f735d761a2d3b9735378ba5340c43fac69dec2db323bf4',
+}
 
 def component(text, name):
     # The contract changes only the Web resume icon's action; retain the original
@@ -28,3 +37,7 @@ class OriginalWebDesignTest(unittest.TestCase):
         action = (ROOT / '.github/actions/web-build/action.yml').read_text()
         self.assertIn('flutter build web --release --no-web-resources-cdn', action)
         self.assertNotIn('web_main.dart', action)
+
+
+if __name__ == '__main__':
+    unittest.main()

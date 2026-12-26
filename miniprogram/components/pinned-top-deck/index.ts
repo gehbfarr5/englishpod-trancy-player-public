@@ -26,7 +26,21 @@ Component({
     navBarPx: { type: Number, value: 0 },
   },
 
-  data: {},
+  data: {
+    completionReserve: '',
+    leadingOne: false,
+  },
+
+  observers: {
+    completionText(label: string): void {
+      // Size the shell from the full course count, never pad the visible digits.
+      const total = label.match(/^\d+ \/ (\d+) Done$/)?.[1];
+      this.setData({
+        completionReserve: total ? `${total} / ${total} Done` : label,
+        leadingOne: label.startsWith('1'),
+      });
+    },
+  },
 
   methods: {
     onCompletionTap(): void {

@@ -14,6 +14,9 @@ const (
 	claimCooldown        = 15 * time.Minute
 	claimFailureStaleAge = time.Hour
 
+	authInspectLimit  = 10
+	authInspectWindow = time.Minute
+
 	createLimit  = 10
 	createWindow = time.Hour
 
@@ -36,8 +39,9 @@ type failureState struct {
 type Limiter struct {
 	mu         sync.Mutex
 	now        func() time.Time
-	claimHits  map[string][]time.Time
-	failures   map[string]failureState
+	claimHits       map[string][]time.Time
+	authInspectHits map[string][]time.Time
+	failures        map[string]failureState
 	cooldowns  map[string]time.Time
 	createHit  map[string][]time.Time
 	syncHits   map[string][]time.Time
@@ -52,8 +56,9 @@ func New(now func() time.Time) *Limiter {
 	}
 	return &Limiter{
 		now:        now,
-		claimHits:  make(map[string][]time.Time),
-		failures:   make(map[string]failureState),
+		claimHits:       make(map[string][]time.Time),
+		authInspectHits: make(map[string][]time.Time),
+		failures:        make(map[string]failureState),
 		cooldowns:  make(map[string]time.Time),
 		createHit:  make(map[string][]time.Time),
 		syncHits:   make(map[string][]time.Time),
@@ -75,6 +80,22 @@ func (l *Limiter) AllowClaim(subject string) (bool, int) {
 		delete(l.cooldowns, subject)
 	}
 	return allowWindow(l.claimHits, subject, claimLimit, claimWindow, now)
+}
+
+// AllowAuthInspect checks whether an authenticated caller may call POST /pair/inspect (10 req/minute).
+// It still enforces any active brute-force cooldown for the subject.
+func (l *Limiter) AllowAuthInspect(subject string) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := l.now()
+	if until, ok := l.cooldowns[subject]; ok {
+		if until.After(now) {
+			return false, ceilSeconds(until.Sub(now))
+		}
+		delete(l.cooldowns, subject)
+	}
+	return allowWindow(l.authInspectHits, subject, authInspectLimit, authInspectWindow, now)
 }
 
 // RecordClaimFailure tracks consecutive pairing claim failures and triggers cooldown after 10 failures.
@@ -141,6 +162,7 @@ func (l *Limiter) EvictExpired() {
 
 	now := l.now()
 	pruneBucketMap(l.claimHits, claimWindow, now)
+	pruneBucketMap(l.authInspectHits, authInspectWindow, now)
 	pruneBucketMap(l.createHit, createWindow, now)
 	pruneBucketMap(l.syncHits, syncWindow, now)
 	pruneBucketMap(l.statusHits, statusWindow, now)

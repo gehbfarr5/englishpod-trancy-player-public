@@ -42,6 +42,7 @@ function fixture() {
   }
   kits['./PairingClipboard'] = load('entry/src/main/ets/state/PairingClipboard.ets');
   kits['@englishpod/ep_design'] = load('packages/ep_design/src/main/ets/haptics/HapticEngine.ets');
+  state.haptics = kits['@englishpod/ep_design'].HapticEngine;
   const { PlayerStore } = load('entry/src/main/ets/state/PlayerStore.ets');
   state.store = PlayerStore.getInstance();
   return state;
@@ -59,6 +60,14 @@ test('only local button acknowledgements trigger one soft tick each', () => {
     assert.equal(pulses.length, before + 1);
     assert.deepEqual(pulses.at(-1), { type: 'preset', effectId: 'haptic.effect.soft', count: 1, usage: 'touch' });
   }
+});
+
+test('hold milestones and confirmation match the soft transport tick', () => {
+  const { store, haptics, pulses } = fixture();
+  store.handleWebConsole(signal);
+  for (const progress of [0, 25, 50, 75, 100]) haptics.pulseProgressMilestone(progress);
+  assert.equal(pulses.length, 5);
+  for (const pulse of pulses) assert.deepEqual(pulse, pulses[0]);
 });
 
 test('unrelated messages and other pages cannot trigger playback feedback', () => {

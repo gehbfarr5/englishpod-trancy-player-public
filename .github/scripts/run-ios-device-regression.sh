@@ -16,17 +16,28 @@ if [ -z "${NATIVE_DEVICE:-}" ]; then
   exit 1
 fi
 
-echo "=== Running iOS Physical Device Regression on $NATIVE_DEVICE ===" | tee -a "$log"
+echo "=== Running iOS Physical Device Regression ===" | tee -a "$log"
+
+# Remove the target identifier from Flutter output before logging or upload.
+redact_device_id() {
+  python3 -u -c '
+import os, re, sys
+target = re.escape(os.environ["NATIVE_DEVICE"])
+core_uuid = r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
+device = re.compile(f"{target}|{core_uuid}", re.I)
+for line in sys.stdin:
+    sys.stdout.write(device.sub("[device]", line))
+'
+}
 
 set +e
-python3 - <<'PY' 2>&1 | tee -a "$log"
+python3 - <<'PY' 2>&1 | redact_device_id | tee -a "$log"
 import os
 import signal
 import subprocess
 import sys
 
 device_id = os.environ['NATIVE_DEVICE']
-print(f"Targeting connected iOS device: {device_id}", flush=True)
 
 # Run Flutter integration test with dedicated native regression driver
 process = subprocess.Popen([
@@ -51,7 +62,7 @@ except subprocess.TimeoutExpired:
 
 sys.exit(result)
 PY
-result=${PIPESTATUS[0]}
+result=$?
 set -e
 
 printf '%s\n' "$result" > "$NATIVE_REPORT_DIR/exit-code.txt"

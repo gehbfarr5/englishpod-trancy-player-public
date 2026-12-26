@@ -586,6 +586,48 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
   });
 });
 
+test('lost create response reopens Refresh and reuses the persisted request', async () => {
+  const kv = createMemoryKeyValue(), bridge = new FakeProgressBridge();
+  const transport = createFakeTransport(), scheduler = new FakeTimerScheduler();
+  const proofs: Array<string|undefined> = [];
+  const original = transport.pairCreate.bind(transport);
+  let generated = 0;
+  transport.makePairAttemptKey = async () => (++generated).toString(16).padStart(64, '0');
+  transport.pairCreate = async params => {
+    proofs.push(params.attemptKey);
+    const ticket = await original(params);
+    if (proofs.length === 1) throw new SyncApiError({status:504,code:'UPSTREAM_TIMEOUT',message:'timeout'});
+    return ticket;
+  };
+  const options = {kv,bridge,transport,now:()=>1760000000000,setTimer:scheduler.setTimer,clearTimer:scheduler.clearTimer};
+  let engine = new SyncEngine(options);
+  engine.init();
+  await assert.rejects(engine.createPairingCode(), /timeout/);
+  assert.equal(engine.getSnapshot().pendingPairAction, 'create');
+  engine.dispose();
+  engine = new SyncEngine(options);
+  const restarted = engine.init();
+  assert.equal(restarted.pairOutcome, 'unknownOutcome');
+  assert.equal(restarted.pendingPairAction, 'create');
+  assert.equal(restarted.activeTicket, null);
+  const created = await engine.createPairingCode();
+  assert.equal(created?.displayCode, 'K7M9-P2XR');
+  assert.equal(engine.getSnapshot().pendingPairAction, undefined);
+  assert.equal(engine.getSnapshot().ticketVerified, true);
+  assert.equal(proofs.length, 2);
+  assert.equal(proofs[0], proofs[1]);
+  assert.equal(generated, 1);
+  assert.equal(kv.get('ep_sync_pair_attempt_v1'), '');
+  let claims = 0;
+  transport.pairClaim = async () => { claims++; throw new Error('unexpected claim'); };
+  assert.equal(await engine.claimPairingCode('k7m9-p2xr'), false);
+  assert.equal(engine.getSnapshot().errorCode, 'OWN_PAIRING_CODE');
+  engine.clearActiveTicket();
+  assert.equal(await engine.claimPairingCode('K7M9P2XR'), false);
+  assert.equal(claims, 0);
+  engine.dispose();
+});
+
 test('lost claim response is recovered using the same persisted random proof after restart', async () => {
   const kv = createMemoryKeyValue();
   const bridge = new FakeProgressBridge();
@@ -607,10 +649,12 @@ test('lost claim response is recovered using the same persisted random proof aft
   engine.init();
   assert.equal(await engine.claimPairingCode('K7M9P2XR'),false);
   assert.equal(engine.getSnapshot().pairOutcome,'unknownOutcome');
+  assert.equal(engine.getSnapshot().pendingPairAction,'claim');
   engine.dispose();
   engine = new SyncEngine(options);
   engine.init();
   assert.equal(engine.getSnapshot().pairOutcome,'unknownOutcome');
+  assert.equal(engine.getSnapshot().pendingPairAction,'claim');
   await engine.recoverPendingPairing();
   assert.equal(engine.getSnapshot().pairOutcome,'completed');
   assert.deepEqual(proofs,['d'.repeat(64),'d'.repeat(64)]);
@@ -640,4 +684,94 @@ test('M01 manual sync coalesces repeated calls and rejects stale success after f
   assert.equal(await engine.syncNow(),false);
   assert.equal(engine.getSnapshot().linked,false);
   engine.dispose();
+});
+
+test('SRV-03 pairInspect ALREADY_CONNECTED returns early without calling pairClaim', async () => {
+  const kv = createMemoryKeyValue();
+  const bridge = new FakeProgressBridge();
+  const transport = createFakeTransport();
+  const scheduler = new FakeTimerScheduler();
+  let inspectCalls = 0;
+  let claimCalls = 0;
+  const origClaim = transport.pairClaim.bind(transport);
+  transport.pairInspect = async () => {
+    inspectCalls += 1;
+    return { kind: 'ALREADY_CONNECTED', expiresAtMs: 1760000300000 };
+  };
+  transport.pairClaim = async (params) => {
+    claimCalls += 1;
+    return origClaim(params);
+  };
+  const engine = new SyncEngine({
+    kv,
+    bridge,
+    transport,
+    now: () => 1760000000000,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+  });
+  engine.init();
+
+  // First create a group so the device is already linked.
+  await engine.createPairingCode();
+  const beforeGroup = engine.getSnapshot().groupId;
+  const beforeDevice = engine.getSnapshot().deviceId;
+  assert.equal(engine.getSnapshot().linked, true);
+
+  // Inspect returns ALREADY_CONNECTED for a code from another device in the same group.
+  const ok = await engine.claimPairingCode('B2CD2345');
+  assert.equal(ok, true);
+  assert.equal(inspectCalls, 1);
+  assert.equal(claimCalls, 0, 'ALREADY_CONNECTED must not consume ticket via pairClaim');
+  assert.equal(engine.getSnapshot().pairOutcome, 'alreadyConnected');
+  assert.equal(engine.getSnapshot().groupId, beforeGroup);
+  assert.equal(engine.getSnapshot().deviceId, beforeDevice);
+  engine.dispose();
+});
+
+test('SRV-14 mapSyncErrorMessage returns concise English for all E1 pairing/consent/recovery codes', async () => {
+  const { mapSyncErrorMessage } = await import('./syncModels');
+  const codes = [
+    'SYNC_NOT_CONFIGURED',
+    'CODE_NOT_FOUND',
+    'INVALID_CODE',
+    'CODE_EXPIRED',
+    'CODE_USED',
+    'OWN_PAIRING_CODE',
+    'PAIR_CANCELLED',
+    'MERGE_CONFIRMATION_REQUIRED',
+    'INVALID_PAIR_ATTEMPT',
+    'PAIR_ATTEMPT_MISMATCH',
+    'PAIR_ATTEMPT_EXPIRED',
+    'PAIR_ATTEMPT_CHANGED',
+    'MISSING_TOKEN',
+    'INCOMPLETE_PULL',
+    'SYNC_PERSIST_FAILED',
+    'INVALID_NAME',
+    'GROUP_FULL',
+    'DEVICE_NOT_FOUND',
+    'DEVICE_REVOKED',
+    'UNAUTHORIZED',
+    'RATE_LIMITED',
+    'UPSTREAM_TIMEOUT',
+    'UPSTREAM_UNREACHABLE',
+    'PAYLOAD_TOO_LARGE',
+    'DB_UNAVAILABLE',
+    'INTERNAL_ERROR',
+    'INVALID_QUERY',
+    'INVALID_JSON',
+    'INVALID_PLATFORM',
+    'INVALID_LESSON_ID',
+    'INVALID_POSITION',
+    'TOO_MANY_LESSONS',
+    'DUPLICATE_LESSON_ID',
+  ];
+  for (const code of codes) {
+    const mapped = mapSyncErrorMessage(new SyncApiError({ status: 400, code, message: 'raw' }));
+    assert.equal(mapped.code, code);
+    assert.ok(mapped.message.length > 0 && mapped.message !== 'raw', `missing English copy for ${code}`);
+    assert.doesNotMatch(mapped.message, /[\u4e00-\u9fff]/, `unexpected Chinese copy for ${code}`);
+  }
+  const rl = mapSyncErrorMessage(new SyncApiError({ status: 429, code: 'RATE_LIMITED', message: 'raw', retryAfterSec: 12 }));
+  assert.match(rl.message, /12s/);
 });

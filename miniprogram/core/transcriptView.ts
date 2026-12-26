@@ -184,7 +184,7 @@ export function computeStageGroups(
       boxGroupId: 0,
       kind: 'dialogue' as StageKind,
       badgeText: '🎭 FULL DIALOGUE TRACK',
-      subText: 'Original Scene',
+      subText: '',
       isFirstInBox: i === 0,
       isLastInBox: i === n - 1,
     }));
@@ -280,7 +280,7 @@ export function computeStageGroups(
     }
     const subText =
       k === 'dialogue'
-        ? 'Scene Transcript'
+        ? ''
         : k === 'phrase'
           ? 'Key Phrase Drill'
           : 'Usage Examples';
@@ -589,7 +589,7 @@ export function findLiveSentenceText(segments: readonly Segment[], segIdx: numbe
  *   - 无舞台归属的片段 → 主持人独立行；
  *   - 连续同一 `boxGroupId` 的片段 → 一个舞台盒子（首/末行标记保留）。
  *
- * 这样 `transcript` 组件可用一个 `stage-box`（含 slot）承接整个盒子，
+ * Dialogue 块直接渲染为常驻正文，例句与词组练习则由 `stage-box` 承接，
  * 折叠时只需改一个极小的 `collapsedBoxIds` 数组，无需重发整份字幕。
  */
 export function toTranscriptBlocks(

@@ -70,12 +70,12 @@ export const switchPaused: Scenario = {
     const backPlayLate = await readPlaybackState(ctx.mp);
     const shot = await capture(ctx.mp, ctx.artifactsDir, 'switch-paused');
 
-    const dgPatch = atDgCalls.find((call) => (call.blocks ?? 0) > 0) ?? null;
-    const pbPatch = backCalls.find((call) => (call.blocks ?? 0) > 0) ?? null;
+    const dgPatch = atDgCalls.find((call) => (call.blocksPb ?? 0) > 0) ?? null;
+    const pbPatch = backCalls.find((call) => (call.blocksPb ?? 0) > 0) ?? null;
     const anchored = (patch: typeof dgPatch): boolean =>
       !!patch && typeof patch.playerScrollTop === 'number';
     const zeroPatch = [...atDgCalls, ...backCalls].some(
-      (call) => (call.blocks ?? 0) > 0 && call.playerScrollTop === 0 && (call.activeSegIdx ?? 0) > 0,
+      (call) => (call.blocksPb ?? 0) > 0 && call.playerScrollTop === 0 && (call.activeSegIdx ?? 0) > 0,
     );
 
     const trackOk = atDg.activeTrack === 'dg' && backPb.activeTrack === 'pb';

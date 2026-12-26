@@ -62,8 +62,10 @@ class WebContractAudio implements ContractAudio {
     } catch (error) {
       // HTML media errors alone cannot distinguish HTTP 404 from a temporary
       // server failure. Probe status only after failure; never prefetch media.
+      if (_disposed) return 0;
       int? status;
       try { status = (await _http.head(uri).timeout(const Duration(seconds: 3))).statusCode; } catch (_) {}
+      if (_disposed) return 0;
       if (status == 404 || status == 410) throw StateError('404 audio not found');
       if (status == 408 || status == 429 || (status != null && status >= 500)) {
         throw TimeoutException('Temporary audio HTTP $status');

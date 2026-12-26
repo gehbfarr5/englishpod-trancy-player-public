@@ -11,6 +11,7 @@ Component({
     progressPct: { type: Number, value: 0 },
     /** 是否正在播放。 */
     isPlaying: { type: Boolean, value: false },
+    playbackError: { type: String, value: '' },
     /** 音频或资源是否正在加载/缓冲。 */
     isLoading: { type: Boolean, value: false },
     /** 是否处于付费试听限制锁定状态（展示 Unlock 解锁效果）。 */
@@ -94,12 +95,21 @@ Component({
       this.triggerEvent('scrubStart', { ratio });
     },
 
+    onWxsScrubMove(detail: { ratio: number }): void {
+      if (this.data.scrubbing) this.triggerEvent('scrubMove', detail);
+    },
+
+    onWxsScrubCancel(): void {
+      this.setData({scrubbing: false});
+      this.triggerEvent('scrubCancel');
+    },
+
     /**
      * WXS 高频拖动结束通知（视图层松手时触发一次 seek）
      */
     onWxsScrubEnd(detail: { ratio: number }): void {
       const ratio = detail && typeof detail.ratio === 'number' ? detail.ratio : 0;
-      this.setData({ scrubbing: false, scrubPct: ratio * 100, progressPct: ratio * 100 });
+      this.setData({ scrubbing: false });
       this.triggerEvent('scrubEnd', { ratio });
     },
 
@@ -123,7 +133,7 @@ Component({
         return;
       }
       const ratio = this.ratioFromTouch(event);
-      this.setData({ scrubbing: false, scrubPct: ratio * 100, progressPct: ratio * 100 });
+      this.setData({ scrubbing: false });
       this.triggerEvent('scrubEnd', { ratio });
     },
 

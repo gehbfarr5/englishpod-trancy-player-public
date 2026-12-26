@@ -13,6 +13,38 @@
   contain: content;
 }
 
+/* Dialogue 常驻正文流，标题下边距和首句上内边距各占 6px。 */
+.tr__dialogue {
+  margin: 6px 0 20px;
+  padding: 14px 12px;
+  border-radius: 20px;
+  background-color: rgba(20, 20, 19, 0.031);
+}
+
+.tr__dialogue-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.6px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: rgba(20, 20, 19, 0.64);
+  border-left: 3px solid transparent;
+  padding-left: 6px;
+}
+
+.tr__dialogue-title.line.is-active-line {
+  border-left-color: var(--ep-accent);
+  color: var(--ep-accent-text);
+}
+
+@media (prefers-color-scheme: dark) {
+  .tr__dialogue { background-color: rgba(255, 255, 255, 0.031); }
+  .tr__dialogue-title { color: rgba(255, 255, 255, 0.64); }
+}
+
 /* 行：左强调条 3px + 内边距 14 6 4 6（对齐 iOS EdgeInsets.fromLTRB(14, 6, 4, 6)） */
 .tr__row {
   display: flex;
@@ -45,7 +77,7 @@
 }
 
 .line.is-active-line .tr__speaker {
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
 }
 
 .tr__words {

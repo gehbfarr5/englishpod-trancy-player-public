@@ -412,12 +412,16 @@ test('transport taps buzz once on accepted audio events only, including Continue
   const taps: string[] = [];
   const originalPage = env.Page;
   const originalVibrate = env.wx.vibrateShort;
+  const originalNavigateTo = env.wx.navigateTo;
+  const navigations: string[] = [];
   const definitions: any[] = [];
   env.Page = (page: unknown) => definitions.push(page);
   env.wx.vibrateShort = ({ type }: {type:string}) => taps.push(type);
+  env.wx.navigateTo = ({ url }: {url:string}) => navigations.push(url);
   t.after(() => {
     env.Page = originalPage;
     env.wx.vibrateShort = originalVibrate;
+    env.wx.navigateTo = originalNavigateTo;
     resetBam();
   });
   await import('../../pages/player/index');
@@ -472,6 +476,9 @@ test('transport taps buzz once on accepted audio events only, including Continue
   assert.equal(taps.length, 3);
   shared.bam.paused = false;
   library.onContinueToggle();
+  assert.equal(shared.bam.paused, false, 'UX-02: Continue play icon must keep playing rather than pause');
+  assert.equal(navigations.length, 1);
+  assert.match(navigations[0], /lessonId=0002.*intent=resume.*autoPlay=1/);
   library.onHide();
   shared.handlers.onPause!();
   assert.equal(taps.length, 3, 'late background response must not buzz');

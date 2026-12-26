@@ -209,7 +209,6 @@ Page<PageData, PageCustom>({
       const cached = wx.getStorageSync(CACHE_KEY_LESSON_INDEX);
       if (Array.isArray(cached) && cached.length > 0) {
         this.lessons = cached as LessonIndexItem[];
-        this.setData({ isIndexLoading: false });
         this.refreshLibraryView();
       }
     } catch {
@@ -306,7 +305,6 @@ Page<PageData, PageCustom>({
         // 忽略存储超限错误
       }
 
-      this.setData({ isIndexLoading: false });
       this.refreshLibraryView();
     } catch (err) {
       console.error('[library] 课程列表加载失败：', err);
@@ -341,7 +339,17 @@ Page<PageData, PageCustom>({
       continueAttributes = item ? item.level : '';
     }
 
+    // 骨架、课程总数和首批卡片同帧替换。云端索引更新时也不能沿用旧课名或旧顺序。
+    const previous = this.data.renderedLessons;
+    const replaceCards = this.data.isIndexLoading || previous.length === 0 ||
+      previous.some((card, i) => {
+        const next = visibleLessons[i];
+        return !next || next.lessonId !== card.lessonId ||
+          next.title !== card.title || next.level !== card.level;
+      });
     this.setData({
+      isIndexLoading: false,
+      ...(replaceCards ? { renderedLessons: visibleLessons.slice(0, this.renderedCount) } : {}),
       completionText,
       completedCount: doneCount,
       subtitle,
@@ -351,7 +359,7 @@ Page<PageData, PageCustom>({
       continueAttributes,
       emptyHint: 'No listening lessons available yet',
     });
-    this.updateRenderedLessons();
+    if (!replaceCards) this.updateRenderedLessons();
   },
 
   onCompletionTap(event):void {
@@ -512,10 +520,18 @@ Page<PageData, PageCustom>({
       positionSec: session.positionSec,
       srcLoadedInProcess: playbackSession.isSrcLoadedInProcess(),
     });
-    if (action === 'toggle') {
-      playbackHaptic.expect(session.isPlaying ? 'pause' : 'play');
-      if (!playbackSession.togglePlay()) playbackHaptic.cancel();
-      this.setData({ isPlaying: playbackSession.getState().isPlaying });
+    if (action === 'play') {
+      // EP-PBC-001 v1.5 §2.2：播放图标显式请求播放，绝不反转为暂停。
+      if (!session.isPlaying) {
+        playbackHaptic.expect('play');
+        if (!playbackSession.togglePlay()) playbackHaptic.cancel();
+        this.setData({ isPlaying: playbackSession.getState().isPlaying });
+      }
+    } else if (action === 'keepPlaying') {
+      // 目标 PB 已在播放中：保持播放并进入播放器页，不暂停。
+      wx.navigateTo({
+        url: `/pages/player/index?lessonId=${targetId}&intent=resume&autoPlay=1`,
+      });
     } else if (action === 'navigate') {
       // 点击继续收听卡播放图标：明确请求播放
       wx.navigateTo({

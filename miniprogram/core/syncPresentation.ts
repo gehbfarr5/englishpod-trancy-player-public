@@ -54,7 +54,7 @@ export function manualSyncStatusLabel(freshness: SyncFreshness, lastSyncedLabel:
   switch (freshness) {
     case 'checking': return 'Syncing…';
     case 'upToDate': return 'Up to date · ' + lastSyncedLabel;
-    case 'pending': return 'Pending sync';
+    case 'pending': return 'Sync pending.';
     case 'offline': return 'Offline';
     case 'error': return "Couldn't sync";
     case 'localOnly': return 'Disconnected';

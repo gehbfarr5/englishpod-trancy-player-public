@@ -183,7 +183,7 @@ export class EntitlementService {
   /**
    * 发起终身通卡虚拟支付购买。
    */
-  public async requestUnlockPayment(): Promise<{ success: boolean; errMsg?: string }> {
+  public async requestUnlockPayment(): Promise<{ success: boolean; errMsg?: string; updateRequired?: boolean }> {
     if (this.isVip()) {
       return { success: true };
     }
@@ -225,14 +225,7 @@ export class EntitlementService {
     if (typeof (wx as unknown as Record<string, unknown>).requestVirtualPayment === 'function') {
       // 官方合规：iOS 端必须运行在微信客户端 >= 8.0.68
       if (!isIosWeChatVersionSupported()) {
-        if (typeof (wx as unknown as { showModal?: (o: Record<string, unknown>) => void }).showModal === 'function') {
-          (wx as unknown as { showModal: (o: Record<string, unknown>) => void }).showModal({
-            title: '提示',
-            content: '当前微信版本较低，请将微信更新至最新版后再进行支付',
-            showCancel: false,
-          });
-        }
-        return { success: false, errMsg: '请将微信更新至最新版后再进行支付' };
+        return { success: false, updateRequired: true, errMsg: '请将微信更新至最新版后再进行支付' };
       }
 
       return new Promise((resolve) => {

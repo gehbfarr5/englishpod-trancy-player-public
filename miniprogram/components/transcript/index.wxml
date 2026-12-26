@@ -7,6 +7,29 @@
     DOM 节点与自定义组件开销直降 70%+。
 -->
 <wxs src="/wxs/highlight.wxs" module="hl" />
+<template name="stage-lines">
+  <block wx:for="{{item.lines}}" wx:for-item="ln" wx:key="segIdx">
+    <view
+      wx:if="{{item.stageKind !== 'dialogue' || !ln.isFirst || !ln.isSection}}"
+      id="seg-{{ln.segIdx}}"
+      class="{{hl.lineClass(ln.segIdx, activeSegIdx)}} tr__row"
+      data-idx="{{ln.segIdx}}"
+      bindtap="onLineTap"
+    >
+      <text wx:if="{{ln.speaker}}" class="tr__speaker">{{ln.speakerLabel}}</text>
+      <view class="tr__words" wx:if="{{ln.words.length > 0}}">
+        <text
+          wx:for="{{ln.words}}"
+          wx:for-item="w"
+          wx:key="index"
+          class="{{hl.wordClass(ln.segIdx, activeSegIdx, w.isVocab)}}"
+        >{{w.text}} </text>
+      </view>
+      <text wx:if="{{ln.words.length === 0}}" class="tr__plain">{{ln.text}}</text>
+    </view>
+  </block>
+</template>
+
 <view class="tr">
   <block wx:for="{{blocks}}" wx:key="key">
     <!-- 主持人旁白：无舞台盒子 -->
@@ -30,36 +53,29 @@
       </view>
     </view>
 
-    <!-- 舞台盒子 -->
+    <!-- 章节标记本身就是标题时，保留定位锚点、点击跳句与高亮绑定；Dialogue 始终展开且不可折叠（1.0.39）。 -->
+    <view wx:elif="{{item.stageKind === 'dialogue'}}" class="tr__dialogue">
+      <view
+        wx:if="{{item.lines[0].isSection}}"
+        class="{{hl.lineClass(item.lines[0].segIdx, activeSegIdx)}} tr__dialogue-title"
+        id="seg-{{item.lines[0].segIdx}}"
+        data-idx="{{item.lines[0].segIdx}}"
+        bindtap="onLineTap"
+      >{{item.badgeText}}</view>
+      <view wx:else class="tr__dialogue-title" id="{{item.key}}">{{item.badgeText}}</view>
+      <template is="stage-lines" data="{{item, activeSegIdx}}" />
+    </view>
+
+    <!-- 例句与词组练习仍可折叠。 -->
     <stage-box
       wx:else
       badge-text="{{item.badgeText}}"
       sub-text="{{item.subText}}"
-      stage-kind="{{item.stageKind}}"
       box-group-id="{{item.boxGroupId}}"
       collapsed-ids="{{collapsedBoxIds}}"
       bind:toggle="onToggleBox"
     >
-      <view
-        wx:for="{{item.lines}}"
-        wx:for-item="ln"
-        wx:key="segIdx"
-        id="seg-{{ln.segIdx}}"
-        class="{{hl.lineClass(ln.segIdx, activeSegIdx)}} tr__row"
-        data-idx="{{ln.segIdx}}"
-        bindtap="onLineTap"
-      >
-        <text wx:if="{{ln.speaker}}" class="tr__speaker">{{ln.speakerLabel}}</text>
-        <view class="tr__words" wx:if="{{ln.words.length > 0}}">
-          <text
-            wx:for="{{ln.words}}"
-            wx:for-item="w"
-            wx:key="index"
-            class="{{hl.wordClass(ln.segIdx, activeSegIdx, w.isVocab)}}"
-          >{{w.text}} </text>
-        </view>
-        <text wx:if="{{ln.words.length === 0}}" class="tr__plain">{{ln.text}}</text>
-      </view>
+      <template is="stage-lines" data="{{item, activeSegIdx}}" />
     </stage-box>
   </block>
 </view>

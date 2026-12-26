@@ -5,11 +5,13 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -135,6 +137,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackRequest(r) {
+		s.writeError(w, r, http.StatusForbidden, "FORBIDDEN", "metrics endpoint is restricted to loopback", 0)
+		return
+	}
 	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"serverTimeMs":  s.now().UnixMilli(),
 		"uptimeSeconds": int64(s.now().Sub(s.startedAt).Seconds()),
@@ -144,6 +150,30 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		"store":         s.store.Stats(),
 		"realtime":      s.broker.Stats(),
 	})
+}
+
+func isLoopbackRequest(r *http.Request) bool {
+	host := strings.TrimSpace(r.RemoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if fwd := net.ParseIP(xri); fwd == nil || !fwd.IsLoopback() {
+			return false
+		}
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			if fwd := net.ParseIP(strings.TrimSpace(part)); fwd == nil || !fwd.IsLoopback() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
@@ -178,14 +208,28 @@ func (s *Server) handlePairCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if allowed, retry := s.limiter.AllowCreate(subject); !allowed {
-		s.writeRateLimited(w, r, retry)
-		return
-	}
-
 	platform := req.Platform
 	if existing != nil && platform == "" {
 		platform = existing.Platform
+	}
+
+	// Check legitimate idempotent attemptKey replay BEFORE consuming AllowCreate budget.
+	if req.AttemptKey != "" {
+		if replay, err := s.store.LookupCreatePairAttempt(r.Context(), existing, req.DeviceName, platform, req.AttemptKey); err == nil && replay != nil {
+			s.writeJSON(w, r, http.StatusOK, struct {
+				ServerTimeMs int64 `json:"serverTimeMs"`
+				*store.CreatePairResult
+			}{
+				ServerTimeMs:     s.now().UnixMilli(),
+				CreatePairResult: replay,
+			})
+			return
+		}
+	}
+
+	if allowed, retry := s.limiter.AllowCreate(subject); !allowed {
+		s.writeRateLimited(w, r, retry)
+		return
 	}
 
 	res, err := s.store.CreatePairingTicket(r.Context(), existing, req.DeviceName, platform, s.cfg.PairTTL, req.AttemptKey)
@@ -279,11 +323,6 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	subject := s.resolveRateSubject(r, body)
 
-	if allowed, retry := s.limiter.AllowClaim(subject); !allowed {
-		s.writeRateLimited(w, r, retry)
-		return
-	}
-
 	var req struct {
 		Code         string `json:"code"`
 		Confirmation string `json:"confirmation"`
@@ -292,6 +331,10 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		Platform     string `json:"platform"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
+		if allowed, retry := s.limiter.AllowClaim(subject); !allowed {
+			s.writeRateLimited(w, r, retry)
+			return
+		}
 		s.limiter.RecordClaimFailure(subject)
 		s.writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "malformed JSON request body", 0)
 		return
@@ -299,11 +342,19 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 
 	code, err := auth.NormalizePairingCode(req.Code)
 	if err != nil {
+		if allowed, retry := s.limiter.AllowClaim(subject); !allowed {
+			s.writeRateLimited(w, r, retry)
+			return
+		}
 		s.limiter.RecordClaimFailure(subject)
 		s.writeError(w, r, http.StatusBadRequest, "INVALID_CODE", "invalid pairing code format", 0)
 		return
 	}
 	if !auth.IsValidPlatform(req.Platform) {
+		if allowed, retry := s.limiter.AllowClaim(subject); !allowed {
+			s.writeRateLimited(w, r, retry)
+			return
+		}
 		s.writeError(w, r, http.StatusBadRequest, "INVALID_PLATFORM", "unsupported or missing device platform", 0)
 		return
 	}
@@ -313,9 +364,29 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Check legitimate idempotent attemptKey replay BEFORE consuming AllowClaim budget.
+	if req.AttemptKey != "" {
+		if replay, err := s.store.LookupClaimPairAttempt(r.Context(), existingCaller, code, req.DeviceName, req.Platform, req.Confirmation, req.AttemptKey); err == nil && replay != nil {
+			s.writeJSON(w, r, http.StatusOK, struct {
+				ServerTimeMs int64 `json:"serverTimeMs"`
+				*store.ClaimPairResult
+			}{
+				ServerTimeMs:    s.now().UnixMilli(),
+				ClaimPairResult: replay,
+			})
+			return
+		}
+	}
+
+	if allowed, retry := s.limiter.AllowClaim(subject); !allowed {
+		s.writeRateLimited(w, r, retry)
+		return
+	}
+
 	res, err := s.store.ClaimPairingTicket(r.Context(), existingCaller, code, req.DeviceName, req.Platform, s.cfg.MaxDevicesPerGroup, req.Confirmation, req.AttemptKey)
 	if err != nil {
-		if errors.Is(err, store.ErrCodeNotFound) || errors.Is(err, store.ErrCodeExpired) || errors.Is(err, store.ErrCodeUsed) {
+		// Only genuine code-guessing/oracle errors count toward the 15-minute cooldown.
+		if isClaimOracleError(err) {
 			s.limiter.RecordClaimFailure(subject)
 		}
 		s.writeStoreError(w, r, err)
@@ -337,8 +408,10 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 		s.broker.Publish(res.GroupID, realtime.Event{
-			Type: "devices_changed", SourceDeviceID: res.DeviceID,
-			Payload: map[string]any{"action": "joined", "deviceId": res.DeviceID},
+			Type:           "devices_changed",
+			DevicesRev:     res.DevicesRev,
+			SourceDeviceID: res.DeviceID,
+			Payload:        map[string]any{"action": "joined", "deviceId": res.DeviceID},
 		})
 		if res.Merged {
 			s.broker.Publish(res.GroupID, realtime.Event{
@@ -393,7 +466,7 @@ func (s *Server) handleBidirectionalSync(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if len(res.AcceptedLessons) > 0 || (req.LastOpened != nil && req.LastOpened.LessonID != "") {
+	if (res.Mutated && len(res.AcceptedLessons) > 0) || res.LastOpenedChanged {
 		s.broker.Publish(dev.GroupID, realtime.Event{
 			Type:           "progress_updated",
 			ServerSeq:      res.ServerSeq,
@@ -442,7 +515,7 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(res.AcceptedLessons) > 0 || (req.LastOpened != nil && req.LastOpened.LessonID != "") {
+	if (res.Mutated && len(res.AcceptedLessons) > 0) || res.LastOpenedChanged {
 		s.broker.Publish(dev.GroupID, realtime.Event{
 			Type:           "progress_updated",
 			ServerSeq:      res.ServerSeq,
@@ -591,6 +664,8 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	bearerToken, _ := parseBearerToken(r.Header.Get("Authorization"))
+
 	// Disable per-request write deadline for long-lived SSE connections.
 	s.extendWriteDeadline(w, 0)
 
@@ -600,8 +675,13 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	ch, unsub := s.broker.Subscribe(dev.GroupID, dev.DeviceID)
+	ch, done, unsub := s.broker.SubscribeWithDone(dev.GroupID, dev.DeviceID)
 	defer unsub()
+
+	// Re-verify device validity after subscribing to close the subscribe/revoke race window.
+	if !s.isDeviceStillValid(r.Context(), bearerToken) {
+		return
+	}
 
 	// Send immediate connected handshake with current serverTimeMs.
 	hello, _ := json.Marshal(map[string]any{
@@ -620,12 +700,23 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-done:
+			return
 		case <-heartbeat.C:
+			if !s.isDeviceStillValid(r.Context(), bearerToken) {
+				return
+			}
 			if _, err := fmt.Fprintf(w, ": ping %d\n\n", s.now().UnixMilli()); err != nil {
 				return
 			}
 			flusher.Flush()
-		case ev := <-ch:
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !s.isDeviceStillValid(r.Context(), bearerToken) {
+				return
+			}
 			data, err := json.Marshal(ev)
 			if err != nil {
 				continue
@@ -636,6 +727,14 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+func (s *Server) isDeviceStillValid(ctx context.Context, bearerToken string) bool {
+	if bearerToken == "" {
+		return false
+	}
+	_, err := s.store.AuthenticateDevice(ctx, bearerToken)
+	return err == nil
 }
 
 // handleSetHandoff updates the group's live active playback anchor for cross-device continuation.
@@ -720,7 +819,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	devices, err := s.store.ListDevices(r.Context(), dev)
+	devices, devicesRev, err := s.store.ListDevicesWithRev(r.Context(), dev)
 	if err != nil {
 		s.writeStoreError(w, r, err)
 		return
@@ -728,6 +827,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 
 	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"serverTimeMs": s.now().UnixMilli(),
+		"devicesRev":   devicesRev,
 		"devices":      devices,
 	})
 }
@@ -798,6 +898,9 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, r, err)
 		return
 	}
+
+	s.broker.DisconnectDevice(dev.GroupID, targetID)
+	s.broker.ClearHandoffIfDevice(dev.GroupID, targetID)
 
 	s.broker.Publish(dev.GroupID, realtime.Event{
 		Type:           "devices_changed",

@@ -22,6 +22,7 @@ export class AvSessionController {
   private session?: avSession.AVSession;
   private darkArtwork?: image.PixelMap;
   private lightArtwork?: image.PixelMap;
+  private isActivated: boolean = false;
 
   async init(context: common.Context, handler: SessionRemoteHandler): Promise<void> {
     if (this.session) {
@@ -38,10 +39,23 @@ export class AvSessionController {
       this.session.on('seek', (timeMs: number) => handler.onSeek(timeMs / 1000.0));
 
       await this.session.activate();
+      this.isActivated = true;
       hilog.info(LOG_DOMAIN, LOG_TAG, '[EP_AVSESSION] Activated (darkArt=%{public}s, lightArt=%{public}s)',
         String(!!this.darkArtwork), String(!!this.lightArtwork));
     } catch (e) {
       hilog.error(LOG_DOMAIN, LOG_TAG, '[EP_AVSESSION] Init failed: %{public}s', String(e));
+      await this.release();
+    }
+  }
+
+  private async releasePixelMap(pm?: image.PixelMap): Promise<void> {
+    if (!pm) {
+      return;
+    }
+    try {
+      await pm.release();
+    } catch {
+      // Ignore teardown errors
     }
   }
 
@@ -60,8 +74,13 @@ export class AvSessionController {
 
   private async loadBrandArtworks(context: common.Context): Promise<void> {
     try {
-      this.darkArtwork = await this.decodeBrandArtwork(context, 'branding/brand_icon_dark.png');
-      this.lightArtwork = await this.decodeBrandArtwork(context, 'branding/brand_icon_light.png');
+      const nextDark = await this.decodeBrandArtwork(context, 'branding/brand_icon_dark.png');
+      await this.releasePixelMap(this.darkArtwork);
+      this.darkArtwork = nextDark;
+
+      const nextLight = await this.decodeBrandArtwork(context, 'branding/brand_icon_light.png');
+      await this.releasePixelMap(this.lightArtwork);
+      this.lightArtwork = nextLight;
     } catch (e) {
       hilog.error(LOG_DOMAIN, LOG_TAG, '[EP_AVSESSION] Artwork decode failed: %{public}s', String(e));
     }
@@ -101,8 +120,9 @@ export class AvSessionController {
       return;
     }
     try {
-      if (isPlaying) {
+      if (isPlaying && !this.isActivated) {
         await this.session.activate();
+        this.isActivated = true;
       }
       await this.session.setAVPlaybackState({
         state: isPlaying ? avSession.PlaybackState.PLAYBACK_STATE_PLAY : avSession.PlaybackState.PLAYBACK_STATE_PAUSE,
@@ -119,13 +139,25 @@ export class AvSessionController {
 
   async release(): Promise<void> {
     if (this.session) {
+      const session = this.session;
+      this.session = undefined;
       try {
-        await this.session.deactivate();
-        await this.session.destroy();
+        await session.deactivate();
       } catch {
         // Ignore teardown errors
       }
-      this.session = undefined;
+      try {
+        await session.destroy();
+      } catch {
+        // Ignore teardown errors
+      }
     }
+    this.isActivated = false;
+    const dark = this.darkArtwork;
+    const light = this.lightArtwork;
+    this.darkArtwork = undefined;
+    this.lightArtwork = undefined;
+    await this.releasePixelMap(dark);
+    await this.releasePixelMap(light);
   }
 }

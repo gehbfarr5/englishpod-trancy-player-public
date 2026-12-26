@@ -128,6 +128,32 @@ function resolveAllowlistedRoute(rawMethod, rawPath, rawQuery) {
       }
       params.push(`limit=${lim}`);
     }
+    if (query.since_devices_rev !== undefined && query.since_devices_rev !== null && query.since_devices_rev !== '') {
+      const rev = Number(query.since_devices_rev);
+      if (!Number.isInteger(rev) || rev < 0) {
+        return null;
+      }
+      params.push(`since_devices_rev=${rev}`);
+    }
+    if (query.since_group_id !== undefined && query.since_group_id !== null && query.since_group_id !== '') {
+      if (typeof query.since_group_id !== 'string') {
+        return null;
+      }
+      const groupId = query.since_group_id.trim();
+      if (groupId && !/^[A-Za-z0-9_-]{1,128}$/.test(groupId)) {
+        return null;
+      }
+      if (groupId) {
+        params.push(`since_group_id=${encodeURIComponent(groupId)}`);
+      }
+    }
+    if (query.wait !== undefined && query.wait !== null && query.wait !== '') {
+      const waitSec = Number(query.wait);
+      if (!Number.isInteger(waitSec) || waitSec < 0) {
+        return null;
+      }
+      params.push(`wait=${waitSec}`);
+    }
     return {
       method,
       pathAndQuery: `${path}?${params.join('&')}`,

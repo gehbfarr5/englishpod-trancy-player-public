@@ -2,6 +2,7 @@
 
 const String kSyncPairingAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const String kSyncStorageKey = 'ep_sync_state_v1';
+const String kLastIssuedPairingCodeKey = 'ep_sync_last_pairing_code_v1';
 const int kSyncMaxPushBatchLessons = 335;
 
 enum SyncStatus {
@@ -357,13 +358,22 @@ class SyncPairingStatus {
 }
 
 enum SyncPairKind { newConnection, mergeRequired, alreadyConnected }
-enum SyncPairOutcome { none, connected, completed, syncPending, alreadyConnected, unknownOutcome }
+
+enum SyncPairOutcome {
+  none,
+  connected,
+  completed,
+  syncPending,
+  alreadyConnected,
+  unknownOutcome
+}
 
 class SyncPairInspection {
   final SyncPairKind kind;
   final String? confirmation;
   final int expiresAtMs;
-  const SyncPairInspection({required this.kind, required this.expiresAtMs, this.confirmation});
+  const SyncPairInspection(
+      {required this.kind, required this.expiresAtMs, this.confirmation});
   factory SyncPairInspection.fromJson(Map<String, dynamic> data) {
     final kind = switch (data['kind']) {
       'NEW_CONNECTION' => SyncPairKind.newConnection,
@@ -372,7 +382,8 @@ class SyncPairInspection {
       _ => throw const FormatException('Unknown pairing inspection result'),
     };
     final confirmation = data['confirmation'] as String?;
-    if (kind == SyncPairKind.mergeRequired && (confirmation == null || confirmation.isEmpty)) {
+    if (kind == SyncPairKind.mergeRequired &&
+        (confirmation == null || confirmation.isEmpty)) {
       throw const FormatException('Missing merge confirmation context');
     }
     return SyncPairInspection(
@@ -510,7 +521,8 @@ class SyncPullResponse {
     required this.lessons,
   });
 
-  factory SyncPullResponse.fromJson(Map<String, dynamic> json, {String etag = ''}) {
+  factory SyncPullResponse.fromJson(Map<String, dynamic> json,
+      {String etag = ''}) {
     final rawLessons = (json['lessons'] as List<dynamic>?) ?? const [];
     return SyncPullResponse(
       groupId: (json['groupId'] as String?) ?? '',
@@ -640,7 +652,8 @@ class SyncRealtimeEvent {
     this.payload,
   });
 
-  factory SyncRealtimeEvent.fromJson(String eventType, Map<String, dynamic> json) {
+  factory SyncRealtimeEvent.fromJson(
+      String eventType, Map<String, dynamic> json) {
     return SyncRealtimeEvent(
       type: (json['type'] as String?) ?? eventType,
       groupId: (json['groupId'] as String?) ?? '',

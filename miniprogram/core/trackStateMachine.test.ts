@@ -126,32 +126,54 @@ describe('TrackStateMachine · 倍速', () => {
   });
 });
 
-describe('TrackStateMachine · 结束决策优先级', () => {
-  test('单句循环 > 整课重复 > 自动下一课', () => {
+describe('TrackStateMachine · 结束决策与互斥（MP-02）', () => {
+  test('单句循环与整课重复互斥：开启其一自动关闭另一项', () => {
     const sm = new TrackStateMachine('pb');
     assert.equal(sm.decideEndedAction(), 'nextEpisode');
 
-    sm.toggleRepeatEpisode();
+    assert.equal(sm.toggleRepeatEpisode(), true);
+    assert.equal(sm.isRepeatEpisode(), true);
+    assert.equal(sm.isSingleSentenceLoop(), false);
     assert.equal(sm.decideEndedAction(), 'repeatEpisode');
 
-    sm.toggleSingleSentenceLoop();
-    assert.equal(sm.decideEndedAction(), 'loopSentence');
-  });
-
-  test('开关切换返回新状态', () => {
-    const sm = new TrackStateMachine('pb');
+    // 开启单句循环 → 自动关闭整课重复
     assert.equal(sm.toggleSingleSentenceLoop(), true);
     assert.equal(sm.isSingleSentenceLoop(), true);
+    assert.equal(sm.isRepeatEpisode(), false);
+    assert.equal(sm.decideEndedAction(), 'loopSentence');
+
+    // 开启整课重复 → 自动关闭单句循环
     assert.equal(sm.toggleRepeatEpisode(), true);
+    assert.equal(sm.isRepeatEpisode(), true);
+    assert.equal(sm.isSingleSentenceLoop(), false);
+    assert.equal(sm.decideEndedAction(), 'repeatEpisode');
+  });
+
+  test('切轨自动关闭单句循环，保留整课重复', () => {
+    const sm = new TrackStateMachine('pb');
+    sm.toggleSingleSentenceLoop();
+    assert.equal(sm.isSingleSentenceLoop(), true);
+    sm.switchTrack('dg');
+    assert.equal(sm.isSingleSentenceLoop(), false);
+
+    sm.toggleRepeatEpisode();
+    sm.switchTrack('pb');
     assert.equal(sm.isRepeatEpisode(), true);
   });
 
   test('resetSingleSentenceLoop 关闭单句循环但保留音轨循环（§2 手动切课）', () => {
     const sm = new TrackStateMachine('pb');
-    sm.toggleSingleSentenceLoop();
     sm.toggleRepeatEpisode();
+    assert.equal(sm.isRepeatEpisode(), true);
+    sm.toggleSingleSentenceLoop();
+    assert.equal(sm.isSingleSentenceLoop(), true);
+    assert.equal(sm.isRepeatEpisode(), false, '开启单句循环时整课重复应已互斥关闭');
     assert.equal(sm.resetSingleSentenceLoop(), true);
     assert.equal(sm.isSingleSentenceLoop(), false);
+
+    // 若整课重复开启，resetSingleSentenceLoop 幂等返回 false 且保留整课重复
+    sm.toggleRepeatEpisode();
+    assert.equal(sm.resetSingleSentenceLoop(), false);
     assert.equal(sm.isRepeatEpisode(), true, '音轨循环必须保留');
   });
 

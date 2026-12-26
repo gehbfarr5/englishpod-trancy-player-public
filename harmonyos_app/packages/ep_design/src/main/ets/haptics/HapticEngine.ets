@@ -18,14 +18,7 @@ export class HapticEngine {
   }
 
   static pulseConfirm(): void {
-    try {
-      vibrator.startVibration(
-        { type: 'preset', effectId: 'haptic.effect.sharp', count: 1 },
-        { usage: 'touch' }
-      );
-    } catch {
-      // Ignore on unsupported targets
-    }
+    void HapticEngine.pulseTick();
   }
 
   static pulseProgressMilestone(pct: number): void {

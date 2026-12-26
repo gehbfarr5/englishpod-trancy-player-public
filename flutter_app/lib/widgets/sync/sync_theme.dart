@@ -16,11 +16,13 @@ class SyncPaletteTokens {
   final Color flapFill;
   final Color flapStroke;
   final Color surfaceInset;
+  final Color surfaceMuted;
   final Color border;
   final Color textPrimary;
   final Color textSecondary;
   final Color textMuted;
   final Color accent;
+  final Color accentText;
   final Color accentFg;
   final Color accentSoft;
   final Color warning;
@@ -50,17 +52,20 @@ class SyncPaletteTokens {
     required this.flapFill,
     required this.flapStroke,
     required this.surfaceInset,
+    Color? surfaceMuted,
     required this.border,
     required this.textPrimary,
     required this.textSecondary,
     required this.textMuted,
     required this.accent,
+    Color? accentText,
     required this.accentFg,
     required this.accentSoft,
     required this.warning,
     required this.qrBg,
     required this.qrFg,
-  });
+  })  : surfaceMuted = surfaceMuted ?? surfaceInset,
+        accentText = accentText ?? accent;
 
   factory SyncPaletteTokens.fromColors({
     required bool isDark,
@@ -77,6 +82,7 @@ class SyncPaletteTokens {
     required Color textPassed,
     required Color textUpcoming,
     required Color accent,
+    Color? accentText,
     required Color accentFg,
     required Color accentSoft,
   }) {
@@ -99,14 +105,16 @@ class SyncPaletteTokens {
           : deckBg.withValues(alpha: 0.82),
       flapStroke: metroOutline,
       surfaceInset: surfaceInset,
+      surfaceMuted: surface2,
       border: border,
       textPrimary: textPrimary,
       textSecondary: textPassed,
       textMuted: textUpcoming,
       accent: accent,
+      accentText: accentText ?? (isDark ? accent : const Color(0xFF9E4E34)),
       accentFg: accentFg,
       accentSoft: accentSoft,
-      warning: isDark ? const Color(0xFFF5B041) : const Color(0xFFD97706),
+      warning: isDark ? const Color(0xFFF5B041) : const Color(0xFFB45309),
       // High-contrast light quiet zone ALWAYS preserved for reliable QR scanning.
       qrBg: const Color(0xFFFAF8F5),
       qrFg: const Color(0xFF141413),

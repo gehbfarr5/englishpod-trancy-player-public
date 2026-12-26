@@ -1,3 +1,8 @@
+/**
+ * @deprecated LEGACY UNROUTED ARCHIVE
+ * Retained only for historical reference; the active entry page is MainShellPage.ets
+ * hosting the Flutter Web bundle. Do not route or import new code from this file.
+ */
 import { PuraXMetrics } from '@englishpod/ep_design';
 import { PlayerStore } from '../state/PlayerStore';
 import { EpVectorIcon } from '../widgets/EpVectorIcons';

@@ -130,6 +130,14 @@ func TestExtractClientIP(t *testing.T) {
 		t.Fatalf("ExtractClientIP(trusted) = %q, want 203.0.113.9", got)
 	}
 
+	// Right-to-left parsing must ignore spoofed leftmost IP injected by an attacker.
+	reqSpoofed := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	reqSpoofed.RemoteAddr = "127.0.0.1:54321"
+	reqSpoofed.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.42, 10.0.0.2, 127.0.0.1")
+	if got := ExtractClientIP(reqSpoofed, trusted); got != "203.0.113.42" {
+		t.Fatalf("ExtractClientIP(spoofed XFF) = %q, want 203.0.113.42", got)
+	}
+
 	reqUntrusted := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	reqUntrusted.RemoteAddr = "198.51.100.77:54321"
 	reqUntrusted.Header.Set("X-Forwarded-For", "203.0.113.9")

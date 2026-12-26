@@ -316,25 +316,6 @@ control-dock {
   text-overflow: ellipsis;
 }
 
-/* 覆盖层 */
-.pl__overlay {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--bgColor);
-  z-index: 10;
-}
-
-.pl__overlay-text {
-  font-size: var(--ep-font-continue-title);
-  color: var(--ep-text-passed);
-}
-
 /* 试听截断锁定卡片 —— 与台本行紧凑自然衔接，零多余空白 */
 .pl__trial-lock-card {
   box-sizing: border-box;

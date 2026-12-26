@@ -34,7 +34,7 @@ export const switchFirstFrame: Scenario = {
     const shot = await capture(ctx.mp, ctx.artifactsDir, 'switch-first-frame');
 
     // 找出「替换 blocks」的那一次下发。
-    const mountIndex = calls.findIndex((call) => (call.blocks ?? 0) > 0);
+    const mountIndex = calls.findIndex((call) => (call.blocksPb ?? 0) > 0);
     const mount = mountIndex >= 0 ? calls[mountIndex] : null;
 
     const anchorScrollTop = mount && typeof mount.playerScrollTop === 'number' ? mount.playerScrollTop : null;

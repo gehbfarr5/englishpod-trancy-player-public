@@ -10,6 +10,52 @@ import 'package:englishpod_trancy/services/web_contract_player.dart';
 import 'package:englishpod_trancy/widgets/player_transport_icons.dart';
 
 void main() {
+  testWidgets('storage notices never shift the list or block the play button', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var failWrite = false;
+    final audio = FakeAudio();
+    final player = make(factory: () => audio, write: (_) async {
+      if (failWrite) throw StateError('no storage');
+    });
+    await tester.pumpWidget(MaterialApp(home: ImmersivePlayerScreen(
+      webPlayer: player, initialPreference: AppThemePreference.light,
+    )));
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const PageStorageKey('library-filter-0'));
+    final bounds = tester.getRect(list);
+    failWrite = true;
+    await player.persist();
+    await tester.pumpAndSettle();
+    final message = find.textContaining('Progress is not saved');
+    expect(message, findsOneWidget);
+    expect(tester.getRect(list), bounds);
+    await tester.pump(const Duration(seconds: 2));
+    await player.persist();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(message, findsNothing);
+    expect(tester.getRect(list), bounds);
+    failWrite = false;
+    await tester.tap(find.text('START LISTENING').first);
+    await tester.pumpAndSettle();
+    final hero = find.byKey(const ValueKey('web_audio_hero'));
+    final frame = tester.getRect(hero);
+    audio.playFailure = StateError('NotAllowedError');
+    await player.setPlaying(true);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: hero, matching: find.text('Tap to play')), findsOneWidget);
+    expect(tester.getRect(hero), frame);
+    audio.playFailure = null;
+    await tester.tap(hero);
+    await tester.pumpAndSettle();
+    expect(player.playing, isTrue);
+    expect(tester.getRect(hero), frame);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('play, pause, loading and replay keep their content centered', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -179,9 +225,19 @@ void main() {
       expect(find.byKey(const ValueKey('hero_audio_loading')), findsNothing);
       expect(find.text('Loading audio…'), findsNothing);
       gate = null; fail = true;
+      final hero = find.byKey(const ValueKey('web_audio_hero'));
+      final frame = tester.getRect(hero);
       await p.switchTrack('dg'); await tester.pumpAndSettle();
-      expect(find.text('Unable to load audio. Retry or return to library.'), findsOneWidget);
-      expect(find.text('Retry'), findsOneWidget);
+      expect(find.descendant(of: hero, matching: find.text('Audio failed · Retry')), findsOneWidget);
+      expect(find.bySemanticsLabel('Unable to load audio. Retry or return to library.'), findsOneWidget);
+      expect(tester.getRect(hero), frame);
+      expect(find.text('Library'), findsOneWidget);
+      fail = false;
+      await tester.tap(hero);
+      await tester.pumpAndSettle();
+      expect(p.error, isNull);
+      expect(find.text('Audio failed · Retry'), findsNothing);
+      expect(tester.getRect(hero), frame);
       expect(tester.takeException(),isNull);
       await tester.pumpWidget(const SizedBox());
     });
@@ -280,7 +336,7 @@ void main() {
       tester.view.physicalSize = size; await tester.pumpAndSettle();
       final nextAlignment = (tester.getRect(paragraph).top - 60) / (size.height - 60 - (size.width < 1000 ? 66 : 0));
       expect(nextAlignment, closeTo(alignment,.25));
-      expect(loads,1); expect(p.position,0); expect(p.playing,true);
+      expect(loads,1); expect(p.position,0); expect(p.playing,false);
       expect(tester.takeException(),isNull);
     }
     await tester.pumpWidget(const SizedBox());

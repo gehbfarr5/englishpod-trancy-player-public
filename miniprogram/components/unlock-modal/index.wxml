@@ -57,10 +57,10 @@
         <button
           class="unlock-btn {{loading ? 'is-loading' : ''}}"
           hover-class="unlock-btn--hover"
-          disabled="{{loading}}"
+          disabled="{{loading || !!feedback}}"
           bindtap="onUnlock"
         >
-          <text class="unlock-btn__text">{{loading ? '处理中...' : '立即开通 · 永久有效 ¥' + priceYuan}}</text>
+          <text class="unlock-btn__text" aria-live="polite">{{feedback || (loading ? '处理中...' : '立即开通 · 永久有效 ¥' + priceYuan)}}</text>
         </button>
         <text class="unlock-sheet__tip">通过微信官方虚拟支付安全结算，一次付费永久拥有</text>
       </view>

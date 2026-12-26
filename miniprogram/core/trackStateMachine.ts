@@ -104,9 +104,12 @@ export class TrackStateMachine {
 
   /**
    * 切换音轨：当前轨快照已由调用方通过 {@link updateActive} 保持最新；
-   * 本方法只翻转 `activeTrack` 并返回**目标轨**需恢复的位置与句索引。
+   * 本方法翻转 `activeTrack`、清除单句循环并返回**目标轨**需恢复的位置与句索引。
    */
   switchTrack(track: AudioTrackKey): TrackSnapshot {
+    if (this.activeTrack !== track) {
+      this.singleSentenceLoop = false;
+    }
     this.activeTrack = track;
     return this.getSnapshot(track);
   }
@@ -141,14 +144,17 @@ export class TrackStateMachine {
     return this.singleSentenceLoop;
   }
 
-  /** 切换单句循环。 */
+  /** 切换单句循环（开启时自动关闭整课重复，两者互斥）。 */
   toggleSingleSentenceLoop(): boolean {
     this.singleSentenceLoop = !this.singleSentenceLoop;
+    if (this.singleSentenceLoop) {
+      this.repeatEpisode = false;
+    }
     return this.singleSentenceLoop;
   }
 
   /**
-   * 强制关闭单句循环（EP-PBC-001 §2：手动切课 / 自动连播都关闭它）。
+   * 强制关闭单句循环（EP-PBC-001 §2：手动切课 / 自动连播 / 切轨都关闭它）。
    *
    * 只动单句循环：音轨循环（`repeatEpisode`）必须**保留**，自动连播设置也不受影响。
    * 幂等：已经关闭时返回 false 且不产生状态变化。
@@ -166,9 +172,12 @@ export class TrackStateMachine {
     return this.repeatEpisode;
   }
 
-  /** 切换整课重复。 */
+  /** 切换整课重复（开启时自动关闭单句循环，两者互斥）。 */
   toggleRepeatEpisode(): boolean {
     this.repeatEpisode = !this.repeatEpisode;
+    if (this.repeatEpisode) {
+      this.singleSentenceLoop = false;
+    }
     return this.repeatEpisode;
   }
 

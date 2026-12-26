@@ -292,11 +292,17 @@ export interface ContinueToggleContext {
   srcLoadedInProcess: boolean;
 }
 
-/** 继续收听卡切换键动作：`toggle`（就地切换播放/暂停）/ `navigate`（进播放器页）/ `none`（无动作）。 */
-export type ContinueToggleAction = 'toggle' | 'navigate' | 'none';
+/**
+ * 继续收听卡播放键动作（EP-PBC-001 v1.5 §2.2）：
+ * - `play`（就地请求播放，不暂停）
+ * - `keepPlaying`（目标 PB 已在播放：保持播放，导航进播放器页而不暂停）
+ * - `navigate`（冷启动或切换目标课程：导航进播放器页并请求播放）
+ * - `none`（无可用目标课程）
+ */
+export type ContinueToggleAction = 'play' | 'keepPlaying' | 'navigate' | 'none';
 
 /**
- * 决定继续收听卡切换键的动作。
+ * 决定继续收听卡播放图标的动作（显式请求播放，绝不反转为暂停）。
  *
  * 关键防线：冷启动（进程刚拉起、BAM 从未赋过 `src`）时，即便 `initFromStorage`
  * 已恢复 `positionSec > 0` 的旧进度，也不能直接 `bam.play()`——无源的 BAM 调用
@@ -307,9 +313,11 @@ export function resolveContinueToggleAction(ctx: ContinueToggleContext): Continu
     return 'none';
   }
   const sessionMatches = !!ctx.sessionLessonId && ctx.sessionLessonId === ctx.targetLessonId;
-  const sessionResumable = ctx.isPlaying || ctx.positionSec > 0;
-  if (sessionMatches && ctx.srcLoadedInProcess && sessionResumable) {
-    return 'toggle';
+  if (sessionMatches && ctx.srcLoadedInProcess && ctx.isPlaying) {
+    return 'keepPlaying';
+  }
+  if (sessionMatches && ctx.srcLoadedInProcess && ctx.positionSec > 0) {
+    return 'play';
   }
   return 'navigate';
 }

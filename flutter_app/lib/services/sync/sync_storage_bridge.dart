@@ -1,7 +1,72 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../web_contract_player.dart';
 import 'sync_models.dart';
+
+const String kSyncDeviceTokenKeychainKey = 'ep_sync_device_token_v1';
+
+abstract class SecureTokenStore {
+  Future<String?> read(String key);
+  Future<bool> write(String key, String value);
+  Future<bool> delete(String key);
+}
+
+class IosKeychainTokenStore implements SecureTokenStore {
+  static const MethodChannel _channel =
+      MethodChannel('com.englishpod.trancy/secure_storage');
+
+  const IosKeychainTokenStore();
+
+  @override
+  Future<String?> read(String key) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return null;
+    try {
+      return await _channel.invokeMethod<String>('read', {'key': key});
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> write(String key, String value) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
+    try {
+      return (await _channel.invokeMethod<bool>(
+            'write',
+            {'key': key, 'value': value},
+          )) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> delete(String key) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return false;
+    try {
+      return (await _channel.invokeMethod<bool>('delete', {'key': key})) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+}
+
+SecureTokenStore? defaultSecureTokenStore() {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    return const IosKeychainTokenStore();
+  }
+  return null;
+}
 
 abstract class SyncKeyValueStore {
   Future<String?> read(String key);

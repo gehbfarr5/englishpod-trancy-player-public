@@ -1,6 +1,7 @@
 import Darwin
 import Flutter
 import MediaPlayer
+import Security
 import UIKit
 
 private final class SystemAppearanceObserverView: UIView {
@@ -18,11 +19,12 @@ private final class SystemAppearanceObserverView: UIView {
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var wakelockChannel: FlutterMethodChannel?
   private var qrScannerChannel: FlutterMethodChannel?
+  private var secureStorageChannel: FlutterMethodChannel?
   private var activeScanner: PairingScanner?
   private var appearanceObserverView: SystemAppearanceObserverView?
   private var darkArtworkImage: UIImage?
   private var lightArtworkImage: UIImage?
-  private var lastConfirmedIsDark: Bool = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+  private var lastConfirmedIsDark: Bool = false
   private var backgroundSnapshotGuardUntil: TimeInterval = 0
   private var pendingAppearanceWorkItem: DispatchWorkItem?
 
@@ -30,7 +32,7 @@ private final class SystemAppearanceObserverView: UIView {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    lastConfirmedIsDark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+    lastConfirmedIsDark = resolveSystemIsDark()
     setupLifecycleAndAppearanceObservers()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
@@ -62,6 +64,33 @@ private final class SystemAppearanceObserverView: UIView {
       }
     }
 
+    let secureChannel = FlutterMethodChannel(
+      name: "com.englishpod.trancy/secure_storage",
+      binaryMessenger: messenger
+    )
+    self.secureStorageChannel = secureChannel
+    secureChannel.setMethodCallHandler { call, result in
+      let args = call.arguments as? [String: Any]
+      guard let key = args?["key"] as? String, !key.isEmpty else {
+        result(FlutterError(code: "INVALID_KEY", message: "Missing secure storage key", details: nil))
+        return
+      }
+      switch call.method {
+      case "read":
+        result(SyncKeychainStore.read(account: key))
+      case "write":
+        guard let value = args?["value"] as? String else {
+          result(FlutterError(code: "INVALID_VALUE", message: "Missing secure storage value", details: nil))
+          return
+        }
+        result(SyncKeychainStore.write(account: key, value: value))
+      case "delete":
+        result(SyncKeychainStore.delete(account: key))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
     let channel = FlutterMethodChannel(
       name: "com.englishpod.trancy/wakelock",
       binaryMessenger: messenger
@@ -74,6 +103,14 @@ private final class SystemAppearanceObserverView: UIView {
         return
       }
       switch call.method {
+      case "installedAppVersion":
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+          result(FlutterError(code: "VERSION_UNAVAILABLE", message: "Missing app version", details: nil))
+          return
+        }
+        result("\(version) (\(build))")
+
       case "setKeepScreenOn":
         let args = call.arguments as? [String: Any]
         let enable = (args?["enable"] as? Bool) ?? false
@@ -85,7 +122,7 @@ private final class SystemAppearanceObserverView: UIView {
       case "getSystemIsDark":
         DispatchQueue.main.async {
           if UIApplication.shared.applicationState == .active {
-            self.lastConfirmedIsDark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+            self.lastConfirmedIsDark = self.resolveSystemIsDark()
           }
           result(self.lastConfirmedIsDark)
         }
@@ -94,19 +131,23 @@ private final class SystemAppearanceObserverView: UIView {
         let args = call.arguments as? [String: Any]
         let darkPath = args?["darkPath"] as? String
         let lightPath = args?["lightPath"] as? String
-        DispatchQueue.main.async {
-          if let darkPath = darkPath, !darkPath.isEmpty {
-            self.darkArtworkImage = UIImage(contentsOfFile: darkPath)
+        DispatchQueue.global(qos: .utility).async {
+          let decodedDark = (darkPath?.isEmpty == false) ? UIImage(contentsOfFile: darkPath!) : nil
+          let decodedLight = (lightPath?.isEmpty == false) ? UIImage(contentsOfFile: lightPath!) : nil
+          DispatchQueue.main.async {
+            if let decodedDark = decodedDark {
+              self.darkArtworkImage = decodedDark
+            }
+            if let decodedLight = decodedLight {
+              self.lightArtworkImage = decodedLight
+            }
+            if UIApplication.shared.applicationState == .active {
+              self.lastConfirmedIsDark = self.resolveSystemIsDark()
+            }
+            self.attachObserverViewIfNeeded()
+            self.applyNativeNowPlayingArtwork(isDark: self.lastConfirmedIsDark)
+            result(self.lastConfirmedIsDark)
           }
-          if let lightPath = lightPath, !lightPath.isEmpty {
-            self.lightArtworkImage = UIImage(contentsOfFile: lightPath)
-          }
-          if UIApplication.shared.applicationState == .active {
-            self.lastConfirmedIsDark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
-          }
-          self.attachObserverViewIfNeeded()
-          self.applyNativeNowPlayingArtwork(isDark: self.lastConfirmedIsDark)
-          result(self.lastConfirmedIsDark)
         }
 
       case "syncThemeOverride":
@@ -125,8 +166,8 @@ private final class SystemAppearanceObserverView: UIView {
           if let window = self.activeKeyWindow() {
             window.overrideUserInterfaceStyle = style
           }
+          result(true)
         }
-        result(true)
 
       default:
         result(FlutterMethodNotImplemented)
@@ -238,6 +279,18 @@ private final class SystemAppearanceObserverView: UIView {
     )
   }
 
+  private func resolveSystemIsDark() -> Bool {
+    if let window = activeKeyWindow() {
+      return window.traitCollection.userInterfaceStyle == .dark
+    }
+    for scene in UIApplication.shared.connectedScenes {
+      if let windowScene = scene as? UIWindowScene {
+        return windowScene.traitCollection.userInterfaceStyle == .dark
+      }
+    }
+    return false
+  }
+
   private func evaluateSystemAppearanceChange(delay: TimeInterval, allowFromActive: Bool) {
     pendingAppearanceWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
@@ -246,7 +299,7 @@ private final class SystemAppearanceObserverView: UIView {
       if !allowFromActive && now < self.backgroundSnapshotGuardUntil {
         return
       }
-      let isDarkNow = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+      let isDarkNow = self.resolveSystemIsDark()
       if isDarkNow != self.lastConfirmedIsDark {
         self.lastConfirmedIsDark = isDarkNow
         self.applyNativeNowPlayingArtwork(isDark: isDarkNow)
@@ -267,6 +320,54 @@ private final class SystemAppearanceObserverView: UIView {
     let art = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
     info[MPMediaItemPropertyArtwork] = art
     center.nowPlayingInfo = info
+  }
+}
+
+private enum SyncKeychainStore {
+  private static let service = "com.englishpod.trancy.sync"
+
+  private static func baseQuery(account: String) -> [String: Any] {
+    return [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+    ]
+  }
+
+  static func read(account: String) -> String? {
+    var query = baseQuery(account: account)
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else {
+      return nil
+    }
+    return String(data: data, encoding: .utf8)
+  }
+
+  static func write(account: String, value: String) -> Bool {
+    guard let data = value.data(using: .utf8) else { return false }
+    let query = baseQuery(account: account)
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    if updateStatus == errSecSuccess {
+      return true
+    }
+    if updateStatus != errSecItemNotFound {
+      return false
+    }
+    var addQuery = query
+    attributes.forEach { addQuery[$0.key] = $0.value }
+    return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+  }
+
+  static func delete(account: String) -> Bool {
+    let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
+    return status == errSecSuccess || status == errSecItemNotFound
   }
 }
 

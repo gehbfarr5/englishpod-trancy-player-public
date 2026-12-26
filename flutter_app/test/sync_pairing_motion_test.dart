@@ -7,7 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'sync_engine_test.dart' show FakeSyncApiClient;
-import 'sync_modal_interaction_test.dart' show openSync, pumpSheet;
+import 'sync_modal_interaction_test.dart'
+    show capsuleLabel, openSync, pumpSheet;
 
 void main() {
   testWidgets('independent 250 ms / 2.8 s previews keep their exact bounds',
@@ -120,28 +121,38 @@ void main() {
     engine.dispose();
   });
 
-  testWidgets('failed QR request reveals a dismissible banner and retries',
+  testWidgets('QR feedback stays inside retry without moving the sheet',
       (tester) async {
     final api = FakeSyncApiClient();
-    final engine = await openSync(tester, api: api);
+    final engine = await openSync(tester, api: api, size: const Size(320, 568));
     api.nextError = const SyncApiException(
-        statusCode: 503, code: 'NETWORK_ERROR', message: 'offline');
-    await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
+        statusCode: 503, code: 'NETWORK_ERROR', message: 'private diagnostics');
+    final surface = find.byKey(const ValueKey('sync_modal_surface'));
+    final initial = tester.getRect(surface);
+    final generate = find.byKey(const ValueKey('sync_generate_code_btn'));
+    await tester.ensureVisible(generate);
+    await tester.pump();
+    await tester.tap(generate);
     await pumpSheet(tester);
-    final banner = find.byKey(const ValueKey('sync_banner'));
-    final full = tester.getSize(banner).height;
-    expect(full, greaterThan(0));
+    final retry = find.byKey(const ValueKey('sync_regenerate_code_btn'));
+    final panel = find.byKey(const ValueKey('sync_qr_outer'));
+    expect(find.descendant(of: retry, matching: capsuleLabel('Offline')),
+        findsOneWidget);
+    expect(find.textContaining('private diagnostics'), findsNothing);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
     expect(find.byType(SyncQrSkeleton), findsNothing);
     expect(find.byType(SyncQrCodeWidget), findsNothing);
-    await tester.tap(find.descendant(
-        of: banner, matching: find.byIcon(Icons.close_rounded)));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getSize(banner).height, inExclusiveRange(0, full));
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(tester.getSize(banner).height, 0);
+    final frame = tester.getRect(retry);
+    final qr = tester.getRect(panel);
+    for (final ms in [1800, 190, 300]) {
+      await tester.pump(Duration(milliseconds: ms));
+      expect(tester.getRect(retry), frame);
+      expect(tester.getRect(panel), qr);
+      expect(tester.getRect(surface), initial);
+    }
+    expect(capsuleLabel('Refresh'), findsOneWidget);
     api.nextError = null;
-    await tester.tap(find.byKey(const ValueKey('sync_regenerate_code_btn')));
+    await tester.tap(retry);
     await pumpSheet(tester);
     expect(find.byType(SyncQrCodeWidget), findsOneWidget);
     expect(api.createCalls, 2);

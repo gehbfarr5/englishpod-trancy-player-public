@@ -61,14 +61,14 @@ export const switchRoundTrip: Scenario = {
       const dgCalls = await readCalls(ctx.mp);
       const dg = await readFacts(page);
       const dgRect = await readActiveRowRect(page);
-      const dgPatch = dgCalls.find((call) => (call.blocks ?? 0) > 0) ?? null;
+      const dgPatch = dgCalls.find((call) => (call.blocksPb ?? 0) > 0) ?? null;
 
       await tapTab(page, 0);
       await page.waitFor(800);
       const pbCalls = await readCalls(ctx.mp);
       const pb = await readFacts(page);
       const pbRect = await readActiveRowRect(page);
-      const pbPatch = pbCalls.find((call) => (call.blocks ?? 0) > 0) ?? null;
+      const pbPatch = pbCalls.find((call) => (call.blocksPb ?? 0) > 0) ?? null;
 
       rounds.push({
         round,

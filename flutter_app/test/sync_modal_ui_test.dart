@@ -92,12 +92,12 @@ void main() {
       expect(tester.widget<Container>(find.byKey(const ValueKey('sync_qr_outer'))).decoration, isNull);
       expect(tester.getRect(surface), originalBounds);
       expect(find.textContaining('On your other device'), findsNothing);
-      expect(find.textContaining('Waiting for a device'), findsNothing);
+      expect(find.text('Waiting for a device…'), findsOneWidget);
       final code = find.byKey(const ValueKey('sync_display_pairing_code'));
       final copy = find.byKey(const ValueKey('sync_copy_code_btn'));
       expect(tester.getTopLeft(copy).dy, greaterThan(tester.getBottomLeft(code).dy));
       final countdown = find.textContaining('Expires in');
-      expect(tester.getCenter(countdown), labelCenter);
+      expect(tester.getCenter(countdown).dx, labelCenter.dx);
       expect(tester.widget<Text>(countdown).style, labelStyle);
       final initialCountdown = tester.widget<Text>(countdown).data;
       final arrival = tester.state(qr) as dynamic;
@@ -163,14 +163,14 @@ void main() {
       expect(tester.getRect(paste).overlaps(tester.getRect(input)), isFalse);
       expect(tester.getCenter(paste).dx, closeTo(tester.getCenter(input).dx, 1));
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.getData') return {'text': 'K7M9-P2XR'};
+        if (call.method == 'Clipboard.getData') return {'text': '2345-6789'};
         return null;
       });
       await tester.tap(paste);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Pasted'), findsOneWidget);
-      expect(tester.widget<TextField>(input).controller!.text, 'K7M9-P2XR');
+      expect(find.byKey(const ValueKey('Pasted')), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, '2345-6789');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
       expect(tester.takeException(), isNull);
       await tester.tapAt(const Offset(20, 100));

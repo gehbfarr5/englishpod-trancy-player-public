@@ -51,6 +51,34 @@ const base = {
   wasPlaying: false,
 };
 
+describe('entryPlan · §2 矩阵：分享链接入口（share，MP-01）', () => {
+  test('MP-01 分享链接以 PB 00:00 暂停态打开，不恢复收件人历史断点', () => {
+    const plan = planEntry({
+      ...base,
+      mode: 'share',
+      record: pbAt8min(),
+      currentTrack: 'dg',
+      wasPlaying: true,
+    });
+    assert.equal(plan.track, 'pb');
+    assert.equal(plan.startMs, 0);
+    assert.equal(plan.autoPlay, false);
+    assert.equal(plan.resetSingleSentenceLoop, false);
+  });
+
+  test('MP-01 分享链接无记录或已完成记录同样为 PB 00:00 暂停态', () => {
+    const planEmpty = planEntry({ ...base, mode: 'share', record: null });
+    assert.equal(planEmpty.track, 'pb');
+    assert.equal(planEmpty.startMs, 0);
+    assert.equal(planEmpty.autoPlay, false);
+
+    const planDone = planEntry({ ...base, mode: 'share', record: pbCompleted() });
+    assert.equal(planDone.track, 'pb');
+    assert.equal(planDone.startMs, 0);
+    assert.equal(planDone.autoPlay, false);
+  });
+});
+
 describe('entryPlan · §2 矩阵：普通列表入口（library）', () => {
   test('E06 未完成 PB 恢复断点', () => {
     const plan = planEntry({ ...base, mode: 'library', record: pbAt8min() });

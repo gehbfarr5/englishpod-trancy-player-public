@@ -1,3 +1,17 @@
+<!-- Icon at wave index zero. Both states stay mounted for the return stroke. -->
+<template name="clipboard-glyphs">
+  <view class="sync-ico sync-clipboard__icon sync-clipboard__{{kind}} sync-glyph--idle" aria-hidden="true"></view>
+  <view class="sync-ico sync-clipboard__icon sync-clipboard__check sync-glyph--done" aria-hidden="true"></view>
+  <view class="sync-clipboard__label" aria-hidden="true">
+    <text wx:for="{{idle}}" wx:key="index" class="sync-glyph--idle"
+      style="transition-delay:{{confirmed ? item.delay : 130}}ms;transition-duration:{{item.duration}}ms;">{{item.char}}</text>
+  </view>
+  <view class="sync-clipboard__label" aria-hidden="true">
+    <text wx:for="{{done}}" wx:key="index" class="sync-glyph--done"
+      style="transition-delay:{{confirmed ? item.delay : 0}}ms;transition-duration:{{item.duration}}ms;">{{item.char}}</text>
+  </view>
+</template>
+
 <!-- 多端学习进度同步弹窗（移动端原生 Bottom Sheet：下拉或点空白遮罩关闭，无右上角关闭按钮） -->
 <view class="sync-mask ep-panel-overlay {{visible ? 'is-visible' : ''}}" bindtap="onClose">
   <view class="sync-scrim ep-panel-scrim" aria-hidden="true"></view>
@@ -12,12 +26,6 @@
     <!-- 顶部拖拽把手（支持下拉关闭） -->
     <view class="sync-sheet__grabber-wrap">
       <view class="sync-sheet__grabber"></view>
-    </view>
-
-    <!-- 提示横幅 -->
-    <view wx:if="{{errorMessage}}" class="sync-banner">
-      <text class="sync-banner__text">{{errorMessage}}</text>
-      <text class="sync-banner__dismiss" bindtap="onDismissNotice">Dismiss</text>
     </view>
 
     <view class="sync-pages sync-pages--{{pageDirection}} {{departingPage ? 'is-switching' : ''}} {{pageStaging ? 'is-staging' : ''}}">
@@ -41,34 +49,38 @@
             style="width: {{qrSizePx}}px; height: {{qrSizePx}}px;"
           />
         </view>
-        <view wx:else class="sync-qr-placeholder {{qrRequestActive || !qrSettled ? 'is-loading' : ''}}">
-          <text class="sync-qr-placeholder__text">{{ticketExpired ? 'Code expired' : (qrRequestActive || !qrSettled ? 'Preparing code…' : 'Code unavailable')}}</text>
-        </view>
-
-        <view wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-code-row">
-          <text class="sync-qr-code">{{subView === 'qr' ? displayCode : departingQr.code}}</text>
-          <view class="sync-copy-chip sync-copy-chip--{{copyFeedback}} {{ticketExpired ? 'sync-copy-chip--disabled' : ''}}"
-            hover-class="sync-btn--hover" bindtap="onCopyCode" aria-role="button" aria-disabled="{{ticketExpired}}"
-            aria-label="{{copyFeedback === 'copied' ? 'Pairing code copied' : copyFeedback === 'failed' ? 'Copy failed. Try again' : 'Copy pairing code'}}">
-            <text class="sync-copy-chip__text">{{copyFeedback === 'copied' ? '✓ Copied' : copyFeedback === 'failed' ? 'Retry' : 'Copy'}}</text>
+        <view wx:else class="sync-qr-placeholder {{subView === 'qr' && (qrRequestActive || !qrSettled) ? 'is-loading' : ''}}">
+          <view class="sync-qr-pattern" aria-hidden="true"></view>
+          <view wx:if="{{subView === 'qr' && qrSettled && !qrRequestActive}}"
+              class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover"
+              bindtap="onGenerateCode" aria-role="button" aria-label="Refresh pairing code">
+            <text wx:if="{{actionFeedback.target === 'qr'}}" class="sync-btn__text sync-qr-feedback" aria-live="polite">{{actionFeedback.label}}</text>
+            <block wx:else>
+              <view class="sync-ico sync-qr-refresh" aria-hidden="true"></view>
+              <text class="sync-btn__text">Refresh</text>
+            </block>
           </view>
         </view>
 
-        <view wx:if="{{subView === 'qr' ? !qrReady : !departingQr.ready}}" class="sync-qr-code-placeholder"></view>
-        <text class="sync-qr-countdown {{ticketExpired ? 'is-warn' : ''}}">
-          {{ticketExpired ? 'Code expired' : 'Expires in ' + (subView === 'qr' ? countdownText : departingQr.countdown)}}
-        </text>
-
-        <view wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-qr-guide">
-          <text>On your other device, tap Progress and enter or scan this code.</text>
-          <text>Waiting for a device…</text>
+        <view class="sync-code-row">
+          <text wx:if="{{subView === 'qr' ? qrReady : departingQr.ready}}" class="sync-qr-code">{{subView === 'qr' ? displayCode : departingQr.code}}</text>
+          <text wx:else class="sync-qr-code sync-qr-code--inactive" aria-hidden="true">— — — —</text>
+          <view class="sync-clipboard {{copyFeedback === 'copied' ? 'is-confirmed' : ''}} {{(subView === 'qr' ? qrReady : departingQr.ready) ? '' : 'sync-clipboard--disabled'}}"
+            hover-class="{{qrReady ? 'sync-btn--hover' : 'none'}}" bindtap="onCopyCode" aria-role="button" aria-disabled="{{!qrReady}}"
+            aria-label="{{copyFeedback === 'copied' ? 'Pairing code copied' : copyFeedback === 'failed' ? 'Copy failed. Try again' : 'Copy pairing code'}}">
+            <template is="clipboard-glyphs" data="{{kind:'copy', confirmed:copyFeedback === 'copied', idle:copyFeedback === 'failed' ? clipboard.retry : clipboard.copy, done:clipboard.copied}}" />
+          </view>
         </view>
-        <view wx:if="{{subView === 'qr' && qrSettled && !qrRequestActive && !qrReady}}" class="sync-btn sync-btn--primary sync-qr-regen" hover-class="sync-btn--hover" bindtap="onGenerateCode">
-          <text class="sync-btn__text">{{ticketExpired ? 'Get a new code' : 'Try again'}}</text>
+
+        <text class="sync-qr-countdown">{{(subView === 'qr' ? qrReady : departingQr.ready) ? 'Expires in ' + (subView === 'qr' ? countdownText : departingQr.countdown) : qrRequestActive ? 'Generating code…' : ''}}</text>
+
+        <view class="sync-qr-guide">
+          <text>On your other device, tap Progress and enter or scan this code.</text>
+          <text class="sync-qr-waiting">{{(subView === 'qr' ? qrReady : departingQr.ready) ? 'Waiting for a device…' : ''}}</text>
         </view>
       </view>
 
-      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
+      <view wx:if="{{canScan && !claimRecovery}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
     </view>
@@ -100,7 +112,7 @@
           class="sync-code-hidden-input"
           type="text"
           maxlength="9"
-          disabled="{{subView !== 'code' || busy || codeClearing}}"
+          disabled="{{subView !== 'code' || busy || codeClearing || claimRecovery}}"
           focus="{{subView === 'code' && codeFocus}}"
           value="{{codeInput}}"
           bindinput="onCodeInput"
@@ -109,24 +121,42 @@
       </view>
 
       <view wx:if="{{mergeConfirm}}" class="sync-inline-merge">
-        <text class="sync-inline-merge__title">Merge device groups?</text>
+        <text class="sync-inline-merge__title">Merge devices?</text>
         <text class="sync-inline-merge__hint">All devices in both groups will share progress. This can't be undone automatically.</text>
-        <view class="sync-inline-merge__actions"><view class="sync-paste-btn" bindtap="onMergeCancel" aria-role="button">Cancel</view><view class="sync-paste-btn" bindtap="onMergeConfirm" aria-role="button">Merge &amp; connect</view></view>
+        <view class="sync-inline-merge__actions">
+          <view class="sync-btn sync-btn--primary" hover-class="sync-btn--hover" bindtap="onMergeConfirm" aria-role="button">
+            <text class="sync-btn__text">Merge &amp; connect</text>
+          </view>
+          <view class="sync-subtle-link" hover-class="none" bindtap="onMergeCancel" aria-role="button">
+            <text class="sync-subtle-link__text">Cancel</text>
+          </view>
+        </view>
       </view>
       <block wx:else>
-      <view class="sync-paste-row"><view class="sync-paste-btn" aria-role="button" bindtap="onPasteCode">Paste</view></view>
+      <view class="sync-paste-row">
+        <view
+          class="sync-clipboard {{pasteConfirmed ? 'is-confirmed' : ''}} {{claimRecovery ? 'sync-clipboard--disabled' : ''}}"
+          hover-class="sync-btn--hover"
+          aria-role="button"
+          aria-label="{{pasteConfirmed ? 'Pasted' : 'Paste'}}"
+          aria-disabled="{{busy || codeClearing || claimRecovery}}"
+          bindtap="onPasteCode"
+        >
+          <template is="clipboard-glyphs" data="{{kind:'paste', confirmed:pasteConfirmed, idle:clipboard.paste, done:clipboard.pasted}}" />
+        </view>
+      </view>
       <view
-        class="sync-btn sync-btn--primary {{!codeReady || busy || codeClearing || connectFeedback ? 'is-disabled' : ''}}"
+        class="sync-btn sync-btn--primary {{busy || codeClearing || (!codeReady && !claimRecovery && !connectFeedback) ? 'is-disabled' : ''}}"
         hover-class="sync-btn--hover"
         bindtap="onSubmitCode"
       >
         <text wx:if="{{subView !== 'code'}}" class="sync-btn__text">{{departingConnectLabel}}</text>
-        <text wx:elif="{{connectFeedback}}" class="sync-btn__text sync-connect-content">{{connectFeedback}}</text>
-        <text wx:elif="{{busy}}" class="sync-btn__text sync-connect-content">Connecting…</text>
-        <text wx:else class="sync-btn__text sync-connect-content">Connect</text>
+        <text wx:elif="{{connectFeedback}}" class="sync-btn__text sync-connect-content sync-connect-feedback" aria-live="polite">{{connectFeedback}}</text>
+        <text wx:elif="{{busy}}" class="sync-btn__text sync-connect-content">{{claimRecovery ? 'Checking connection…' : 'Connecting…'}}</text>
+        <text wx:else class="sync-btn__text sync-connect-content">{{claimRecovery ? 'Connection unknown · Check' : 'Connect'}}</text>
       </view>
 
-      <view wx:if="{{canScan}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
+      <view wx:if="{{canScan && !claimRecovery}}" class="sync-subtle-link" hover-class="none" bindtap="onScanQr">
         <text class="sync-subtle-link__text">Scan QR code</text>
       </view>
       </block>
@@ -139,7 +169,7 @@
       <view class="sync-head"><text class="sync-head__title">Progress Sync</text></view>
       <view class="sync-result-mark sync-result-mark--{{pairFeedback}} {{pairCelebrate?'is-celebrating':''}}">
         <view wx:if="{{pairFeedback==='completed'||pairFeedback==='alreadyConnected'}}" class="sync-result-check"></view>
-        <text wx:else class="sync-result-symbol">{{pairFeedback==='pending'||pairFeedback==='unknown'||pairFeedback==='disconnected'?'!':'↻'}}</text>
+        <text wx:else class="sync-result-symbol">{{pairFeedback==='pending'||pairFeedback==='disconnected'?'!':'↻'}}</text>
       </view>
       <text class="sync-result-title" aria-live="polite">{{pairResultTitle}}</text>
       <text class="sync-result-description">{{pairResultDescription}}</text>
@@ -151,7 +181,7 @@
         </view>
         <text wx:if="{{deviceCount>2}}" class="sync-result-device-meta">{{deviceCount}} connected devices</text>
       </view>
-      <view wx:if="{{pairCanRetry}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairRetry" aria-role="button"><text class="sync-btn__text">Try again</text></view>
+      <view wx:if="{{pairCanRetry}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairRetry" aria-role="button"><text class="sync-btn__text" aria-live="polite">{{busy ? 'Checking…' : actionFeedback.target === 'result' ? actionFeedback.label : 'Try again'}}</text></view>
       <view wx:if="{{pairCanDone}}" class="sync-btn sync-btn--primary {{busy?'is-disabled':''}}" bindtap="onPairDone" aria-role="button"><text class="sync-btn__text">Done</text></view>
       <view wx:if="{{!pairCanDone}}" class="sync-subtle-link" bindtap="onClose"><text class="sync-subtle-link__text">Close</text></view>
     </view>
@@ -166,7 +196,7 @@
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
           <view class="sync-progress-summary">
-            <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
+            <text id="{{subView === 'home' && !hasLinkedPeers ? 'sync-progress-target' : ''}}" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
             <text class="sync-head__sub">· Not connected</text>
           </view>
         </view>
@@ -211,7 +241,7 @@
       <view class="sync-head">
         <view class="sync-head__titles">
           <text class="sync-head__title">Progress Sync</text>
-          <text id="sync-progress-target" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
+          <text id="{{subView === 'home' && hasLinkedPeers ? 'sync-progress-target' : ''}}" class="sync-progress-label {{capsuleStage!=='idle'?'is-flight':''}}">{{completedCount}} / {{totalCount}} Done</text>
           <view class="sync-status-row">
             <view id="sync-status-target" class="sync-status-dot {{status === 'offline' || status === 'error' ? 'is-warn' : ''}} {{capsuleDotVisible && capsuleStage!=='idle'?'is-flight':''}}"></view>
             <text class="sync-head__sub">{{statusLabel}}</text>
@@ -235,9 +265,9 @@
           show-scrollbar="{{false}}"
         >
           <view wx:for="{{devices}}" wx:key="deviceId"
-            class="sync-device-row {{rowPositioning?'is-positioning':''}} {{confirmRemovalId===item.deviceId?'is-confirming':''}} {{busy&&confirmRemovalId===item.deviceId?'is-committing':''}} {{removingId===item.deviceId?'is-removing':''}}"
+            class="sync-device-row {{rowPositioning?'is-positioning':''}} {{confirmRemovalId===item.deviceId || actionFeedback.deviceId===item.deviceId ? 'is-confirming' : ''}} {{busy&&confirmRemovalId===item.deviceId?'is-committing':''}} {{removingId===item.deviceId?'is-removing':''}}"
             style="transform:{{rowTransforms[item.deviceId] || 'none'}}">
-            <view class="sync-device-row-line" aria-hidden="{{confirmRemovalId===item.deviceId}}">
+            <view class="sync-device-row-line" aria-hidden="{{confirmRemovalId===item.deviceId || actionFeedback.deviceId===item.deviceId}}">
               <view class="sync-device-row__ico {{item.isCurrent ? 'is-self' : ''}}">
                 <view class="sync-platform-mark sync-platform-mark--{{item.platformMark}} {{item.isCurrent?'':'sync-platform-mark--muted'}}"></view>
               </view>
@@ -249,18 +279,19 @@
                 <text class="sync-device-row__meta">Last seen {{item.lastSeenLabel}}</text>
               </view>
             </view>
-            <view class="sync-removal-confirm" aria-hidden="{{confirmRemovalId!==item.deviceId}}">
+            <view class="sync-removal-confirm" aria-hidden="{{confirmRemovalId!==item.deviceId && actionFeedback.deviceId!==item.deviceId}}">
               <view class="sync-removal-content">
-                <text class="sync-removal-title">{{item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
-                <view class="sync-removal-cancel" bindtap="cancelRemoveDevice" aria-role="button" aria-label="Cancel" aria-disabled="{{busy}}">
+                <text class="sync-removal-title">{{actionFeedback.deviceId===item.deviceId ? actionFeedback.label : item.isCurrent ? 'Disconnect this device?' : 'Remove ' + item.deviceName + '?'}}</text>
+                <view wx:if="{{actionFeedback.deviceId!==item.deviceId}}" class="sync-removal-cancel" bindtap="cancelRemoveDevice" aria-role="button" aria-label="Cancel" aria-disabled="{{busy}}">
                   <text class="sync-removal-cancel__label">CANCEL</text>
                 </view>
               </view>
             </view>
             <view class="sync-device-action" data-id="{{item.deviceId}}" bindtap="onDirectDeviceAction"
               aria-role="button" aria-disabled="{{busy}}"
-              aria-label="{{confirmRemovalId===item.deviceId ? (item.isCurrent ? 'Confirm disconnect' : 'Confirm removal') : (item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName)}}">
-              <view class="sync-trash" aria-hidden="true">
+              aria-label="{{actionFeedback.deviceId===item.deviceId ? actionFeedback.label : confirmRemovalId===item.deviceId ? (item.isCurrent ? 'Confirm disconnect' : 'Confirm removal') : (item.isCurrent ? 'Disconnect this device' : 'Remove ' + item.deviceName)}}">
+              <text wx:if="{{actionFeedback.deviceId===item.deviceId}}" class="sync-device-failure sync-connect-content" aria-live="polite">Retry</text>
+              <view wx:else class="sync-trash" aria-hidden="true">
                 <view class="sync-trash__bucket"></view>
                 <view class="sync-trash__lid"></view>
               </view>

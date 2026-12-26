@@ -46,7 +46,7 @@ import {
   fitRowHeightModel,
 } from '../../core/transcriptAnchor';
 import { SWITCH_SETTLE_MS, decideSettle } from '../../core/switchSettle';
-import { ClockSample, correctSample, extrapolatePosition } from '../../core/timelineEngine';
+import { ClockSample, correctSample, extrapolatePosition, findSegmentIndexAt } from '../../core/timelineEngine';
 import { TrackStateMachine } from '../../core/trackStateMachine';
 import { entitlementService } from '../../services/entitlementService';
 import { playbackSession } from '../../services/playbackSession';
@@ -71,6 +71,7 @@ import {
 import { MockCloudAdapter } from '../../mock/index';
 
 type ViewTab = 'pb' | 'dg' | 'vocab';
+type ScrubEvent = WechatMiniprogram.CustomEvent<{ ratio: number }>;
 
 /** 模块级内存缓存：避免切课/重复进入时重新请求网络，达到 0ms 瞬间切换 */
 const detailMemoryCache = new Map<string, LessonDetail>();
@@ -95,7 +96,15 @@ const PROGRESS_COMMIT_INTERVAL_MS = 3000;
 const SYNTHETIC_END_WINDOW_MS = 3000;
 
 /** 打开播放页的入口意图（§2 行为矩阵：不同入口的默认音轨与位置规则不同）。 */
-export type PlayerEntryIntent = 'library' | 'resume' | 'manual';
+export type PlayerEntryIntent = 'library' | 'resume' | 'manual' | 'share';
+
+function paymentFailureLabel(message = ''): string {
+  if (/not support|unsupported|not available|不支持|不可用/i.test(message)) return '当前环境不支持支付';
+  if (/network|timeout|网络|超时/i.test(message)) return '请检查网络后重试';
+  if (/更新.*微信|微信.*更新|微信.*版本/.test(message)) return '请先更新微信后再支付';
+  if (/余额不足/.test(message)) return '余额不足，请更换支付方式';
+  return '支付失败，请重试';
+}
 
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
@@ -143,6 +152,9 @@ function toInitialMode(raw: string | undefined): EntryMode {
   if (raw === 'manual') {
     return 'manualNav';
   }
+  if (raw === 'share') {
+    return 'share';
+  }
   return 'library';
 }
 
@@ -178,6 +190,7 @@ interface PageData {
   /** 换轨重锚期间临时关掉滚动动画：校正必须「就在这一帧」，不能滑 300ms 被看见。 */
   scrollAnimated: boolean;
   activeSegIdx: number;
+  scrubPreview: {segIdx: number; label: string} | null;
   collapsedBoxIds: number[];
   isPlaying: boolean;
   /** 当前音轨已自然结束并停住（手机端只有 DG，§3.2 / F05）：主按钮显示 ↺。 */
@@ -194,6 +207,7 @@ interface PageData {
   isTrialPaused: boolean;
   showUnlockModal: boolean;
   isUnlocking: boolean;
+  unlockFeedback: string;
   priceYuan: string;
 }
 
@@ -219,10 +233,13 @@ interface PageCustom {
   playRequested?: boolean;
   /** 本轮加载的入口意图（§2 行为矩阵）；仅供诊断与自身判断，不参与位置决策。 */
   loadMode?: EntryMode;
+  /** 分享入口冷开课尚未开始播放时延迟写入 lastOpenedLessonId。 */
+  deferredLastOpenedLessonId?: string;
   detail?: LessonDetail | null;
   segmentsByTrack?: { dg: Segment[]; pb: Segment[] };
   blocksByTrack?: { dg: TranscriptBlockVM[]; pb: TranscriptBlockVM[] };
   durations?: { dg: number; pb: number };
+  /** 只有可折叠的例句和词组练习才有分组 ID，其余行均为 -1。 */
   segBoxIds?: number[];
   clockSample?: ClockSample;
   /**
@@ -250,6 +267,9 @@ interface PageCustom {
   lastTransportMs?: number;
   autoScroll?: boolean;
   scrubbing?: boolean;
+  scrubTimer?: ReturnType<typeof setTimeout>;
+  pendingRatio?: number;
+  scrubRevision?: number;
   programmaticUntil?: number;
   lastPlayerScrollTop?: number;
   lastPlayerScrollTopPb?: number;
@@ -368,9 +388,12 @@ interface PageCustom {
   onToggleLoop(): void;
   onToggleRepeat(): void;
   onCycleSpeed(): void;
-  onScrubStart(): void;
-  onScrubMove(): void;
-  onScrubEnd(event: WechatMiniprogram.CustomEvent<{ ratio: number }>): void;
+  onScrubStart(event: ScrubEvent): void;
+  onScrubMove(event: ScrubEvent): void;
+  showScrubPreview(ratio: number): void;
+  clearScrubPreview(): void;
+  onScrubCancel(): void;
+  onScrubEnd(event: ScrubEvent): void;
   onLineTap(event: WechatMiniprogram.CustomEvent<{ segIdx: number }>): void;
   onToggleBox(event: WechatMiniprogram.CustomEvent<{ boxGroupId: number }>): void;
   onVocabToggle(event: WechatMiniprogram.CustomEvent<{ index: number }>): void;
@@ -382,6 +405,10 @@ interface PageCustom {
   onOpenUnlockModal(): void;
   onCloseUnlockModal(): void;
   onConfirmUnlock(): Promise<void>;
+  unlockTimer?: ReturnType<typeof setTimeout>;
+  unlockSession?: number;
+  unloaded?: boolean;
+  showUnlockFeedback(message: string, session: number): void;
   onShareAppMessage(): WechatMiniprogram.Page.ICustomShareContent;
   onShareTimeline(): WechatMiniprogram.Page.ICustomTimelineContent;
 }
@@ -408,6 +435,7 @@ Page<PageData, PageCustom>({
     isTranscriptReady: false,
     scrollAnimated: true,
     activeSegIdx: 0,
+    scrubPreview: null,
     collapsedBoxIds: [],
     isPlaying: false,
     ended: false,
@@ -423,6 +451,7 @@ Page<PageData, PageCustom>({
     isTrialPaused: false,
     showUnlockModal: false,
     isUnlocking: false,
+    unlockFeedback: '',
     priceYuan: LIFETIME_UNLOCK_PRICE_YUAN,
   },
 
@@ -458,12 +487,13 @@ Page<PageData, PageCustom>({
     // 迁移兼容：旧调用方只带 lessonId，按普通列表入口处理。
     const initialMode = toInitialMode(query.intent);
     // EP-PBC-001 v1.5（方案 B）：继续收听卡主体继承播放态（已暂停保持暂停，正在播放保持播放）
+    // 分享入口（MP-01）：同课活跃则保留原播放态，否则以 00:00 暂停态打开。
     const queryAutoPlay = query.autoPlay;
     if (queryAutoPlay === '0') {
       this.playRequested = false;
     } else if (queryAutoPlay === '1') {
       this.playRequested = true;
-    } else if (initialMode === 'resume') {
+    } else if (initialMode === 'resume' || initialMode === 'share') {
       const isThisLessonActive = playbackSession.isLessonActive(query.lessonId || '1', 'pb');
       this.playRequested = Boolean(isThisLessonActive.isActive && isThisLessonActive.isPlaying);
     } else {
@@ -535,7 +565,8 @@ Page<PageData, PageCustom>({
 
     this.unsubscribeEntitlement = entitlementService.subscribe((isVip) => {
       if (isVip && this.data.isLessonLocked) {
-        this.setData({ isLessonLocked: false, showUnlockModal: false });
+        this.onCloseUnlockModal();
+        this.setData({ isLessonLocked: false });
         if (this.detail) {
           const matcher = buildVocabMatcher(this.detail.vocabulary);
           this.blocksByTrack = {
@@ -565,14 +596,20 @@ Page<PageData, PageCustom>({
     } else if (this.data.isAudioLoading) {
       this.setData({ isPlaying: false });
     }
-    // 回前台时以引擎真实状态校准「播放意图」：后台可能被通知栏/系统暂停过。
+    // 回前台时以引擎真实状态校准「播放意图」与 UI 播放态：后台可能被通知栏/系统暂停过。
     // 首次 onShow 时 detail 尚未就绪（加载进行中），不能据此覆盖 onLoad 的初始意图。
     if (this.detail && !this.progressSuspended && !this.data.isAudioLoading) {
-      this.playRequested = Boolean(this.audio && !this.audio.isPaused());
+      const audioPlaying = Boolean(this.audio && !this.audio.isPaused());
+      this.playRequested = audioPlaying;
+      if (!audioPlaying && this.data.isPlaying) {
+        this.setData({ isPlaying: false });
+        this.stopTick();
+      }
     }
   },
 
   onHide() {
+    this.onScrubCancel();
     playbackHaptic.cancel();
     this.localDiagnostics?.background();
     this.saveLocalDiagnostics();
@@ -587,6 +624,9 @@ Page<PageData, PageCustom>({
   },
 
   onUnload() {
+    this.unloaded = true;
+    this.clearScrubPreview();
+    if (this.unlockTimer !== undefined) clearTimeout(this.unlockTimer);
     playbackHaptic.cancel();
     this.saveLocalDiagnostics();
     this.stopTick();
@@ -695,7 +735,7 @@ Page<PageData, PageCustom>({
       },
       onPlay: () => {
         this.localDiagnostics?.playEvent();
-        this.setData({ isPlaying: true, isAudioLoading: false });
+        this.setData({ isPlaying: true, isAudioLoading: false, playerErrorMsg: '' });
         playbackHaptic.confirm('play');
         this.setKeepScreenOn(true);
         this.refreshTrackUnderline();
@@ -747,14 +787,19 @@ Page<PageData, PageCustom>({
 
   async loadLessonDetail(lessonId: string, mode: EntryMode = 'library'): Promise<void> {
     if (!this.adapter) return;
+    this.clearScrubPreview();
     const token = (this.loadToken ?? 0) + 1;
     this.loadToken = token;
     this.loadMode = mode;
     const previousLessonId = this.currentLessonId;
+    // A retry must load the source again even if the session still knows
+    // the lesson ID of the failed audio adapter.
+    const retrying = Boolean(this.data.playerErrorMsg) && previousLessonId === lessonId;
     this.currentLessonId = lessonId;
 
     // §4.1.1 / §5.2：切课前保存**离开音轨**的有效断点（此时 detail 仍是旧课）。
     if (previousLessonId && previousLessonId !== lessonId) {
+      if (this.data.showUnlockModal) this.onCloseUnlockModal();
       playbackHaptic.cancel();
       this.commitProgress('lessonSwitch');
       this.stopTick();
@@ -769,13 +814,33 @@ Page<PageData, PageCustom>({
     this.progressSuspended = true;
 
     const cachedDetail = detailMemoryCache.get(lessonId);
-    const pbActive = (mode === 'library' || mode === 'resume')
+    const pbActive = (mode === 'library' || mode === 'resume' || mode === 'share')
       ? playbackSession.isLessonActive(lessonId, 'pb')
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
-    const dgActive = (mode === 'library' || mode === 'resume')
+    const dgActive = (mode === 'library' || mode === 'resume' || mode === 'share')
       ? playbackSession.isLessonActive(lessonId, 'dg')
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
-    const isCurrentlyActiveLesson = pbActive.isActive || dgActive.isActive;
+    const isCurrentlyActiveLesson = !retrying && (pbActive.isActive || dgActive.isActive);
+
+    // MP-01：分享入口若命中当前会话已加载的同一课程，不重载、不中断播放。
+    if (mode === 'share' && isCurrentlyActiveLesson && this.detail?.lessonId === lessonId) {
+      this.progressSuspended = false;
+      this.deferredLastOpenedLessonId = undefined;
+      const activePlaying = Boolean(pbActive.isPlaying || dgActive.isPlaying);
+      this.playRequested = activePlaying;
+      this.setData({
+        isTranscriptReady: true,
+        isAudioLoading: false,
+        playerLoading: false,
+        playerErrorMsg: '',
+        ended: false,
+        isPlaying: activePlaying,
+      });
+      if (activePlaying) {
+        this.startTick();
+      }
+      return;
+    }
 
     this.hasUserScrolledTranscript = false;
     this.programmaticUntil = Date.now() + 1500;
@@ -867,10 +932,15 @@ Page<PageData, PageCustom>({
       });
       // §5.2：加载完成后的发声意图随计划落定，之后只服从用户更新的意图。
       this.playRequested = plan.autoPlay;
-      // §2：手动切课 / 自动连播关闭单句循环；音轨循环与连播设置保持不变。
-      if (plan.resetSingleSentenceLoop && this.machine) {
+      // §2 / MP-02：切课（无论手动切课 / 自动连播 / 列表切课）关闭单句循环；整课重复保持不变。
+      const isEpisodeSwitch = Boolean(previousLessonId && previousLessonId !== lessonId);
+      if ((plan.resetSingleSentenceLoop || isEpisodeSwitch) && this.machine) {
         if (this.machine.resetSingleSentenceLoop()) {
-          playbackSession.setLessonInfo({ lessonId, singleSentenceLoop: false });
+          playbackSession.setLessonInfo({
+            lessonId,
+            singleSentenceLoop: false,
+            repeatEpisode: this.machine.isRepeatEpisode(),
+          });
         }
       }
       // 页面已精简：仅响应 Podcast (pb) 音轨与文本台本
@@ -958,18 +1028,19 @@ Page<PageData, PageCustom>({
       // 只有「重新进入同一课」的入口（列表 / 继续收听）才允许复用活跃音频源；
       // 手动导航与自动连播**必须重新装载**，否则 F13（单课库循环回 00:00）会
       // 复用停在末尾的播放头。
-      const canReuseActiveSource = mode === 'library' || mode === 'resume';
+      const canReuseActiveSource = !retrying && (mode === 'library' || mode === 'resume' || mode === 'share');
       const sessionActive = canReuseActiveSource
         ? playbackSession.isLessonActive(lessonId, initialTrack)
         : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
       if (sessionActive.isActive) {
-        // 复用活跃音源（不重新 load，避免断音）：实时播放头与磁盘记录的恢复位置
-        // 可能不一致，交给纯函数对账（§2.2 / E15、E14）。
+        // MP-01：分享链接命中同一活跃课程时保留当前播放头，不强制 seek 回 00:00。
         const liveMs = Math.round(sessionActive.currentTime * 1000);
-        const reconcile = reconcileActivePlayhead({
-          plannedStartMs: plan.startMs,
-          livePositionMs: liveMs,
-        });
+        const reconcile = mode === 'share'
+          ? { action: 'keep' as const, seekToMs: liveMs }
+          : reconcileActivePlayhead({
+            plannedStartMs: plan.startMs,
+            livePositionMs: liveMs,
+          });
         const effectiveMs = reconcile.action === 'seek' ? reconcile.seekToMs : liveMs;
         if (reconcile.action === 'seek') {
           // 就地前跳：规范明确要求「不重新装载音频」（§2.2 例外 / E15）。
@@ -1074,8 +1145,13 @@ Page<PageData, PageCustom>({
         }, 360);
       }
 
-      // §4.1.7：成功打开课程元数据即更新锚点，与是否播放无关。
-      progressJournal.setLastOpenedLesson(lessonId);
+      // §4.1.7：成功打开课程元数据即更新锚点；MP-01 分享入口在未显式播放前延迟写入 lastOpenedLessonId。
+      if (mode === 'share' && !sessionActive.isActive) {
+        this.deferredLastOpenedLessonId = lessonId;
+      } else {
+        this.deferredLastOpenedLessonId = undefined;
+        progressJournal.setLastOpenedLesson(lessonId);
+      }
       // 音频已（重新）载入或已复用后台活跃源，从此可以安全写断点。
       this.progressSuspended = false;
       // §5.2：按用户最新意图落定播放态（加载期间点暂停 → 这里保持暂停）。
@@ -1102,7 +1178,9 @@ Page<PageData, PageCustom>({
       this.progressSuspended = false;
       this.setData({
         playerLoading: false,
+        isAudioLoading: false,
         isTranscriptReady: true,
+        ...(this.detail?.lessonId !== lessonId ? {blocksPb: []} : {}),
         playerErrorMsg: err instanceof Error ? err.message : 'Failed to load lesson',
       });
     }
@@ -1191,10 +1269,12 @@ Page<PageData, PageCustom>({
         this.setData({ activeSegIdx: changed.segIdx });
       }
 
-      if (this.autoScroll && this.data.activeTab !== 'vocab') {
-        this.scrollToSegment(changed.segIdx);
+      if (!this.scrubbing) {
+        this.expandBoxForSegment(changed.segIdx);
+        if (this.autoScroll && this.data.activeTab !== 'vocab') {
+          this.scrollToSegment(changed.segIdx);
+        }
       }
-      this.expandBoxForSegment(changed.segIdx);
     }
 
     if (this.machine) {
@@ -1499,7 +1579,7 @@ Page<PageData, PageCustom>({
     const segs = this.segmentsByTrack ? this.segmentsByTrack[track] : [];
     const map = new Array<number>(segs.length).fill(-1);
     for (const b of blocks) {
-      if (b.kind === 'box') {
+      if (b.kind === 'box' && b.stageKind !== 'dialogue') {
         for (const l of b.lines) {
           map[l.segIdx] = b.boxGroupId;
         }
@@ -1584,8 +1664,11 @@ Page<PageData, PageCustom>({
       return;
     }
 
+    // A newer drag location, release or cancellation supersedes this
+    // asynchronous measurement, even when it returns in a later frame.
+    const revision = this.scrubRevision;
     comp.measureRow(segIdx, (rowRect) => {
-      if (!rowRect) {
+      if (revision !== this.scrubRevision || !rowRect) {
         opts.onResult?.(false);
         return;
       }
@@ -1612,7 +1695,7 @@ Page<PageData, PageCustom>({
             const viewport = res && (res[0] as { top: number; height: number } | null);
             const content = res && (res[1] as { top: number; height: number } | null);
             const offset = res && (res[2] as { scrollTop?: number; scrollHeight?: number } | null);
-            if (!viewport || !content || !(viewport.height > 0)) {
+            if (revision !== this.scrubRevision || !viewport || !content || !(viewport.height > 0)) {
               opts.onResult?.(false);
               return;
             }
@@ -1811,7 +1894,10 @@ Page<PageData, PageCustom>({
     this.programmaticUntil = Date.now() + 1500;
     this.hideLocateBar();
     const segIdx = this.tracker ? this.tracker.current().segIdx : 0;
-    this.scrollToSegment(segIdx);
+    if (segIdx >= 0) {
+      this.expandBoxForSegment(segIdx);
+      this.scrollToSegment(segIdx);
+    }
   },
 
   applyMetadata(): void {
@@ -1921,6 +2007,10 @@ Page<PageData, PageCustom>({
     }
     // §5.2：先记录**用户意图**，再交给引擎；加载完成时以意图为准。
     this.playRequested = true;
+    if (this.deferredLastOpenedLessonId && this.detail?.lessonId === this.deferredLastOpenedLessonId) {
+      progressJournal.setLastOpenedLesson(this.deferredLastOpenedLessonId);
+      this.deferredLastOpenedLessonId = undefined;
+    }
     if (!this.audio || !this.detail) return;
     if (this.machine) {
       this.audio.setPlaybackRate(this.machine.getRate());
@@ -2005,7 +2095,11 @@ Page<PageData, PageCustom>({
     this.autoScroll = true;
     this.hideLocateBar();
     this.updateTransport(target, dur);
-    this.scrollToSegment(this.tracker ? this.tracker.current().segIdx : 0);
+    const targetIndex = this.tracker?.current().segIdx ?? -1;
+    if (!this.scrubbing && targetIndex >= 0) {
+      this.expandBoxForSegment(targetIndex);
+      this.scrollToSegment(targetIndex);
+    }
 
     // 用户把播放头放到了新位置：锚点跟随，后续周期提交以它为参照。
     if (this.detail) {
@@ -2123,6 +2217,8 @@ Page<PageData, PageCustom>({
       collapsedBoxIds: [],
       durationLabel: formatTime(this.durations ? this.durations[track] : 0),
       isAudioLoading: true,
+      singleSentenceLoop: this.machine.isSingleSentenceLoop(),
+      repeatEpisode: this.machine.isRepeatEpisode(),
       // 换轨离开「已结束」态（DG 播完 → 切到 PB 不应再显示 ↺）。
       ended: false,
       // 校正必须发生在这一帧，不能被 300ms 滚动动画暴露出来。
@@ -2177,6 +2273,8 @@ Page<PageData, PageCustom>({
     playbackSession.setLessonInfo({
       lessonId: this.detail.lessonId,
       track,
+      singleSentenceLoop: this.machine.isSingleSentenceLoop(),
+      repeatEpisode: this.machine.isRepeatEpisode(),
       durationSec: this.durations && this.durations[track] > 0 ? this.durations[track] : undefined,
     });
     this.audio.seek(targetSec);
@@ -2305,6 +2403,10 @@ Page<PageData, PageCustom>({
       this.scrollToTrialLockCard();
       return;
     }
+    if (this.data.playerErrorMsg && this.currentLessonId) {
+      void this.loadLessonDetail(this.currentLessonId, this.loadMode);
+      return;
+    }
     if (!this.data.ended && this.audio && this.detail) {
       playbackHaptic.expect(this.data.isPlaying ? 'pause' : 'play');
     }
@@ -2335,16 +2437,26 @@ Page<PageData, PageCustom>({
   onToggleLoop(): void {
     if (this.machine) {
       const loop = this.machine.toggleSingleSentenceLoop();
-      this.setData({ singleSentenceLoop: loop });
-      playbackSession.setLessonInfo({ lessonId: this.currentLessonId || '', singleSentenceLoop: loop });
+      const rep = this.machine.isRepeatEpisode();
+      this.setData({ singleSentenceLoop: loop, repeatEpisode: rep });
+      playbackSession.setLessonInfo({
+        lessonId: this.currentLessonId || '',
+        singleSentenceLoop: loop,
+        repeatEpisode: rep,
+      });
     }
   },
 
   onToggleRepeat(): void {
     if (this.machine) {
       const rep = this.machine.toggleRepeatEpisode();
-      this.setData({ repeatEpisode: rep });
-      playbackSession.setLessonInfo({ lessonId: this.currentLessonId || '', repeatEpisode: rep });
+      const loop = this.machine.isSingleSentenceLoop();
+      this.setData({ singleSentenceLoop: loop, repeatEpisode: rep });
+      playbackSession.setLessonInfo({
+        lessonId: this.currentLessonId || '',
+        singleSentenceLoop: loop,
+        repeatEpisode: rep,
+      });
     }
   },
 
@@ -2352,18 +2464,67 @@ Page<PageData, PageCustom>({
     // 精简交互：已取消倍速播放，恒定保持 1.0x 默认倍速
   },
 
-  onScrubStart(): void {
+  onScrubStart(event: ScrubEvent): void {
+    if (this.progressSuspended || !this.audio || this.data.playerErrorMsg || !(this.currentDurationSec() > 0)) return;
     this.scrubbing = true;
+    this.hasUserScrolledTranscript = false;
+    this.hideLocateBar();
+    this.showScrubPreview(event.detail.ratio);
   },
 
-  onScrubMove(): void {
-    // 进度条内部处理
+  onScrubMove(event: ScrubEvent): void {
+    if (!this.scrubbing || !Number.isFinite(event.detail.ratio)) return;
+    this.pendingRatio = event.detail.ratio;
+    // Only the newest sample matters. Keep the final move even if the
+    // finger then stays still. The thumb itself is painted directly by WXS.
+    if (this.scrubTimer !== undefined) return;
+    this.scrubTimer = setTimeout(() => {
+      this.scrubTimer = undefined;
+      if (this.scrubbing && this.pendingRatio !== undefined) this.showScrubPreview(this.pendingRatio);
+    }, 32);
   },
 
-  onScrubEnd(event: WechatMiniprogram.CustomEvent<{ ratio: number }>): void {
+  showScrubPreview(ratio: number): void {
+    if (!Number.isFinite(ratio)) return;
+    const target = Math.min(1, Math.max(0, ratio)) * this.currentDurationSec();
+    const label = formatTime(target);
+    const index = findSegmentIndexAt(this.currentSegments(), target);
+    const segIdx = this.data.isLessonLocked ? Math.min(index, this.maxAllowedSegIdx ?? -1) : index;
+    const previous = this.data.scrubPreview;
+    if (previous?.segIdx === segIdx && previous.label === label) return;
+    this.setData({scrubPreview: {segIdx, label}});
+    // The real cursor drives loop boundaries and remains independent from
+    // this display-only preview. A time change within one row needs no scroll.
+    if (segIdx < 0 || previous?.segIdx === segIdx) return;
+    this.scrubRevision = (this.scrubRevision ?? 0) + 1;
+    this.expandBoxForSegment(segIdx);
+    this.scrollToSegment(segIdx, {animated: true});
+  },
+
+  clearScrubPreview(): void {
     this.scrubbing = false;
-    const ratio = event.detail && Number.isFinite(event.detail.ratio) ? event.detail.ratio : 0;
-    const targetSec = ratio * this.currentDurationSec();
+    this.scrubRevision = (this.scrubRevision ?? 0) + 1;
+    if (this.scrubTimer !== undefined) clearTimeout(this.scrubTimer);
+    this.scrubTimer = undefined;
+    this.pendingRatio = undefined;
+    if (this.data.scrubPreview) this.setData({scrubPreview: null});
+  },
+
+  onScrubCancel(): void {
+    if (!this.scrubbing) return;
+    this.clearScrubPreview();
+    this.updateTransport(this.effectivePositionSec(), this.currentDurationSec());
+    this.returnToActive();
+  },
+
+  onScrubEnd(event: ScrubEvent): void {
+    if (!this.scrubbing) return;
+    const ratio = event.detail.ratio;
+    if (!Number.isFinite(ratio)) return this.onScrubCancel();
+    this.clearScrubPreview();
+    // A user seek supersedes the temporary anchor used when opening a lesson.
+    this.settleUntilMs = 0;
+    const targetSec = Math.min(1, Math.max(0, ratio)) * this.currentDurationSec();
     if (this.data.isLessonLocked && Number.isFinite(this.maxAllowedSegIdx) && (this.maxAllowedSegIdx as number) >= 0) {
       const segs = this.currentSegments();
       const limitSeg = segs && segs[this.maxAllowedSegIdx as number];
@@ -2397,13 +2558,33 @@ Page<PageData, PageCustom>({
   },
 
   onCloseUnlockModal(): void {
-    this.setData({ showUnlockModal: false });
+    this.unlockSession = (this.unlockSession ?? 0) + 1;
+    if (this.unlockTimer !== undefined) clearTimeout(this.unlockTimer);
+    this.unlockTimer = undefined;
+    this.setData({ showUnlockModal: false, unlockFeedback: '' });
+  },
+
+  showUnlockFeedback(message: string, session: number): void {
+    if (this.unloaded) return;
+    if (session !== (this.unlockSession ?? 0) || !this.data.showUnlockModal) {
+      wx.showToast({title: message, icon: 'none', duration: 2400, mask: false});
+      return;
+    }
+    if (this.unlockTimer !== undefined) clearTimeout(this.unlockTimer);
+    this.setData({unlockFeedback: message});
+    this.unlockTimer = setTimeout(() => {
+      this.unlockTimer = undefined;
+      this.setData({unlockFeedback: ''});
+    }, 2400);
   },
 
   async onConfirmUnlock(): Promise<void> {
+    if (!this.data.showUnlockModal || this.data.isUnlocking || this.data.unlockFeedback) return;
+    const session = this.unlockSession ?? 0;
     this.setData({ isUnlocking: true });
     try {
       const res = await entitlementService.requestUnlockPayment();
+      if (this.unloaded) return;
       if (res.success) {
         wx.showToast({ title: '解锁成功', icon: 'success' });
         this.setData({ showUnlockModal: false, isLessonLocked: false, isTrialPaused: false });
@@ -2418,22 +2599,19 @@ Page<PageData, PageCustom>({
             blocksPb: this.blocksByTrack.pb,
           });
         }
-      } else {
-        if (res.errMsg && !res.errMsg.includes('cancel')) {
-          wx.showToast({ title: res.errMsg || '支付失败', icon: 'none' });
-        }
+      } else if (!/cancel|取消/i.test(res.errMsg || '')) {
+        this.showUnlockFeedback(res.updateRequired ? '请先更新微信后再支付' : paymentFailureLabel(res.errMsg), session);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      wx.showToast({ title: msg || '支付异常', icon: 'none' });
+    } catch (err) {
+      this.showUnlockFeedback(paymentFailureLabel(err instanceof Error ? err.message : ''), session);
     } finally {
-      this.setData({ isUnlocking: false });
+      if (!this.unloaded) this.setData({ isUnlocking: false });
     }
   },
 
   onToggleBox(event: WechatMiniprogram.CustomEvent<{ boxGroupId: number }>): void {
     const gid = event.detail && event.detail.boxGroupId;
-    if (typeof gid !== 'number') return;
+    if (typeof gid !== 'number' || gid < 0 || !this.segBoxIds?.includes(gid)) return;
     const current = this.data.collapsedBoxIds.slice();
     const idx = current.indexOf(gid);
     if (idx >= 0) {

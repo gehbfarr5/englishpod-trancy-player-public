@@ -117,3 +117,93 @@ describe('HighlightCursorTracker · setData 预算（句级）', () => {
     assert.deepEqual(Object.keys(tracker.toPayload()), ['activeSegIdx']);
   });
 });
+
+// Wire the actual WXS callbacks through the control dock and Page methods.
+// The audio adapter and journal are deliberately isolated from WeChat/storage.
+test('scrub preview follows the latest finger location without moving the playback cursor', async (t) => {
+  const env = globalThis as any;
+  const original = {wx: env.wx, Page: env.Page, Component: env.Component};
+  let player: any, dock: any;
+  env.wx = {getStorageSync: () => undefined};
+  env.Page = (d: unknown) => { player = d; };
+  env.Component = (d: unknown) => { dock = d; };
+  t.after(() => Object.assign(env, original));
+  await import('../pages/player/index');
+  require('../components/control-dock/index');
+  const wxs = require('../components/control-dock/progress.wxs');
+  const {progressJournal} = await import('../services/progressJournal');
+  const seeks: number[] = [], commits: number[] = [], rows: number[] = [];
+  t.mock.method(progressJournal, 'setPlayheadAnchor', () => {});
+  t.mock.method(progressJournal, 'commit', (entry: {positionMs: number}) => commits.push(entry.positionMs));
+
+  function setData(this: any, patch: object) { Object.assign(this.data, patch); }
+  const segments = buildSegments(10, 10);
+  const tracker = new HighlightCursorTracker(segments);
+  tracker.update(2);
+  const page: any = {
+    ...player, data: {...player.data, collapsedBoxIds: [4]}, setData,
+    audio: {seek: (s: number) => seeks.push(s), isPaused: () => true, getPositionSec: () => 2},
+    currentLessonId: '0001', detail: {lessonId: '0001'}, segmentsByTrack: {pb: segments},
+    durations: {pb: 100}, tracker, segBoxIds: [-1,-1,-1,-1,-1,-1,4],
+    scrollToSegment(seg: number) { rows.push(seg); },
+  };
+  const {methods, data} = dock;
+  const owner: any = {
+    ...methods, setData, data: {...data},
+    callMethod(name: string, detail: object) { this[name](detail); },
+    triggerEvent(name: string, detail: object) {
+      page['on' + name[0].toUpperCase() + name.slice(1)]({detail});
+    },
+    selectComponent() { return {setStyle() {}}; },
+  };
+  const touch = (x: number) => ({
+    currentTarget: {dataset: {left: 20, width: 100}},
+    changedTouches: [{clientX: 20 + x}],
+  });
+  wxs.touchstart(touch(15), owner);
+  wxs.touchmove(touch(33), owner);
+  wxs.touchmove(touch(66), owner);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(page.data.scrubPreview, {label: '1:06', segIdx: 6});
+  assert.deepEqual(page.data.collapsedBoxIds, []);
+  assert.equal(tracker.current().segIdx, 0);
+  assert.deepEqual(rows, [1,6]);
+  assert.deepEqual(seeks, []);
+  assert.deepEqual(commits, []);
+
+  page.clockSample = {positionSec: 29, atMs: Date.now()};
+  page.tick(true);
+  assert.equal(tracker.current().segIdx, 2);
+  assert.equal(page.data.scrubPreview.segIdx, 6);
+  assert.deepEqual(rows, [1,6]);
+  page.armSettle(98);
+  wxs.touchmove(touch(45), owner);
+  wxs.touchend(touch(80), owner);
+  wxs.touchend(touch(90), owner);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(page.data.scrubPreview, null);
+  assert.equal(page.data.isPlaying, false);
+  assert.equal(page.data.activeSegIdx, 8);
+  assert.equal(page.data.positionLabel, '1:20');
+  assert.equal(page.effectivePositionSec(), 80);
+  assert.deepEqual(seeks, [80]);
+  assert.deepEqual(commits, [80000]);
+  assert.deepEqual(rows, [1,6,8]);
+
+  page.data.isLessonLocked = true;
+  page.maxAllowedSegIdx = 5;
+  wxs.touchstart(touch(98), owner);
+  assert.equal(page.data.scrubPreview.segIdx, 5);
+  wxs.touchmove(touch(10), owner);
+  wxs.touchcancel(touch(0), owner);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(page.data.scrubPreview, null);
+  assert.equal(page.data.positionLabel, '1:20');
+  assert.deepEqual(seeks, [80]);
+  assert.deepEqual(commits, [80000]);
+
+  page.segmentsByTrack.pb = [];
+  wxs.touchstart(touch(50), owner);
+  assert.deepEqual(page.data.scrubPreview, {label: '0:50', segIdx: -1});
+  wxs.touchcancel(touch(0), owner);
+});

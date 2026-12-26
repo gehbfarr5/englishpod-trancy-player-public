@@ -66,12 +66,26 @@ export interface ThemeColors {
   textPassed: string;
   /** 未读/极淡文本。 */
   textUpcoming: string;
-  /** 强调色（Signal Green / Warm Terracotta）。 */
+  /** 强调色（Signal Green / Warm Terracotta — 装饰性描边/大面积填充）。 */
   accent: string;
+  /** 强调色文字/小标签（WCAG AA >= 4.5:1）。 */
+  accentText: string;
+  /** 主按钮 CTA 背景（配白/深色前景 >= 4.5:1）。 */
+  accentCtaBg: string;
   /** 强调色上的前景色。 */
   accentFg: string;
   /** 强调色柔和底（accent 约 15%）。 */
   accentSoft: string;
+  /** 警告色（离线/异常状态指示）。 */
+  warn: string;
+  /** 错误色（断开/失败/校验异常）。 */
+  error: string;
+  /** 弹层遮罩背景。 */
+  scrim: string;
+  /** 剪贴板胶囊按钮底色。 */
+  clipboardBg: string;
+  /** 剪贴板胶囊按钮图标前景色。 */
+  clipboardFg: string;
   /** 词汇高亮·未播放。 */
   vocabHlUnplayed: string;
   /** 词汇高亮·已播放。 */
@@ -106,11 +120,18 @@ export const DARK_COLORS: ThemeColors = {
   metroOutline: 'rgba(255,255,255,0.149)',
   metroBtnBg: 'rgba(255,255,255,0.031)',
   textPrimary: '#FFFFFF',
-  textPassed: 'rgba(255,255,255,0.451)',
-  textUpcoming: 'rgba(255,255,255,0.220)',
+  textPassed: 'rgba(255,255,255,0.68)',
+  textUpcoming: 'rgba(255,255,255,0.54)',
   accent: '#1ED760',
+  accentText: '#1ED760',
+  accentCtaBg: '#1ED760',
   accentFg: '#060608',
   accentSoft: 'rgba(30,215,96,0.161)',
+  warn: '#F5B73B',
+  error: '#FF6B6B',
+  scrim: 'rgba(0,0,0,0.52)',
+  clipboardBg: '#2B2C36',
+  clipboardFg: '#50EF87',
   vocabHlUnplayed: 'rgba(30,215,96,0.502)',
   vocabHlPassed: 'rgba(30,215,96,0.749)',
   vocabHlActive: '#1ED760',
@@ -139,11 +160,18 @@ export const PAPER_COLORS: ThemeColors = {
   metroOutline: 'rgba(20,20,19,0.161)',
   metroBtnBg: 'rgba(20,20,19,0.031)',
   textPrimary: '#141413',
-  textPassed: 'rgba(20,20,19,0.478)',
-  textUpcoming: 'rgba(20,20,19,0.239)',
+  textPassed: 'rgba(20,20,19,0.65)',
+  textUpcoming: 'rgba(20,20,19,0.54)',
   accent: '#CC785C',
+  accentText: '#9E4E34',
+  accentCtaBg: '#9E4E34',
   accentFg: '#FFFFFF',
   accentSoft: 'rgba(204,120,92,0.149)',
+  warn: '#B45309',
+  error: '#B42318',
+  scrim: 'rgba(0,0,0,0.52)',
+  clipboardBg: '#EFE8DE',
+  clipboardFg: '#92371C',
   vocabHlUnplayed: 'rgba(204,120,92,0.549)',
   vocabHlPassed: 'rgba(204,120,92,0.800)',
   vocabHlActive: '#CC785C',
@@ -260,7 +288,10 @@ export const LAYOUT = {
 export const MOTION = {
   /** 轻触按下（100ms）。 */
   durMicro: 100,
-  /** 快速（160ms，如 Toast 关闭）。 */
+  /**
+   * 快速（160ms，如 Toast 关闭）。
+   * @deprecated Use `MOTION` from `core/motionTokens.ts` instead.
+   */
   durQuick: 160,
   /** 基准（250ms，滑动 pill / 手风琴 / 标签切换）。 */
   durFast: 250,
@@ -338,8 +369,15 @@ export const CSS_VAR: Record<keyof ThemeColors, string> = {
   textPassed: '--ep-text-passed',
   textUpcoming: '--ep-text-upcoming',
   accent: '--ep-accent',
+  accentText: '--ep-accent-text',
+  accentCtaBg: '--ep-accent-cta-bg',
   accentFg: '--ep-accent-fg',
   accentSoft: '--ep-accent-soft',
+  warn: '--ep-warn',
+  error: '--ep-error',
+  scrim: '--ep-scrim',
+  clipboardBg: '--ep-clipboard-bg',
+  clipboardFg: '--ep-clipboard-fg',
   vocabHlUnplayed: '--ep-vocab-hl-unplayed',
   vocabHlPassed: '--ep-vocab-hl-passed',
   vocabHlActive: '--ep-vocab-hl-active',

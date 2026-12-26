@@ -87,7 +87,7 @@
         <transcript
           id="transcript-pb"
           blocks="{{blocksPb}}"
-          active-seg-idx="{{activeSegIdx}}"
+          active-seg-idx="{{scrubPreview ? scrubPreview.segIdx : activeSegIdx}}"
           collapsed-box-ids="{{collapsedBoxIds}}"
           bind:lineTap="onLineTap"
           bind:toggleBox="onToggleBox"
@@ -124,10 +124,11 @@
 
   <!-- 控制坞 -->
   <control-dock
-    position-label="{{positionLabel}}"
+    position-label="{{scrubPreview ? scrubPreview.label : positionLabel}}"
     duration-label="{{durationLabel}}"
     progress-pct="{{playerProgressPct}}"
     is-playing="{{isPlaying}}"
+    playback-error="{{playerErrorMsg}}"
     is-loading="{{!isTrialPaused && (isAudioLoading || playerLoading)}}"
     is-unlock="{{isTrialPaused}}"
     ended="{{ended}}"
@@ -145,17 +146,14 @@
     bind:scrubStart="onScrubStart"
     bind:scrubMove="onScrubMove"
     bind:scrubEnd="onScrubEnd"
+    bind:scrubCancel="onScrubCancel"
   />
-
-  <!-- 错误覆盖提示 -->
-  <view wx:if="{{playerErrorMsg}}" class="pl__overlay">
-    <text class="pl__overlay-text">{{playerErrorMsg}}</text>
-  </view>
 
   <!-- 课程解锁收银台底弹窗 -->
   <unlock-modal
     visible="{{showUnlockModal}}"
     loading="{{isUnlocking}}"
+    feedback="{{unlockFeedback}}"
     price-yuan="{{priceYuan}}"
     bind:close="onCloseUnlockModal"
     bind:unlock="onConfirmUnlock"

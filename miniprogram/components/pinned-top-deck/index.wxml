@@ -9,17 +9,21 @@
       <text class="deck__brand-sub">{{subtitle}}</text>
     </view>
     <view
-      class="deck__completion {{syncEnabled && syncStatus !== 'unlinked' ? 'is-linked' : ''}}"
+      class="deck__completion-target"
       style="opacity:{{morphHidden?0:1}}"
       hover-class="{{syncEnabled ? 'deck__completion--hover' : 'none'}}"
       hover-stay-time="120"
       bindtap="onCompletionTap"
     >
-      <view
-        wx:if="{{syncEnabled && syncStatus !== 'unlinked'}}"
-        class="deck__sync-dot deck__sync-dot--{{syncStatus}}"
-      ></view>
-      <text class="deck__completion-text">{{completionText}}</text>
+      <view class="deck__completion">
+        <view class="deck__completion-layout">
+          <text class="deck__completion-reserve" aria-hidden="true">{{completionReserve}}</text>
+          <view class="deck__completion-group">
+            <view class="deck__sync-dot deck__sync-dot--{{syncStatus}} {{leadingOne?'deck__sync-dot--one':''}}"></view>
+            <text class="deck__completion-text">{{completionText}}</text>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 

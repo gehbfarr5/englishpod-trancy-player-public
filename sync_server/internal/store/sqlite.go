@@ -29,9 +29,11 @@ const (
 	ticketRetentionMs   int64 = 24 * 60 * 60 * 1000
 	orphanRetentionMs   int64 = 7 * 24 * 60 * 60 * 1000
 	staleGroupAgeMs     int64 = 180 * 24 * 60 * 60 * 1000
-	authCacheTTLMs      int64 = 5 * 60 * 1000
-	defaultPullLimit          = 335
-	maxPullLimit              = 500
+	authCacheTTLMs                int64 = 5 * 60 * 1000
+	defaultMaxAuthCacheEntries          = 10000
+	defaultMaxGroupMetaCacheEntries     = 10000
+	defaultPullLimit                    = 335
+	maxPullLimit                        = 500
 )
 
 type cachedAuthEntry struct {
@@ -40,9 +42,10 @@ type cachedAuthEntry struct {
 }
 
 type cachedGroupMeta struct {
-	serverSeq  int64
-	devicesRev int64
-	lastOpened *LastOpenedOutput
+	serverSeq    int64
+	devicesRev   int64
+	lastOpened   *LastOpenedOutput
+	lastAccessMs int64
 }
 
 // Store wraps SQLite WAL access with read/write pool separation, in-memory caches,
@@ -52,6 +55,9 @@ type Store struct {
 	readDB  *sql.DB // read-only WAL connection pool (or same as db for :memory:)
 	writeMu sync.Mutex
 	now     func() time.Time
+
+	authCacheMax      int
+	groupMetaCacheMax int
 
 	authMu    sync.RWMutex
 	authCache map[string]cachedAuthEntry // tokenHash -> cached device
@@ -128,6 +134,10 @@ func Open(dbPath string, now func() time.Time) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
+	if err := ensureDevicesRevColumn(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate devices_rev column: %w", err)
+	}
 
 	readDB := db
 	if dbPath != ":memory:" {
@@ -155,13 +165,50 @@ func Open(dbPath string, now func() time.Time) (*Store, error) {
 	}
 
 	return &Store{
-		db:              db,
-		readDB:          readDB,
-		now:             now,
-		authCache:       make(map[string]cachedAuthEntry),
-		lastSeenPending: make(map[string]int64),
-		groupMetaCache:  make(map[string]cachedGroupMeta),
+		db:                db,
+		readDB:            readDB,
+		now:               now,
+		authCacheMax:      defaultMaxAuthCacheEntries,
+		groupMetaCacheMax: defaultMaxGroupMetaCacheEntries,
+		authCache:         make(map[string]cachedAuthEntry),
+		lastSeenPending:   make(map[string]int64),
+		groupMetaCache:    make(map[string]cachedGroupMeta),
 	}, nil
+}
+
+func ensureDevicesRevColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(sync_groups)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	hasCol := false
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == "devices_rev" {
+			hasCol = true
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if hasCol {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE sync_groups ADD COLUMN devices_rev INTEGER NOT NULL DEFAULT 1`)
+	return err
 }
 
 // Close flushes pending last_seen updates and closes the underlying SQLite pools.
@@ -296,51 +343,111 @@ func (s *Store) clearCaches() {
 	s.groupMu.Unlock()
 }
 
+func (s *Store) evictExpiredAuthCacheLocked(nowMs int64) {
+	for k, entry := range s.authCache {
+		if nowMs >= entry.expiresAt {
+			delete(s.authCache, k)
+		}
+	}
+}
+
+func (s *Store) putAuthCache(tokenHash string, dev AuthenticatedDevice, nowMs int64) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if _, exists := s.authCache[tokenHash]; !exists && s.authCacheMax > 0 && len(s.authCache) >= s.authCacheMax {
+		s.evictExpiredAuthCacheLocked(nowMs)
+		if len(s.authCache) >= s.authCacheMax {
+			target := s.authCacheMax - s.authCacheMax/10 - 1
+			if target < 0 {
+				target = 0
+			}
+			for k := range s.authCache {
+				if len(s.authCache) <= target {
+					break
+				}
+				delete(s.authCache, k)
+			}
+		}
+	}
+	s.authCache[tokenHash] = cachedAuthEntry{
+		dev:       dev,
+		expiresAt: nowMs + authCacheTTLMs,
+	}
+}
+
 func (s *Store) getGroupMeta(groupID string) (cachedGroupMeta, bool) {
+	nowMs := s.now().UnixMilli()
 	s.groupMu.RLock()
 	meta, ok := s.groupMetaCache[groupID]
 	s.groupMu.RUnlock()
-	if ok && meta.lastOpened != nil {
+	if !ok {
+		return meta, false
+	}
+	if meta.lastAccessMs < nowMs {
+		s.groupMu.Lock()
+		if cur, exists := s.groupMetaCache[groupID]; exists {
+			cur.lastAccessMs = nowMs
+			s.groupMetaCache[groupID] = cur
+		}
+		s.groupMu.Unlock()
+	}
+	if meta.lastOpened != nil {
 		cp := *meta.lastOpened
 		meta.lastOpened = &cp
 	}
-	return meta, ok
+	return meta, true
 }
 
-func (s *Store) setGroupMeta(groupID string, serverSeq int64, lo *LastOpenedOutput, bumpDevicesRev bool) int64 {
+func (s *Store) setGroupMeta(groupID string, serverSeq, devicesRev int64, lo *LastOpenedOutput) {
+	if devicesRev <= 0 {
+		devicesRev = 1
+	}
+	nowMs := s.now().UnixMilli()
 	s.groupMu.Lock()
 	defer s.groupMu.Unlock()
-	cur := s.groupMetaCache[groupID]
-	if cur.devicesRev == 0 {
-		cur.devicesRev = 1
+	if _, exists := s.groupMetaCache[groupID]; !exists && s.groupMetaCacheMax > 0 && len(s.groupMetaCache) >= s.groupMetaCacheMax {
+		// Evict oldest ~10% of cached groups to bound memory with amortized O(1) cost.
+		evictCount := s.groupMetaCacheMax/10 + 1
+		if evictCount > len(s.groupMetaCache) {
+			evictCount = len(s.groupMetaCache)
+		}
+		for i := 0; i < evictCount; i++ {
+			var oldestKey string
+			var oldestTS int64
+			first := true
+			for k, v := range s.groupMetaCache {
+				if first || v.lastAccessMs < oldestTS {
+					oldestKey = k
+					oldestTS = v.lastAccessMs
+					first = false
+				}
+			}
+			if first {
+				break
+			}
+			delete(s.groupMetaCache, oldestKey)
+		}
 	}
-	if bumpDevicesRev {
-		cur.devicesRev++
+	cur := cachedGroupMeta{
+		serverSeq:    serverSeq,
+		devicesRev:   devicesRev,
+		lastAccessMs: nowMs,
 	}
-	cur.serverSeq = serverSeq
 	if lo != nil {
 		cp := *lo
 		cur.lastOpened = &cp
-	} else {
-		cur.lastOpened = nil
 	}
 	s.groupMetaCache[groupID] = cur
-	return cur.devicesRev
 }
 
-func (s *Store) bumpGroupDevicesRev(groupID string) int64 {
+func (s *Store) updateCachedDevicesRev(groupID string, devicesRev int64) {
 	s.groupMu.Lock()
-	defer s.groupMu.Unlock()
-	cur, ok := s.groupMetaCache[groupID]
-	if !ok {
-		return 2
+	if cur, ok := s.groupMetaCache[groupID]; ok {
+		cur.devicesRev = devicesRev
+		cur.lastAccessMs = s.now().UnixMilli()
+		s.groupMetaCache[groupID] = cur
 	}
-	if cur.devicesRev == 0 {
-		cur.devicesRev = 1
-	}
-	cur.devicesRev++
-	s.groupMetaCache[groupID] = cur
-	return cur.devicesRev
+	s.groupMu.Unlock()
 }
 
 func (s *Store) deleteGroupMeta(groupID string) {
@@ -613,11 +720,11 @@ func (s *Store) ClaimPairingTicket(
 		); err != nil {
 			return nil, err
 		}
-		var serverSeq int64
+		var serverSeq, devicesRev int64
 		if err := tx.QueryRowContext(ctx, `
-			SELECT server_seq FROM sync_groups WHERE group_id = ?`,
+			SELECT server_seq, devices_rev FROM sync_groups WHERE group_id = ?`,
 			ticketGroupID,
-		).Scan(&serverSeq); err != nil {
+		).Scan(&serverSeq, &devicesRev); err != nil {
 			return nil, err
 		}
 		devices, err := queryActiveDevicesTx(ctx, tx, ticketGroupID, caller.DeviceID)
@@ -626,7 +733,7 @@ func (s *Store) ClaimPairingTicket(
 		}
 		result := &ClaimPairResult{
 			GroupID: ticketGroupID, DeviceID: caller.DeviceID, ServerSeq: serverSeq,
-			Devices: devices, AlreadyInGroup: true,
+			DevicesRev: devicesRev, Devices: devices, AlreadyInGroup: true,
 		}
 		if err := savePairAttempt(ctx,tx,attempt,nowMs,caller.DeviceID,ticketGroupID,result); err != nil { return nil,err }
 		if err := tx.Commit(); err != nil { return nil,err }
@@ -765,7 +872,9 @@ func (s *Store) ClaimPairingTicket(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sync_groups
-			SET orphaned_at_ms = COALESCE(orphaned_at_ms, ?), updated_at_ms = ?
+			SET orphaned_at_ms = COALESCE(orphaned_at_ms, ?),
+			    devices_rev = devices_rev + 1,
+			    updated_at_ms = ?
 			WHERE group_id = ?`,
 			nowMs, nowMs, callerGroupID,
 		); err != nil {
@@ -791,6 +900,7 @@ func (s *Store) ClaimPairingTicket(
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sync_groups
 			SET server_seq = ?,
+			    devices_rev = devices_rev + 1,
 			    last_opened_lesson_id = ?,
 			    last_opened_at_ms = ?,
 			    last_opened_by = ?,
@@ -800,6 +910,11 @@ func (s *Store) ClaimPairingTicket(
 			WHERE group_id = ?`,
 			newSeq, winLO, winLOAt, winLOBy, winLOSeq, nowMs, ticketGroupID,
 		); err != nil {
+			return nil, err
+		}
+
+		var mergedDevicesRev int64
+		if err := tx.QueryRowContext(ctx, `SELECT devices_rev FROM sync_groups WHERE group_id = ?`, ticketGroupID).Scan(&mergedDevicesRev); err != nil {
 			return nil, err
 		}
 
@@ -817,9 +932,13 @@ func (s *Store) ClaimPairingTicket(
 			return nil, err
 		}
 
-		result := &ClaimPairResult{GroupID:ticketGroupID,DeviceID:caller.DeviceID,ServerSeq:newSeq,Devices:devices,Merged:true}
-		if err := savePairAttempt(ctx,tx,attempt,nowMs,caller.DeviceID,ticketGroupID,result); err != nil { return nil,err }
-		if err := tx.Commit(); err != nil { return nil,err }
+		result := &ClaimPairResult{GroupID: ticketGroupID, DeviceID: caller.DeviceID, ServerSeq: newSeq, DevicesRev: mergedDevicesRev, Devices: devices, Merged: true}
+		if err := savePairAttempt(ctx, tx, attempt, nowMs, caller.DeviceID, ticketGroupID, result); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
 
 		// Invalidate stale auth/group cache entries for the merged source group and refresh target.
 		s.invalidateAuthByGroup(callerGroupID)
@@ -832,9 +951,9 @@ func (s *Store) ClaimPairingTicket(
 				Seq:         winLOSeq,
 			}
 		}
-		s.setGroupMeta(ticketGroupID, newSeq, winLOOut, true)
+		s.setGroupMeta(ticketGroupID, newSeq, mergedDevicesRev, winLOOut)
 
-		return result,nil
+		return result, nil
 	}
 
 	// Case 3: Unlinked device joining ticketGroupID.
@@ -877,17 +996,21 @@ func (s *Store) ClaimPairingTicket(
 	}
 
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE sync_groups SET orphaned_at_ms = NULL, updated_at_ms = ? WHERE group_id = ?`,
+		UPDATE sync_groups
+		SET orphaned_at_ms = NULL,
+		    devices_rev = devices_rev + 1,
+		    updated_at_ms = ?
+		WHERE group_id = ?`,
 		nowMs, ticketGroupID,
 	); err != nil {
 		return nil, err
 	}
 
-	var serverSeq int64
+	var serverSeq, devicesRev int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT server_seq FROM sync_groups WHERE group_id = ?`,
+		SELECT server_seq, devices_rev FROM sync_groups WHERE group_id = ?`,
 		ticketGroupID,
-	).Scan(&serverSeq); err != nil {
+	).Scan(&serverSeq, &devicesRev); err != nil {
 		return nil, err
 	}
 
@@ -898,12 +1021,16 @@ func (s *Store) ClaimPairingTicket(
 
 	result := &ClaimPairResult{
 		GroupID: ticketGroupID, DeviceID: newDeviceID, DeviceToken: newToken,
-		ServerSeq: serverSeq, Devices: devices,
+		ServerSeq: serverSeq, DevicesRev: devicesRev, Devices: devices,
 	}
-	if err := savePairAttempt(ctx,tx,attempt,nowMs,newDeviceID,ticketGroupID,result); err != nil { return nil,err }
-	if err := tx.Commit(); err != nil { return nil,err }
-	s.bumpGroupDevicesRev(ticketGroupID)
-	return result,nil
+	if err := savePairAttempt(ctx, tx, attempt, nowMs, newDeviceID, ticketGroupID, result); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.updateCachedDevicesRev(ticketGroupID, devicesRev)
+	return result, nil
 }
 
 // AuthenticateDevice verifies a bearer token using the in-memory auth cache + read-only pool,
@@ -948,12 +1075,7 @@ func (s *Store) AuthenticateDevice(ctx context.Context, bearerToken string) (*Au
 		return nil, ErrDeviceRevoked
 	}
 
-	s.authMu.Lock()
-	s.authCache[tokenHash] = cachedAuthEntry{
-		dev:       dev,
-		expiresAt: nowMs + authCacheTTLMs,
-	}
-	s.authMu.Unlock()
+	s.putAuthCache(tokenHash, dev, nowMs)
 
 	s.recordLastSeen(dev.DeviceID, nowMs)
 	return &dev, nil
@@ -976,7 +1098,7 @@ func (s *Store) Push(ctx context.Context, dev *AuthenticatedDevice, req PushRequ
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, finalLO, mutated, err := s.applyPushTx(ctx, tx, dev, req, nowMs)
+	res, finalLO, devicesRev, lastOpenedChanged, mutated, err := s.applyPushTx(ctx, tx, dev, req, nowMs)
 	if err != nil {
 		return nil, err
 	}
@@ -985,15 +1107,11 @@ func (s *Store) Push(ctx context.Context, dev *AuthenticatedDevice, req PushRequ
 		return nil, err
 	}
 
-	devicesRev := s.setGroupMeta(dev.GroupID, res.ServerSeq, finalLO, false)
-	if !mutated {
-		// Ensure devicesRev is initialized without bumping.
-		if meta, ok := s.getGroupMeta(dev.GroupID); ok {
-			devicesRev = meta.devicesRev
-		}
-	}
+	s.setGroupMeta(dev.GroupID, res.ServerSeq, devicesRev, finalLO)
 	res.GroupID = dev.GroupID
 	res.DevicesRev = devicesRev
+	res.LastOpenedChanged = lastOpenedChanged
+	res.Mutated = mutated
 	return res, nil
 }
 
@@ -1042,7 +1160,7 @@ func (s *Store) Sync(ctx context.Context, dev *AuthenticatedDevice, req SyncRequ
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	pushRes, finalLO, _, err := s.applyPushTx(ctx, tx, dev, pushReq, nowMs)
+	pushRes, finalLO, devicesRev, lastOpenedChanged, mutated, err := s.applyPushTx(ctx, tx, dev, pushReq, nowMs)
 	if err != nil {
 		return nil, err
 	}
@@ -1064,7 +1182,7 @@ func (s *Store) Sync(ctx context.Context, dev *AuthenticatedDevice, req SyncRequ
 		return nil, err
 	}
 
-	devicesRev := s.setGroupMeta(dev.GroupID, pushRes.ServerSeq, finalLO, false)
+	s.setGroupMeta(dev.GroupID, pushRes.ServerSeq, devicesRev, finalLO)
 	return &SyncResult{
 		GroupID:           dev.GroupID,
 		ServerSeq:         pushRes.ServerSeq,
@@ -1074,6 +1192,8 @@ func (s *Store) Sync(ctx context.Context, dev *AuthenticatedDevice, req SyncRequ
 		RejectedConflicts: pushRes.RejectedConflicts,
 		LastOpened:        finalLO,
 		Lessons:           items,
+		LastOpenedChanged: lastOpenedChanged,
+		Mutated:           mutated,
 	}, nil
 }
 
@@ -1083,25 +1203,27 @@ func (s *Store) applyPushTx(
 	dev *AuthenticatedDevice,
 	req PushRequest,
 	nowMs int64,
-) (*PushResult, *LastOpenedOutput, bool, error) {
+) (*PushResult, *LastOpenedOutput, int64, bool, bool, error) {
 	var (
 		currentSeq     int64
+		devicesRev     int64
 		lastOpenedID   sql.NullString
 		lastOpenedAtMs int64
 		lastOpenedBy   sql.NullString
 		lastOpenedSeq  int64
 	)
 	if err := tx.QueryRowContext(ctx, `
-		SELECT server_seq, last_opened_lesson_id, last_opened_at_ms, last_opened_by, last_opened_seq
+		SELECT server_seq, devices_rev, last_opened_lesson_id, last_opened_at_ms, last_opened_by, last_opened_seq
 		FROM sync_groups
 		WHERE group_id = ?`,
 		dev.GroupID,
-	).Scan(&currentSeq, &lastOpenedID, &lastOpenedAtMs, &lastOpenedBy, &lastOpenedSeq); err != nil {
-		return nil, nil, false, err
+	).Scan(&currentSeq, &devicesRev, &lastOpenedID, &lastOpenedAtMs, &lastOpenedBy, &lastOpenedSeq); err != nil {
+		return nil, nil, 0, false, false, err
 	}
 
 	nextSeq := currentSeq + 1
 	mutated := false
+	lastOpenedChanged := false
 
 	accepted := make([]string, 0, len(req.Lessons))
 	conflicts := make([]RejectedConflict, 0)
@@ -1111,7 +1233,7 @@ func (s *Store) applyPushTx(
 	if len(req.Lessons) == 1 {
 		row, exists, err := loadLessonRowTx(ctx, tx, dev.GroupID, req.Lessons[0].LessonID)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, false, false, err
 		}
 		if exists {
 			existingMap = map[string]lessonRow{row.LessonID: row}
@@ -1124,7 +1246,7 @@ func (s *Store) applyPushTx(
 		var err error
 		existingMap, err = loadLessonRowsBatchTx(ctx, tx, dev.GroupID, ids)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, false, false, err
 		}
 	}
 
@@ -1187,17 +1309,17 @@ func (s *Store) applyPushTx(
 
 	if len(rowsToUpsert) == 1 {
 		if err := upsertLessonRowTx(ctx, tx, rowsToUpsert[0]); err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, false, false, err
 		}
 	} else if len(rowsToUpsert) > 1 {
 		stmt, err := tx.PrepareContext(ctx, upsertLessonSQL)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, false, false, err
 		}
 		defer func() { _ = stmt.Close() }()
 		for _, row := range rowsToUpsert {
 			if err := execUpsertLessonStmt(ctx, stmt, row); err != nil {
-				return nil, nil, false, err
+				return nil, nil, 0, false, false, err
 			}
 		}
 	}
@@ -1225,11 +1347,12 @@ func (s *Store) applyPushTx(
 				WHERE group_id = ?`,
 				inLO.LessonID, inTS, dev.DeviceID, nextSeq, dev.GroupID,
 			); err != nil {
-				return nil, nil, false, err
+				return nil, nil, 0, false, false, err
 			}
 			lastOpenedID = sql.NullString{String: inLO.LessonID, Valid: true}
 			lastOpenedAtMs = inTS
 			lastOpenedSeq = nextSeq
+			lastOpenedChanged = true
 			mutated = true
 		}
 		if lastOpenedID.Valid && lastOpenedID.String != "" {
@@ -1257,7 +1380,7 @@ func (s *Store) applyPushTx(
 			UPDATE sync_groups SET server_seq = ?, updated_at_ms = ? WHERE group_id = ?`,
 			finalSeq, nowMs, dev.GroupID,
 		); err != nil {
-			return nil, nil, false, err
+			return nil, nil, 0, false, false, err
 		}
 	}
 
@@ -1266,7 +1389,9 @@ func (s *Store) applyPushTx(
 		AcceptedLessons:   accepted,
 		RejectedConflicts: conflicts,
 		LastOpened:        outLastOpened,
-	}, finalLO, mutated, nil
+		LastOpenedChanged: lastOpenedChanged,
+		Mutated:           mutated,
+	}, finalLO, devicesRev, lastOpenedChanged, mutated, nil
 }
 
 // Pull returns all lessons modified after sinceSeq along with the group's latest lastOpened anchor.
@@ -1297,16 +1422,17 @@ func (s *Store) PullWithOptions(ctx context.Context, dev *AuthenticatedDevice, s
 
 	var (
 		serverSeq      int64
+		devicesRev     int64
 		lastOpenedID   sql.NullString
 		lastOpenedAtMs int64
 		lastOpenedSeq  int64
 	)
 	if err := s.readDB.QueryRowContext(ctx, `
-		SELECT server_seq, last_opened_lesson_id, last_opened_at_ms, last_opened_seq
+		SELECT server_seq, devices_rev, last_opened_lesson_id, last_opened_at_ms, last_opened_seq
 		FROM sync_groups
 		WHERE group_id = ?`,
 		dev.GroupID,
-	).Scan(&serverSeq, &lastOpenedID, &lastOpenedAtMs, &lastOpenedSeq); err != nil {
+	).Scan(&serverSeq, &devicesRev, &lastOpenedID, &lastOpenedAtMs, &lastOpenedSeq); err != nil {
 		return nil, err
 	}
 
@@ -1318,7 +1444,7 @@ func (s *Store) PullWithOptions(ctx context.Context, dev *AuthenticatedDevice, s
 			Seq:         lastOpenedSeq,
 		}
 	}
-	devicesRev := s.setGroupMeta(dev.GroupID, serverSeq, lo, false)
+	s.setGroupMeta(dev.GroupID, serverSeq, devicesRev, lo)
 
 	// Skip lesson_progress scan completely when caller is already caught up.
 	if sinceSeq >= serverSeq {
@@ -1349,6 +1475,20 @@ func (s *Store) PullWithOptions(ctx context.Context, dev *AuthenticatedDevice, s
 
 // ListDevices lists all active (non-revoked) devices in the authenticated device's group.
 func (s *Store) ListDevices(ctx context.Context, dev *AuthenticatedDevice) ([]DeviceSummary, error) {
+	devices, _, err := s.ListDevicesWithRev(ctx, dev)
+	return devices, err
+}
+
+// ListDevicesWithRev lists all active devices along with the persisted sync_groups.devices_rev.
+func (s *Store) ListDevicesWithRev(ctx context.Context, dev *AuthenticatedDevice) ([]DeviceSummary, int64, error) {
+	var devicesRev int64
+	if err := s.readDB.QueryRowContext(ctx, `
+		SELECT devices_rev FROM sync_groups WHERE group_id = ?`,
+		dev.GroupID,
+	).Scan(&devicesRev); err != nil {
+		return nil, 0, err
+	}
+
 	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT device_id, device_name, platform, created_at_ms, last_seen_at_ms
 		FROM sync_devices
@@ -1357,13 +1497,13 @@ func (s *Store) ListDevices(ctx context.Context, dev *AuthenticatedDevice) ([]De
 		dev.GroupID,
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = rows.Close() }()
 
 	devices, err := scanDeviceSummaries(rows, dev.DeviceID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	// Merge in-memory pending last_seen timestamps so callers always see real-time presence.
@@ -1374,24 +1514,52 @@ func (s *Store) ListDevices(ctx context.Context, dev *AuthenticatedDevice) ([]De
 		}
 	}
 	s.lastSeenMu.Unlock()
-	return devices, nil
+	return devices, devicesRev, nil
 }
 
-// RenameDevice updates the display name of the authenticated device.
+// RenameDevice updates the display name of the authenticated device and atomically bumps devices_rev.
 func (s *Store) RenameDevice(ctx context.Context, dev *AuthenticatedDevice, newName string) (*DeviceSummary, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
 	clean := auth.SanitizeDeviceName(newName, dev.Platform)
-	if _, err := s.db.ExecContext(ctx, `
+	nowMs := s.now().UnixMilli()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	upd, err := tx.ExecContext(ctx, `
 		UPDATE sync_devices SET device_name = ? WHERE device_id = ? AND group_id = ? AND revoked_at_ms IS NULL`,
 		clean, dev.DeviceID, dev.GroupID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	affected, _ := upd.RowsAffected()
+	if affected == 0 {
+		return nil, ErrDeviceRevoked
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sync_groups SET devices_rev = devices_rev + 1, updated_at_ms = ? WHERE group_id = ?`,
+		nowMs, dev.GroupID,
 	); err != nil {
 		return nil, err
 	}
 
+	var devicesRev int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT devices_rev FROM sync_groups WHERE group_id = ?`,
+		dev.GroupID,
+	).Scan(&devicesRev); err != nil {
+		return nil, err
+	}
+
 	var out DeviceSummary
-	err := s.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT device_id, device_name, platform, created_at_ms, last_seen_at_ms
 		FROM sync_devices
 		WHERE device_id = ? AND group_id = ?`,
@@ -1400,8 +1568,11 @@ func (s *Store) RenameDevice(ctx context.Context, dev *AuthenticatedDevice, newN
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	s.invalidateAuthByDevice(dev.DeviceID)
-	s.bumpGroupDevicesRev(dev.GroupID)
+	s.updateCachedDevicesRev(dev.GroupID, devicesRev)
 	out.IsCurrent = true
 	return &out, nil
 }
@@ -1430,6 +1601,7 @@ func (s *Store) RevokeDevice(ctx context.Context, requester *AuthenticatedDevice
 		return err
 	}
 
+	bumped := false
 	if !existingRevoked.Valid {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sync_devices SET revoked_at_ms = ? WHERE device_id = ? AND group_id = ?`,
@@ -1437,9 +1609,18 @@ func (s *Store) RevokeDevice(ctx context.Context, requester *AuthenticatedDevice
 		); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sync_groups SET devices_rev = devices_rev + 1, updated_at_ms = ? WHERE group_id = ?`,
+			nowMs, requester.GroupID,
+		); err != nil {
+			return err
+		}
+		bumped = true
 	}
 
-	if _,err := tx.ExecContext(ctx,`UPDATE pairing_tickets SET expires_at_ms=? WHERE created_by=? AND consumed_at_ms IS NULL AND expires_at_ms>?`,nowMs,targetDeviceID,nowMs); err != nil { return err }
+	if _, err := tx.ExecContext(ctx, `UPDATE pairing_tickets SET expires_at_ms=? WHERE created_by=? AND consumed_at_ms IS NULL AND expires_at_ms>?`, nowMs, targetDeviceID, nowMs); err != nil {
+		return err
+	}
 	var activeCount int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sync_devices WHERE group_id = ? AND revoked_at_ms IS NULL`,
@@ -1457,16 +1638,32 @@ func (s *Store) RevokeDevice(ctx context.Context, requester *AuthenticatedDevice
 		}
 	}
 
+	var devicesRev int64
+	if bumped {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT devices_rev FROM sync_groups WHERE group_id = ?`,
+			requester.GroupID,
+		).Scan(&devicesRev); err != nil {
+			return err
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.invalidateAuthByDevice(targetDeviceID)
-	s.bumpGroupDevicesRev(requester.GroupID)
+	if bumped {
+		s.updateCachedDevicesRev(requester.GroupID, devicesRev)
+	}
 	return nil
 }
 
-// Cleanup deletes expired pairing tickets, 7-day orphaned groups, and 180-day dormant single-device groups.
+// Cleanup deletes expired pairing tickets, expired pairing attempts (24h), 7-day orphaned groups,
+// and 180-day dormant single-device groups (protecting active read-only devices).
 func (s *Store) Cleanup(ctx context.Context) (CleanupStats, error) {
+	// Flush buffered last_seen updates first so active read-only devices are never purged.
+	_ = s.FlushLastSeen(ctx)
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -1479,7 +1676,9 @@ func (s *Store) Cleanup(ctx context.Context) (CleanupStats, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _,err := tx.ExecContext(ctx, `DELETE FROM pairing_attempts WHERE expires_at_ms < ?`, nowMs-ticketRetentionMs); err != nil { return stats,err }
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pairing_attempts WHERE expires_at_ms < ?`, nowMs); err != nil {
+		return stats, err
+	}
 	resTickets, err := tx.ExecContext(ctx, `
 		DELETE FROM pairing_tickets WHERE expires_at_ms < ?`,
 		nowMs-ticketRetentionMs,
@@ -1498,11 +1697,18 @@ func (s *Store) Cleanup(ctx context.Context) (CleanupStats, error) {
 	}
 	stats.OrphanedGroupsDeleted, _ = resOrphaned.RowsAffected()
 
+	staleCutoff := nowMs - staleGroupAgeMs
 	resStale, err := tx.ExecContext(ctx, `
 		DELETE FROM sync_groups
 		WHERE updated_at_ms <= ?
-		  AND (SELECT COUNT(*) FROM sync_devices d WHERE d.group_id = sync_groups.group_id AND d.revoked_at_ms IS NULL) <= 1`,
-		nowMs-staleGroupAgeMs,
+		  AND (SELECT COUNT(*) FROM sync_devices d WHERE d.group_id = sync_groups.group_id AND d.revoked_at_ms IS NULL) <= 1
+		  AND NOT EXISTS (
+		    SELECT 1 FROM sync_devices d
+		    WHERE d.group_id = sync_groups.group_id
+		      AND d.revoked_at_ms IS NULL
+		      AND d.last_seen_at_ms > ?
+		  )`,
+		staleCutoff, staleCutoff,
 	)
 	if err != nil {
 		return stats, err
@@ -1512,6 +1718,11 @@ func (s *Store) Cleanup(ctx context.Context) (CleanupStats, error) {
 	if err := tx.Commit(); err != nil {
 		return stats, err
 	}
+	// Always evict expired authCache entries during maintenance.
+	s.authMu.Lock()
+	s.evictExpiredAuthCacheLocked(nowMs)
+	s.authMu.Unlock()
+
 	if stats.OrphanedGroupsDeleted > 0 || stats.StaleGroupsDeleted > 0 {
 		s.clearCaches()
 	}

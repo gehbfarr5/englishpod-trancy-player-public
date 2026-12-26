@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../services/sync/sync_models.dart';
@@ -28,12 +30,17 @@ class SyncProgressPill extends StatefulWidget {
 }
 
 class SyncProgressPillState extends State<SyncProgressPill>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseCtrl;
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final _pulseCtrl = AnimationController(vsync: this);
+  late final _opacity = _pulseCtrl
+      .drive(CurveTween(curve: Curves.easeInOut))
+      .drive(Tween(begin: 1.0, end: .58));
+  Timer? _rest;
+  bool _visible = false;
+  bool _foreground = true;
   bool _pressed = false;
   bool _increasing = true;
   bool _reduced = false;
-  Color? _exitColor;
   final _focus = FocusNode(debugLabel: 'Progress sync');
   bool _showFocus = false;
   void restoreFocus() {
@@ -48,7 +55,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
   TextStyle get _labelStyle => TextStyle(
       fontSize: 11.5,
       fontWeight: FontWeight.w700,
-      color: widget.tokens.accent,
+      color: widget.tokens.accentText,
       fontFeatures: const [FontFeature.tabularFigures()],
       height: 1);
   ProgressCapsuleOrigin? captureOrigin() {
@@ -62,29 +69,41 @@ class SyncProgressPillState extends State<SyncProgressPill>
         text: _label,
         textStyle: _labelStyle,
         dot: measuredCapsuleRect(_dotKey),
-        dotColor: _dotColor(widget.tokens, widget.syncStatus));
+        dotColor: _dotColor);
   }
 
   void setMorphActive(bool active) {
     if (mounted && active != _morphActive) {
       setState(() => _morphActive = active);
+      _syncPulse();
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-      value: 0.0,
-    );
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    _syncPulse();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced = MediaQuery.disableAnimationsOf(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final visible = TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (reduced == _reduced && visible == _visible) return;
+    _reduced = reduced;
+    _visible = visible;
     _syncPulse();
   }
 
@@ -94,19 +113,29 @@ class SyncProgressPillState extends State<SyncProgressPill>
     if (oldWidget.completedCount != widget.completedCount) {
       _increasing = widget.completedCount > oldWidget.completedCount;
     }
-    if (oldWidget.syncStatus != widget.syncStatus) {
-      _exitColor = _dotColor(oldWidget.tokens, oldWidget.syncStatus);
+    if ((oldWidget.syncStatus == SyncStatus.syncing) !=
+        (widget.syncStatus == SyncStatus.syncing)) {
       _syncPulse();
     }
   }
 
   void _syncPulse() {
-    // Two breaths acknowledge the start of a sync. A slow network should
-    // never keep the library scheduling frames indefinitely.
+    _rest?.cancel();
     _pulseCtrl.reset();
-    if (widget.syncStatus == SyncStatus.syncing && !_reduced) {
-      _pulseCtrl.repeat(reverse: true, count: 4);
-    }
+    if (_reduced || !_visible || !_foreground || _morphActive) return;
+    final syncing = widget.syncStatus == SyncStatus.syncing;
+    // Rest at full brightness between breaths, with no frames scheduled.
+    _pulseCtrl
+        .repeat(
+      period: Duration(milliseconds: syncing ? 900 : 1200),
+      reverse: true,
+      count: 2,
+    )
+        .then((_) {
+      if (mounted) {
+        _rest = Timer(Duration(milliseconds: syncing ? 600 : 800), _syncPulse);
+      }
+    });
   }
 
   Widget _roll(Widget child, Animation<double> animation) {
@@ -137,34 +166,25 @@ class SyncProgressPillState extends State<SyncProgressPill>
       key: _labelKey,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Tabular figures reserve room for 9 → 10 and 99 → 100 without
-        // changing the width of the header or moving the suffix.
-        Stack(
-          alignment: Alignment.centerRight,
-          clipBehavior: Clip.none,
-          children: [
-            Opacity(
-              opacity: 0,
-              child: OpticalCapsuleLabel(
-                  '0' * widget.totalCount.toString().length,
-                  style: style),
-            ),
-            if (_reduced)
-              count
-            else
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
-                reverseDuration: const Duration(milliseconds: 140),
-                transitionBuilder: _roll,
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: Alignment.centerRight,
-                  clipBehavior: Clip.none,
-                  children: [...previous, if (current != null) current],
-                ),
-                child: count,
+        if (_reduced)
+          count
+        else
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            alignment: Alignment.centerRight,
+            curve: Curves.easeOutCubic,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 280),
+              reverseDuration: const Duration(milliseconds: 140),
+              transitionBuilder: _roll,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.centerRight,
+                clipBehavior: Clip.none,
+                children: [...previous, if (current != null) current],
               ),
-          ],
-        ),
+              child: count,
+            ),
+          ),
         Flexible(
           child:
               OpticalCapsuleLabel(' / ${widget.totalCount} Done', style: style),
@@ -173,61 +193,81 @@ class SyncProgressPillState extends State<SyncProgressPill>
     );
   }
 
-  Widget _contents(Color? dotColor) {
-    // Keep the dot's slot even during rapid link/unlink reversals. Center
-    // the label over that space when the dot is hidden.
-    final metrics = OpticalCapsuleMetrics.resolve(
-      height: 28,
-      fontSize: 11.5,
-      leading: OpticalCapsuleAdornment.dot,
-      leadingSize: 5,
-    );
-    final shift =
-        (metrics.paddingLeft + 5 + metrics.leadingGap - metrics.paddingRight) /
-            2;
-    return TweenAnimationBuilder<double>(
-      key: ValueKey(_reduced),
-      tween: Tween(end: dotColor == null ? 0 : 1),
-      duration: _reduced ? Duration.zero : const Duration(milliseconds: 190),
-      curve: Curves.easeOutCubic,
-      child: _completionLabel(),
-      builder: (context, visible, label) => OpticalCapsuleContent(
-        height: 28,
-        fontSize: 11.5,
-        leadingKind: OpticalCapsuleAdornment.dot,
-        leadingSize: 5,
-        leading: Transform.scale(
-          scale: visible,
-          child: FadeTransition(
-            opacity: _pulseCtrl.drive(Tween(begin: 1.0, end: 0.35)),
-            child: Container(
-              key: _dotKey,
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(
-                color: dotColor ?? _exitColor ?? widget.tokens.accent,
-                shape: BoxShape.circle,
+  Widget _contents() {
+    final width = MediaQuery.sizeOf(context).width;
+    // Leave a little more air than the standard dot-to-label gap. The stroke
+    // of a tabular 1 starts farther inside its cell on both SF and Roboto.
+    final clearance = width > 0 && width < 360 ? 1.1 : 1.6;
+    final inset = widget.completedCount.toString().startsWith('1') ? .6 : 0.0;
+    Widget group(Widget dot, Widget label, {bool reserve = false}) =>
+        OpticalCapsuleContent(
+          height: 28,
+          fontSize: 11.5,
+          leadingKind: OpticalCapsuleAdornment.dot,
+          leadingSize: 5,
+          // Align the dot with the ink, slightly below the text box center.
+          leadingOpticalOffset: const Offset(0, .4),
+          leading: Padding(
+            padding: EdgeInsets.only(right: clearance - (reserve ? 0 : inset)),
+            child: dot,
+          ),
+          label: label,
+        );
+    // Reserve width outside the visible group. Scale it as one unit only if
+    // enlarged text would otherwise crowd the theme control or clip "Done".
+    return ConstrainedBox(
+      constraints:
+          BoxConstraints(maxWidth: width > 0 ? width * .4 : double.infinity),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Opacity(
+              opacity: 0,
+              child: group(
+                const SizedBox.square(dimension: 5),
+                OpticalCapsuleLabel(
+                  '${widget.totalCount} / ${widget.totalCount} Done',
+                  style: _labelStyle,
+                ),
+                reserve: true,
               ),
             ),
-          ),
+            group(
+              FadeTransition(
+                opacity: _opacity,
+                child: Container(
+                  key: _dotKey,
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: _dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              _completionLabel(),
+            ),
+          ],
         ),
-        label: Transform.translate(
-            offset: Offset((visible - 1) * shift, 0), child: label),
       ),
     );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _rest?.cancel();
     _focus.dispose();
     _pulseCtrl.dispose();
     super.dispose();
   }
 
-  Color? _dotColor(SyncPaletteTokens t, SyncStatus status) {
-    switch (status) {
+  Color get _dotColor {
+    final t = widget.tokens;
+    switch (widget.syncStatus) {
       case SyncStatus.unlinked:
-        return null;
       case SyncStatus.synced:
       case SyncStatus.syncing:
         return t.accent;
@@ -242,12 +282,18 @@ class SyncProgressPillState extends State<SyncProgressPill>
   @override
   Widget build(BuildContext context) {
     final t = widget.tokens;
-    final dotColor = _dotColor(t, widget.syncStatus);
-
     return Semantics(
       button: true,
       label:
           'Progress sync, ${widget.completedCount} of ${widget.totalCount} done',
+      value: switch (widget.syncStatus) {
+        SyncStatus.unlinked => 'Not connected',
+        SyncStatus.synced => 'Synced',
+        SyncStatus.syncing => 'Syncing',
+        SyncStatus.pendingOffline => 'Offline, sync pending',
+        SyncStatus.error => 'Sync failed',
+        SyncStatus.revoked => 'Disconnected',
+      },
       onTap: _morphActive ? null : widget.onTap,
       child: FocusableActionDetector(
           focusNode: _focus,
@@ -290,7 +336,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
                           border: Border.all(
                               color: _showFocus ? t.accent : t.border),
                         ),
-                        child: ExcludeSemantics(child: _contents(dotColor)),
+                        child: ExcludeSemantics(child: _contents()),
                       )),
                 ),
               ),

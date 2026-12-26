@@ -1,5 +1,6 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import deviceInfo from '@ohos.deviceInfo';
 import { PlayerStore } from '../state/PlayerStore';
 
 export default class EntryAbility extends UIAbility {
@@ -12,12 +13,15 @@ export default class EntryAbility extends UIAbility {
       this.pendingOrientation = ori;
       return;
     }
+    if (deviceInfo.deviceType === '2in1') {
+      return;
+    }
     if (ori === 'landscape') {
-      void this.mainWindow.setPreferredOrientation(window.Orientation.LANDSCAPE);
+      void this.mainWindow.setPreferredOrientation(window.Orientation.LANDSCAPE).catch(() => {});
     } else if (ori === 'portrait') {
-      void this.mainWindow.setPreferredOrientation(window.Orientation.PORTRAIT);
+      void this.mainWindow.setPreferredOrientation(window.Orientation.PORTRAIT).catch(() => {});
     } else {
-      void this.mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+      void this.mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED).catch(() => {});
     }
   }
 
@@ -44,9 +48,6 @@ export default class EntryAbility extends UIAbility {
     if (want.parameters && String(want.parameters['ep_keep_screen_on']) === 'true') {
       this.keepScreenOnRequested = true;
       store.setTestKeepScreenOn(true);
-    }
-    if (want.parameters && want.parameters['ep_eval_js']) {
-      store.evalJsForTest(String(want.parameters['ep_eval_js']));
     }
   }
 

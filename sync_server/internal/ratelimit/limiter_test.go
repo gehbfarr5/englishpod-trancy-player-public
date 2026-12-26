@@ -93,6 +93,15 @@ func TestAllowCreateAndSyncWindowsAndEviction(t *testing.T) {
 		t.Fatalf("61st device op within 1m = (%v, %d), want denied", ok, retry)
 	}
 
+	for i := 0; i < 10; i++ {
+		if ok, _ := lim.AllowAuthInspect("auth-1"); !ok {
+			t.Fatalf("auth inspect %d denied unexpectedly", i+1)
+		}
+	}
+	if ok, retry := lim.AllowAuthInspect("auth-1"); ok || retry <= 0 {
+		t.Fatalf("11th auth inspect within 1m = (%v, %d), want denied", ok, retry)
+	}
+
 	now = now.Add(2 * time.Hour)
 	lim.EvictExpired()
 	if ok, _ := lim.AllowCreate("ip-1"); !ok {
@@ -100,5 +109,8 @@ func TestAllowCreateAndSyncWindowsAndEviction(t *testing.T) {
 	}
 	if ok, _ := lim.AllowSync("dev-1"); !ok {
 		t.Fatalf("sync stayed limited after 2h")
+	}
+	if ok, _ := lim.AllowAuthInspect("auth-1"); !ok {
+		t.Fatalf("auth inspect stayed limited after 2h")
 	}
 }

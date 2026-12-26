@@ -79,6 +79,8 @@ export class SyncEngine {
   private status: SyncConnectionStatus = 'unlinked';
   private activeTicket: SyncEngineSnapshot['activeTicket'] = null;
   private pairOutcome: NonNullable<SyncEngineSnapshot['pairOutcome']> = 'none';
+  private pendingPairAction?: SyncEngineSnapshot['pendingPairAction'];
+  private lastIssuedCode = '';
   private remoteChecked = false;
   private pairCommandActive = false;
   private membershipMutation = false;
@@ -128,7 +130,12 @@ export class SyncEngine {
     if (!this.initialized) {
       this.state = this.loadPersistedState();
       this.status = this.isLinked() ? 'synced' : 'unlinked';
-      try { if (this.attempts.read()) this.pairOutcome = 'unknownOutcome'; } catch { this.pairOutcome = 'unknownOutcome'; }
+      try {
+        this.pendingPairAction = this.attempts.read()?.action;
+        if (this.pendingPairAction) this.pairOutcome = 'unknownOutcome';
+      } catch {
+        this.pairOutcome = 'unknownOutcome';
+      }
       this.initialized = true;
       if (this.isLinked() && this.foreground) {
         this.startHeartbeat();
@@ -160,6 +167,7 @@ export class SyncEngine {
       devices: [...this.state.devices],
       activeTicket: this.activeTicket,
       pairOutcome: this.pairOutcome,
+      pendingPairAction: this.pairOutcome === 'unknownOutcome' ? this.pendingPairAction : undefined,
       pairingBusy: this.pairCommandActive,
       ticketVerified: this.ticketVerified,
       remoteChecked: this.remoteChecked,
@@ -243,9 +251,13 @@ export class SyncEngine {
       this.cancelPairingPoll();
       return await this.createNewPairingCode();
     } catch (err) {
-      if (this.attempts.read()) {
+      const pending = this.attempts.read();
+      if (pending) {
         if (PairAttemptJournal.definitive(err)) this.attempts.clear();
-        else this.pairOutcome = 'unknownOutcome';
+        else {
+          this.pendingPairAction = pending.action;
+          this.pairOutcome = 'unknownOutcome';
+        }
       }
       this.handleTransportFailure(err);
       throw err;
@@ -307,6 +319,7 @@ export class SyncEngine {
         this.attempts.clear();
       }
       this.activeTicket = ticket;
+      this.lastIssuedCode = ticket.code;
       this.ticketVerified = false;
       this.ticketStatus = 'pending';
       if (attempt) {
@@ -372,6 +385,14 @@ export class SyncEngine {
       return false;
     }
 
+    // Ignore a delayed paste even if the invitation has just expired or closed.
+    if (code === this.activeTicket?.code || code === this.lastIssuedCode) {
+      this.errorCode = 'OWN_PAIRING_CODE';
+      this.errorMessage = 'Use this code on another device.';
+      this.emit();
+      return false;
+    }
+
     const wasLinked = this.isLinked();
     const prevToken = this.state.deviceToken;
     const prevStatus = this.status;
@@ -394,6 +415,22 @@ export class SyncEngine {
         const inspected = await this.transport.pairInspect({ token: wasLinked ? prevToken : undefined, code });
         if (!['NEW_CONNECTION', 'MERGE_REQUIRED', 'ALREADY_CONNECTED'].includes(inspected.kind)) {
           throw new Error('Unknown pairing inspection result');
+        }
+        if (inspected.kind === 'ALREADY_CONNECTED') {
+          // Inspection is read-only. Claiming an invitation to our current
+          // group would consume it and start an unnecessary initial sync.
+          if (!wasLinked || !this.isLinked() || prevToken !== this.state.deviceToken) {
+            throw new SyncApiError({
+              status: 409,
+              code: 'PAIR_ATTEMPT_CHANGED',
+              message: 'Device membership changed during inspection.',
+            });
+          }
+          this.status = prevStatus === 'syncing' ? 'synced' : prevStatus;
+          this.pairOutcome = 'alreadyConnected';
+          if (this.activeTicket) this.schedulePairingPoll();
+          this.emit();
+          return true;
         }
         if (inspected.kind === 'MERGE_REQUIRED') {
           if (!inspected.confirmation || !confirmMerge || !await confirmMerge()) {
@@ -467,9 +504,13 @@ export class SyncEngine {
       this.emit();
       return completed;
     } catch (err) {
-      if (!membershipCommitted && this.attempts.read()) {
+      const pending = !membershipCommitted ? this.attempts.read() : null;
+      if (pending) {
         if (PairAttemptJournal.definitive(err)) this.attempts.clear();
-        else this.pairOutcome = 'unknownOutcome';
+        else {
+          this.pendingPairAction = pending.action;
+          this.pairOutcome = 'unknownOutcome';
+        }
       }
       this.handleTransportFailure(err);
       if (membershipCommitted && this.isLinked()) {
