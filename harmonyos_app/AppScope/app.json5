@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.jin.englishpod",
     "vendor": "englishpod",
-    "versionCode": 48,
-    "versionName": "1.0.47",
+    "versionCode": 49,
+    "versionName": "1.0.48",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
