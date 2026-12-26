@@ -477,8 +477,34 @@ test('player loading follows real audio events, including out-of-order waiting a
     assert.equal(player.data.isAudioLoading, false);
     assert.equal(player.data.isPlaying, true);
   });
-  await t.test('a new source keeps its loading state and its seek until it is ready', () => {
+  await t.test('a second tap cancels a queued play even without an onPause callback', () => {
     const player = setup();
+    player.onToggle();
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, true);
+    player.onToggle();
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, false);
+    assert.equal(player.playRequested, false);
+    assert.equal(shared.calls.playCount, 1);
+    assert.equal(shared.calls.pauseCount, 1);
+  });
+  await t.test('returning to a paused source clears a missed background pause, but keeps a pending play', () => {
+    const player = playing();
+    shared.handlers.onWaiting!();
+    shared.bam.paused = true;
+    player.onShow();
+    assert.equal(player.data.isAudioLoading, false);
+    assert.equal(player.data.isPlaying, false);
+    shared.handlers.onWaiting!();
+    assert.equal(player.data.isAudioLoading, false);
+    player.play();
+    shared.handlers.onWaiting!();
+    player.onShow();
+    assert.equal(player.data.isAudioLoading, true);
+  });
+  await t.test('changing a playing source keeps Loading and its seek until the new track plays', () => {
+    const player = playing();
     player.setData({ isAudioLoading: true });
     player.audio.load('https://media.example.com/lessons/0001_pb.m4a');
     player.audio.seek(9);

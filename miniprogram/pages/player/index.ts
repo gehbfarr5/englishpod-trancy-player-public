@@ -593,10 +593,15 @@ Page<PageData, PageCustom>({
       ? playbackSession.isLessonActive(this.currentLessonId, this.data.activeTrack)
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
     if (isThisLessonActive.isActive && isThisLessonActive.isPlaying) {
+      this.playPending = false;
       this.setData({ isPlaying: true, isAudioLoading: false });
       this.startTick();
     } else if (this.data.isAudioLoading) {
-      this.setData({ isPlaying: false });
+      // 退到后台时系统可能暂停且漏发 onPause。仍在换源或等候开播时保留加载提示。
+      const paused = this.detail && !this.progressSuspended && !this.playPending &&
+        !playbackSession.isAudioLoading() && this.audio?.isPaused();
+      this.setData({ isPlaying: false, isAudioLoading: !paused });
+      if (paused) this.stopTick();
     }
     // 回前台时以引擎真实状态校准「播放意图」与 UI 播放态：后台可能被通知栏/系统暂停过。
     // 首次 onShow 时 detail 尚未就绪（加载进行中），不能据此覆盖 onLoad 的初始意图。
@@ -770,7 +775,7 @@ Page<PageData, PageCustom>({
         if (this.audioLoadToken !== undefined) {
           playbackSession.endAudioLoad(this.audioLoadToken);
         }
-        if (!this.playRequested || this.data.isPlaying) {
+        if (!this.playRequested || (this.data.isPlaying && !this.playPending)) {
           this.setData({ isAudioLoading: false });
         }
         this.localDiagnostics?.canplay();
@@ -2040,6 +2045,13 @@ Page<PageData, PageCustom>({
     this.playRequested = false;
     this.playPending = false;
     this.audio?.pause();
+    // 未开播时 pause() 可能不会再触发 onPause。
+    if (!this.data.isPlaying && this.data.isAudioLoading &&
+        !this.progressSuspended && !playbackSession.isAudioLoading()) {
+      playbackHaptic.cancel();
+      this.setData({ isAudioLoading: false });
+      this.stopTick();
+    }
   },
 
   togglePlay(): void {
@@ -2048,7 +2060,7 @@ Page<PageData, PageCustom>({
       this.restartFromEnd();
       return;
     }
-    if (this.data.isPlaying) {
+    if (this.data.isPlaying || this.playPending) {
       this.pause();
     } else {
       this.play();
@@ -2425,7 +2437,7 @@ Page<PageData, PageCustom>({
       return;
     }
     if (!this.data.ended && this.audio && this.detail) {
-      playbackHaptic.expect(this.data.isPlaying ? 'pause' : 'play');
+      playbackHaptic.expect(this.data.isPlaying || this.playPending ? 'pause' : 'play');
     }
     try {
       this.togglePlay();
