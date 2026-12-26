@@ -1,6 +1,50 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { SyncEngineSnapshot } from './syncModels';
+
+test('the library progress pill always has a measurable dot, including before pairing', () => {
+  const deck = join(__dirname, '../components/pinned-top-deck/index');
+  const markup = readFileSync(deck + '.wxml', 'utf8');
+  const dots = markup.match(/<view\b[^>]*class="deck__sync-dot\b[^>]*>/g);
+  assert.equal(dots?.length, 1);
+  assert.doesNotMatch(dots![0], /wx:if|hidden=/);
+  assert.match(dots![0], /deck__sync-dot--\{\{syncStatus\}\}/);
+  assert.doesNotMatch(markup, /is-linked/);
+
+  const css = readFileSync(deck + '.wxss', 'utf8');
+  assert.match(css, /\.deck__sync-dot\s*\{[^}]*animation:\s*epSyncDotPulse\b/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce\)\s*\{\s*\.deck__sync-dot\s*\{[^}]*animation:\s*none/);
+  const pulse = css.match(/@keyframes epSyncDotPulse\s*\{((?:[^{}]|\{[^{}]*\})*)\}/)?.[1];
+  assert.ok(pulse);
+  // SelectorQuery measures the dot as the origin for the sync sheet transition.
+  assert.doesNotMatch(pulse, /transform|width|height/);
+  const opacity = [...pulse.matchAll(/opacity:\s*([\d.]+)/g)].map(match => Number(match[1]));
+  assert.ok(Math.min(...opacity) > 0 && Math.min(...opacity) < 1);
+  assert.equal(Math.max(...opacity), 1);
+});
+
+test('progress capsule centers one, two and three digits inside a stable shell', () => {
+  const globals = globalThis as unknown as {Component:unknown};
+  const previous = globals.Component;
+  let deck: any;
+  try {
+    globals.Component = (component: unknown) => { deck = component; };
+    require('../components/pinned-top-deck/index');
+    const data = { completionReserve: '', leadingOne: false };
+    const context = { setData: (patch: object) => Object.assign(data, patch) };
+    for (const count of [0, 1, 9, 10, 14, 88, 99, 100, 111, 335]) {
+      deck.observers.completionText.call(context, `${count} / 335 Done`);
+      assert.equal(data.completionReserve, '335 / 335 Done');
+      assert.equal(data.leadingOne, String(count).startsWith('1'));
+    }
+    deck.observers.completionText.call(context, '1 / 21 Done');
+    assert.equal(data.completionReserve, '21 / 21 Done');
+  } finally {
+    globals.Component = previous;
+  }
+});
 
 test('sync modal supports pairing and inline membership changes', async (t) => {
   const globals=globalThis as unknown as {Component:unknown;wx:unknown};
@@ -224,6 +268,69 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       (globals.wx as any).scanCode=(options:WechatMiniprogram.ScanCodeOption)=>scans.push(options);
       return {view,scans};
     };
+    await t.test('Copy and Paste share Replay timing and ignore duplicate or stale callbacks', (ctx) => {
+      ctx.mock.timers.enable({ apis: ['setTimeout'] });
+      const { view: copy } = scanModal('qr');
+      const { view: paste } = scanModal('code');
+      const prevSnapshot = service.getSnapshot;
+      const wx = globals.wx as any;
+      const before = { ...wx };
+      const writes: WechatMiniprogram.SetClipboardDataOption[] = [];
+      const reads: WechatMiniprogram.GetClipboardDataOption[] = [];
+      const displayCode = 'K7M9-P2XR';
+      service.getSnapshot = () => ({ ...unlinked, ticketVerified: true, pairingRemainingMs: 300000,
+        ticketStatus: 'pending', activeTicket: { code: 'K7M9P2XR', displayCode } });
+      wx.setClipboardData = (request: WechatMiniprogram.SetClipboardDataOption) => writes.push(request);
+      wx.getClipboardData = (request: WechatMiniprogram.GetClipboardDataOption) => reads.push(request);
+      wx.hideToast = () => {};
+      copy.setData({ displayCode, qrReady: true });
+      const copied = { errMsg: 'setClipboardData:ok' };
+      const pasted = { data: 'B2CD-2345', errMsg: 'getClipboardData:ok' };
+      try {
+        const glyphs = copy.data.clipboard;
+        assert.deepEqual(glyphs.copied.map((g:any) => g.delay), glyphs.pasted.map((g:any) => g.delay));
+        for (const name of ['copy', 'paste', 'copied', 'pasted']) {
+          const enter = name.endsWith('ed');
+          glyphs[name].forEach((glyph:any, i:number) => {
+            assert.equal(+glyph.delay, +((i + 1) * (enter ? 12.92 : 9)).toFixed(2));
+            assert.equal(+glyph.delay + +glyph.duration, enter ? 380 : 250);
+          });
+        }
+        copy.onCopyCode(); paste.onPasteCode();
+        copy.onCopyCode(); paste.onPasteCode();
+        assert.equal(writes.length, 1);
+        assert.equal(reads.length, 1);
+        assert.equal(writes[0].data, displayCode);
+        writes[0].success!(copied); reads[0].success!(pasted);
+        ctx.mock.timers.tick(1599);
+        assert.equal(copy.data.copyFeedback, 'copied');
+        assert.equal(paste.data.pasteConfirmed, true);
+        copy.onCopyCode(); paste.onPasteCode();
+        writes[1].success!(copied); reads[1].success!(pasted);
+        ctx.mock.timers.tick(1599);
+        assert.equal(copy.data.copyFeedback, 'copied');
+        assert.equal(paste.data.pasteConfirmed, true);
+        ctx.mock.timers.tick(1);
+        assert.equal(copy.data.copyFeedback, 'idle');
+        assert.equal(paste.data.pasteConfirmed, false);
+        assert.equal(paste.data.codeInput, pasted.data);
+        copy.onCopyCode();
+        writes[2].fail!({ errMsg: 'setClipboardData:fail' });
+        assert.equal(copy.data.copyFeedback, 'failed');
+        ctx.mock.timers.tick(1600);
+        assert.equal(copy.data.copyFeedback, 'idle');
+        copy.onCopyCode(); paste.onPasteCode();
+        copy.onCancelSubView(); paste.onCancelSubView();
+        writes[3].success!(copied); reads[2].success!(pasted);
+        assert.equal(copy.data.copyFeedback, 'idle');
+        assert.equal(paste.data.pasteConfirmed, false);
+        assert.equal(paste.data.codeInput, '');
+      } finally {
+        copy.handleCloseCleanup(); paste.handleCloseCleanup();
+        service.getSnapshot = prevSnapshot;
+        globals.wx = before;
+      }
+    });
     const validQr={result:'epsync://v1/pair?c=K7M9P2XR'} as WechatMiniprogram.ScanCodeSuccessCallbackResult;
     for(const source of ['qr','code'] as const){
       await t.test('scan from '+source+' survives same-page snapshots and connects once',async()=>{
@@ -277,25 +384,136 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
       });
     }
 
-    await t.test('QR and retry failures stay inside their button, close cancels feedback',async()=>{
-      const {view}=scanModal('qr');
-      const bad={...unlinked,errorMessage:'Server unavailable',errorCode:'UPSTREAM_TIMEOUT'};
+    await t.test('QR timeouts reopen on Refresh, preserve Back, and never become a connection result', async ctx => {
+      const {view, scans} = scanModal('qr');
+      const bad = {...unlinked,errorMessage:'Server unavailable',errorCode:'UPSTREAM_TIMEOUT',
+        pairOutcome:'unknownOutcome' as const,pendingPairAction:'create' as const};
+      ctx.mock.method(service,'init',()=>bad);
+      ctx.mock.method(service,'subscribe',()=>()=>{});
       service.getSnapshot=()=>bad;
-      service.createPairingCode=async()=>{throw new Error('timeout');};
+      let requests=0;
+      service.createPairingCode=async()=>{requests++;view.applySnapshot(bad);throw new Error('timeout');};
+      view.handleOpen();
+      assert.equal(view.data.subView,'qr');
+      assert.equal(view.data.qrSettled,true);
+      assert.equal(view.data.qrReady,false);
+      view.onScanQr();
+      assert.equal(scans.length,0);
+      assert.equal(view.data.actionFeedback.label,'Refresh first');
+      view.onGenerateCode();
       view.onGenerateCode();
       await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(requests,1);
+      assert.equal(view.data.subView,'qr');
       assert.equal(view.data.actionFeedback.target,'qr');
-      assert.equal(view.data.actionFeedback.label,'Connection timed out');
+      assert.equal(view.data.actionFeedback.label,'Timed out');
       assert.equal(view.data.busy,false);
-      view.setPanelData({subView:'result',pairCanRetry:true,pairFeedback:'unknown'});
+      view.onCancelSubView();
+      view.applySnapshot(bad);
+      assert.equal(view.data.subView,'home');
       assert.equal(view.data.actionFeedback.target,'');
-      service.getSnapshot=()=>({...bad,pairOutcome:'unknownOutcome'});
-      service.recoverPendingPairing=async()=>{throw new Error('timeout');};
-      await view.onPairRetry();
-      assert.equal(view.data.actionFeedback.target,'result');
-      assert.equal(view.data.actionFeedback.label,'Connection timed out');
+      view.onShowCodeInput();
+      assert.equal(view.data.subView,'qr');
+      assert.equal(view.data.actionFeedback.label,'Refresh first');
       view.handleCloseCleanup();
       assert.equal(view.data.actionFeedback.target,'');
+    });
+
+    await t.test('lost claim response retries inside Connect, including after reopening', async ctx => {
+      const {view}=scanModal('code');
+      const bad={...unlinked,errorMessage:'Server unavailable',errorCode:'UPSTREAM_TIMEOUT',
+        pairOutcome:'unknownOutcome' as const,pendingPairAction:'claim' as const};
+      ctx.mock.method(service,'init',()=>bad);
+      ctx.mock.method(service,'subscribe',()=>()=>{});
+      service.getSnapshot=()=>unlinked;
+      let claims=0, retries=0;
+      service.claimPairingCode=async()=>{claims++;service.getSnapshot=()=>bad;view.applySnapshot(bad);return false;};
+      await view.performPlanAClaim('K7M9P2XR');
+      assert.equal(view.data.subView,'code');
+      assert.equal(view.data.connectFeedback,'Connection timed out');
+      assert.equal(view.data.claimRecovery,true);
+      view.handleCloseCleanup();
+      view.handleOpen();
+      assert.equal(view.data.subView,'code');
+      assert.equal(view.data.codeReady,false);
+      assert.equal(view.data.claimRecovery,true);
+      view.onCancelSubView();
+      assert.equal(view.data.subView,'home');
+      view.onGenerateCode();
+      assert.equal(view.data.subView,'code');
+      service.recoverPendingPairing=async()=>{
+        retries++;
+        if(retries===1)throw new Error('timeout');
+        service.getSnapshot=()=>snapshot;
+      };
+      view.onSubmitCode();
+      view.onSubmitCode();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view.data.connectFeedback,'Connection timed out');
+      assert.equal(view.data.subView,'code');
+      view.onSubmitCode();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view.data.subView,'home');
+      assert.equal(view.data.claimRecovery,false);
+      assert.equal(claims,1);
+      assert.equal(retries,2);
+      view.handleCloseCleanup();
+    });
+
+    await t.test('own code pasted, typed or scanned shows a notice without delaying Back', ctx => {
+      ctx.mock.timers.enable({apis:['setTimeout']});
+      const {view,scans}=scanModal('code');
+      const current={...unlinked,activeTicket:{code:'K7M9P2XR',displayCode:'K7M9-P2XR'}};
+      service.getSnapshot=()=>current;
+      let claims=0;
+      service.claimPairingCode=async()=>{claims++;return true;};
+      const wx=globals.wx as any;
+      wx.getClipboardData=(opts:any)=>opts.success({data:'k7m9-p2xr'});
+      wx.hideToast=()=>{};
+      for (const action of ['paste','type','scan']) {
+        view.onShowCodeInput();
+        if(action==='paste') {
+          view.onPasteCode();
+          assert.equal(view.data.pasteConfirmed,true);
+        } else if(action==='type') view.onCodeInput({detail:{value:'k7m9p2xr'}});
+        else {view.onScanQr();scans[0].success!(validQr);}
+        assert.match(view.data.connectFeedback,/your own code/);
+        view.onSubmitCode();
+        assert.equal(view.data.subView,'code');
+        assert.equal(view.data.busy,false);
+        view.onCancelSubView();
+        assert.equal(view.data.subView,'home');
+        assert.equal(view.data.connectFeedback,'');
+        assert.equal(view.data.pasteConfirmed,false);
+        ctx.mock.timers.tick(2400);
+        assert.equal(view.data.subView,'home');
+      }
+      view.onShowCodeInput();
+      view.onPasteCode();
+      ctx.mock.timers.tick(2400);
+      view.onSubmitCode();
+      assert.match(view.data.connectFeedback,/your own code/);
+      assert.equal(claims,0);
+      view.handleCloseCleanup();
+      service.getSnapshot=()=>unlinked;
+    });
+
+    await t.test('a missing QR canvas and an expired ticket return to the same disabled Copy row', () => {
+      const {view}=scanModal('qr');
+      const ticket={code:'K7M9P2XR',displayCode:'K7M9-P2XR',qrPayload:'epsync://v1/pair?c=K7M9P2XR',
+        groupId:'g',deviceId:'a',expiresAtMs:300000,serverTimeMs:1};
+      view.setData({qrSettled:true,qrReady:true,qrVerifiedCode:ticket.code,displayCode:ticket.displayCode,qrPayload:ticket.qrPayload});
+      view.createSelectorQuery=()=>({select(){return this;},fields(){return this;},exec(cb:any){cb([]);}});
+      view.drawQrCanvas(ticket.qrPayload,3);
+      assert.equal(view.data.actionFeedback.target,'qr');
+      assert.equal(view.data.qrReady,false);
+      assert.equal(view.data.displayCode,'');
+      view.applySnapshot({...unlinked,activeTicket:ticket,ticketStatus:'expired',ticketVerified:false,pairingRemainingMs:0});
+      assert.equal(view.data.ticketExpired,true);
+      assert.equal(view.data.subView,'qr');
+      assert.equal(view.data.qrSettled,true);
+      assert.equal(view.data.qrPayload,'');
+      view.handleCloseCleanup();
     });
 
     await t.test('only a new background error shows one non-blocking toast',()=>{

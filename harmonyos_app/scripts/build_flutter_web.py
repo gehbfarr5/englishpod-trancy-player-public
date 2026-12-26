@@ -364,7 +364,7 @@ def patch_staged_app(stage_dir: Path) -> None:
     )
     src = replace_once(
         src,
-        "    _splashAnimationController.forward();",
+        "    _startSplashAnimation();",
         "    _selectedFilter.addListener(() => _publishHarmonyState(_paletteFor(context)));\n"
         "    globalContext.setProperty(\n"
         "      'epDispatchCommand'.toJS,\n"
@@ -557,7 +557,14 @@ def main() -> None:
         print('==> Offline pub get failed; retrying online flutter pub get')
         subprocess.run([str(FLUTTER_BIN), 'pub', 'get'], cwd=STAGE_DIR, check=True)
 
-    build_cmd = [str(FLUTTER_BIN), 'build', 'web', '--release', '--no-web-resources-cdn']
+    build_cmd = [
+        str(FLUTTER_BIN),
+        'build',
+        'web',
+        '--release',
+        '--no-web-resources-cdn',
+        '--dart-define=WEB_AUDIO_ROOT=/audio/',
+    ]
     if EP_SYNC_API_BASE:
         build_cmd.append(f'--dart-define=EP_SYNC_API_BASE={EP_SYNC_API_BASE}')
     print('==> Building Flutter CanvasKit Web bundle (--release --no-web-resources-cdn)')

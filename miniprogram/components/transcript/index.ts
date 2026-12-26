@@ -3,7 +3,7 @@
  *
  * 纯渲染 + 事件上抛：
  *   - 点击任意行 → `lineTap`（`detail = { segIdx }`）；
- *   - 点击舞台盒子头部 → `toggle`（转发自 `stage-box`，`detail = { boxGroupId }`）。
+ *   - 点击例句或词组练习头部 → `toggleBox`（转发自 `stage-box`，`detail = { boxGroupId }`）。
  *
  * 行 id 为 `seg-<下标>`，父级可用 `scroll-into-view` 自动定位当前句。
  * ⚠️ Part 0 收敛后不再接收/透传 `activeWordIdx`（iOS 无逐词高亮）。

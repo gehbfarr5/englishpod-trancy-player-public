@@ -22,6 +22,7 @@ enum ManualSyncResult {
 class SyncEngine extends ChangeNotifier {
   final SyncApiClient apiClient;
   final SyncKeyValueStore kvStore;
+  final SecureTokenStore? _secureTokenStore;
   final SyncProgressBridge bridge;
   final String baseUrl;
   final String platform;
@@ -30,6 +31,7 @@ class SyncEngine extends ChangeNotifier {
   final Duration seekDebounce;
   final Duration heartbeatInterval;
   final Duration pollInterval;
+  bool _tokenStoredInKeychain = false;
 
   SyncStateSnapshot _state = SyncStateSnapshot();
   SyncStatus _status = SyncStatus.unlinked;
@@ -73,6 +75,7 @@ class SyncEngine extends ChangeNotifier {
   SyncEngine({
     required this.apiClient,
     required this.kvStore,
+    SecureTokenStore? secureTokenStore,
     required this.bridge,
     required this.baseUrl,
     required this.platform,
@@ -81,7 +84,8 @@ class SyncEngine extends ChangeNotifier {
     this.seekDebounce = const Duration(seconds: 2),
     this.heartbeatInterval = const Duration(seconds: 45),
     this.pollInterval = const Duration(seconds: 2),
-  }) : _clock = clock ?? DateTime.now;
+  })  : _secureTokenStore = secureTokenStore ?? defaultSecureTokenStore(),
+        _clock = clock ?? DateTime.now;
 
   bool get isInitialized => _initialized;
   bool get isConfigured => baseUrl.isNotEmpty;
@@ -186,6 +190,23 @@ class SyncEngine extends ChangeNotifier {
     } else if (!isLinked) {
       _state.deviceName = _modelUpgrade ?? _state.deviceName;
     }
+    final store = _secureTokenStore;
+    if (store != null) {
+      final keychainToken = await store.read(kSyncDeviceTokenKeychainKey);
+      if (keychainToken != null && keychainToken.isNotEmpty) {
+        _state.deviceToken = keychainToken;
+        _tokenStoredInKeychain = true;
+      } else if (_state.deviceToken.isNotEmpty) {
+        final migrated = await store.write(
+          kSyncDeviceTokenKeychainKey,
+          _state.deviceToken,
+        );
+        if (migrated) {
+          _tokenStoredInKeychain = true;
+          await _persistState();
+        }
+      }
+    }
     if (_state.platform.isEmpty) {
       _state.platform = platform;
     }
@@ -208,8 +229,38 @@ class SyncEngine extends ChangeNotifier {
     _safeNotify();
   }
 
+  Map<String, dynamic> _serializedStateForPrefs() {
+    final json = _state.toJson();
+    if (_tokenStoredInKeychain) {
+      json['deviceToken'] = '';
+    }
+    return json;
+  }
+
   Future<void> _persistState() async {
-    await kvStore.write(kSyncStorageKey, jsonEncode(_state.toJson()));
+    final store = _secureTokenStore;
+    if (store != null) {
+      if (_state.deviceToken.isNotEmpty) {
+        _tokenStoredInKeychain = await store.write(
+          kSyncDeviceTokenKeychainKey,
+          _state.deviceToken,
+        );
+      } else {
+        await store.delete(kSyncDeviceTokenKeychainKey);
+        _tokenStoredInKeychain = false;
+      }
+    } else {
+      _tokenStoredInKeychain = false;
+    }
+    await kvStore.write(kSyncStorageKey, jsonEncode(_serializedStateForPrefs()));
+  }
+
+  bool _isPersistedCredentialsMatch(String? raw) {
+    if (raw == null) return false;
+    final map = jsonDecode(raw) as Map;
+    if (map['deviceId'] != _state.deviceId) return false;
+    if (_tokenStoredInKeychain) return true;
+    return map['deviceToken'] == _state.deviceToken;
   }
 
   void _updateClockOffset(int serverTimeMs) {
@@ -332,11 +383,7 @@ class SyncEngine extends ChangeNotifier {
 
     if (api is SyncPairingConsentApi) {
       final raw = await kvStore.read(kSyncStorageKey);
-      if (_state.isLinked &&
-          (raw == null ||
-              ((jsonDecode(raw) as Map)['deviceId'] != _state.deviceId ||
-                  (jsonDecode(raw) as Map)['deviceToken'] !=
-                      _state.deviceToken))) {
+      if (_state.isLinked && !_isPersistedCredentialsMatch(raw)) {
         throw StateError('Pairing credentials not persisted');
       }
       await _attempts.clear();
@@ -475,7 +522,9 @@ class SyncEngine extends ChangeNotifier {
     stopPairingPoll();
     if (_activeTicket == null ||
         !_state.isLinked ||
-        _lastPairingStatus?.status == 'expired') return;
+        _lastPairingStatus?.status == 'expired') {
+      return;
+    }
     if (apiClient is SyncApiClientV2) {
       _pairingLongPollActive = true;
       unawaited(_runPairingLongPollLoop(_pairPollGeneration));
@@ -510,7 +559,9 @@ class SyncEngine extends ChangeNotifier {
         if (!_pairingLongPollActive ||
             _disposed ||
             generation != _pairPollGeneration ||
-            _activeTicket?.code != ticket.code) return;
+            _activeTicket?.code != ticket.code) {
+          return;
+        }
         await _applyPairingStatus(st);
         if (st.status == 'consumed' || st.status == 'expired') {
           return;
@@ -578,7 +629,9 @@ class SyncEngine extends ChangeNotifier {
         code: ticket.code,
       );
       if (generation == _pairPollGeneration &&
-          _activeTicket?.code == ticket.code) await _applyPairingStatus(st);
+          _activeTicket?.code == ticket.code) {
+        await _applyPairingStatus(st);
+      }
     } on SyncApiException catch (e) {
       if (generation == _pairPollGeneration && e.code == 'DEVICE_REVOKED') {
         await _handleRevoked();
@@ -623,7 +676,7 @@ class SyncEngine extends ChangeNotifier {
       throw const SyncApiException(
         statusCode: 400,
         code: 'INVALID_CODE',
-        message: '请输入有效的 8 位配对码',
+        message: 'Enter a valid 8-character pairing code.',
       );
     }
 
@@ -730,7 +783,7 @@ class SyncEngine extends ChangeNotifier {
         throw const SyncApiException(
           statusCode: 500,
           code: 'MISSING_TOKEN',
-          message: '配对响应缺少设备凭证，请重试',
+          message: 'Pairing response was missing a device token. Please retry.',
         );
       }
 
@@ -753,10 +806,9 @@ class SyncEngine extends ChangeNotifier {
       await _persistState();
       if (api is SyncPairingConsentApi) {
         final raw = await kvStore.read(kSyncStorageKey);
-        if (raw == null ||
-            ((jsonDecode(raw) as Map)['deviceId'] != _state.deviceId ||
-                (jsonDecode(raw) as Map)['deviceToken'] != _state.deviceToken))
+        if (!_isPersistedCredentialsMatch(raw)) {
           throw StateError('Pairing credentials not persisted');
+        }
         await _attempts.clear();
       }
       membershipCommitted = true;
@@ -778,16 +830,17 @@ class SyncEngine extends ChangeNotifier {
       startRealtime();
       if (res.alreadyInGroup) {
         _pairOutcome = SyncPairOutcome.alreadyConnected;
-        _statusMessage = '当前设备已在该同步组中';
+        _statusMessage = 'This device is already in the sync group.';
       } else if (!_remoteChecked || _status != SyncStatus.synced) {
         _pairOutcome = SyncPairOutcome.syncPending;
         _statusMessage = 'Device connected. Sync pending.';
       } else if (res.merged && prevDeviceCount >= 2) {
         _pairOutcome = SyncPairOutcome.completed;
-        _statusMessage = '已智能合并同步组，共 ${res.devices.length} 台设备互通进度';
+        _statusMessage =
+            'Devices merged. ${res.devices.length} devices now stay in sync.';
       } else {
         _pairOutcome = SyncPairOutcome.completed;
-        _statusMessage = '已加入同步组，多端进度已合并';
+        _statusMessage = 'Device connected. Progress synced.';
       }
       _safeNotify();
       return res;
@@ -985,10 +1038,12 @@ class SyncEngine extends ChangeNotifier {
         // The engine records typed failure and retains pending data.
       }
       if (_disposed || !_state.isLinked) return ManualSyncResult.disconnected;
-      if (generation != _membershipGeneration || _pairMutationInProgress)
+      if (generation != _membershipGeneration || _pairMutationInProgress) {
         return ManualSyncResult.unavailable;
-      if (_status == SyncStatus.error || _errorCode == 'UNKNOWN_ERROR')
+      }
+      if (_status == SyncStatus.error || _errorCode == 'UNKNOWN_ERROR') {
         return ManualSyncResult.error;
+      }
       if (_errorCode == 'NETWORK_ERROR') return ManualSyncResult.offline;
       if (pendingCount > 0) return ManualSyncResult.pending;
       if (_status == SyncStatus.pendingOffline) return ManualSyncResult.offline;
@@ -1272,7 +1327,7 @@ class SyncEngine extends ChangeNotifier {
       if (forcePull) {
         if (manualSyncActive) {
           final saved = await kvStore.read(kSyncStorageKey);
-          if (saved != jsonEncode(_state.toJson())) {
+          if (saved != jsonEncode(_serializedStateForPrefs())) {
             throw const SyncApiException(
                 statusCode: 500,
                 code: 'SYNC_PERSIST_FAILED',
@@ -1582,7 +1637,7 @@ class SyncEngine extends ChangeNotifier {
       if (targetDeviceId == _state.deviceId || targetDeviceId == 'me') {
         await _clearCredentials(
           nextStatus: SyncStatus.unlinked,
-          message: '已退出同步组，本地学习进度完整保留',
+          message: 'Left sync group. Local progress kept.',
         );
       } else {
         _membershipGeneration++;
@@ -1607,7 +1662,7 @@ class SyncEngine extends ChangeNotifier {
     } on SyncApiException {
       await _clearCredentials(
         nextStatus: SyncStatus.unlinked,
-        message: '已从本机断开同步，本地学习进度完整保留',
+        message: 'Disconnected from this device. Local progress kept.',
       );
     }
   }
@@ -1615,7 +1670,7 @@ class SyncEngine extends ChangeNotifier {
   Future<void> _handleRevoked() async {
     await _clearCredentials(
       nextStatus: SyncStatus.revoked,
-      message: '同步连接已断开，本地学习进度已保留',
+      message: 'Sync disconnected. Local progress kept.',
     );
   }
 
@@ -1652,27 +1707,27 @@ class SyncEngine extends ChangeNotifier {
     if (err is SyncApiException) {
       switch (err.code) {
         case 'INVALID_CODE':
-          return '设备码格式不正确，请核对 8 位字符';
+          return 'Invalid pairing code format. Check all 8 characters.';
         case 'CODE_NOT_FOUND':
-          return '设备码不存在，请检查是否输入有误';
+          return 'Pairing code not found. Check for typos.';
         case 'CODE_USED':
-          return '该设备码已被使用，请在原设备重新生成';
+          return 'This pairing code was already used. Generate a new one.';
         case 'CODE_EXPIRED':
-          return '设备码已过期（超过 5 分钟），请重新生成';
+          return 'Pairing code expired (5 min limit). Generate a new one.';
         case 'GROUP_FULL':
-          return '当前同步组已达 10 台设备上限，请先移除闲置设备';
+          return 'Sync group reached the 10-device limit. Remove an unused device first.';
         case 'RATE_LIMITED':
           return err.retryAfterSec > 0
-              ? '操作过于频繁，请 ${err.retryAfterSec} 秒后再试'
-              : '操作过于频繁，请稍后再试';
+              ? 'Too many attempts. Try again in ${err.retryAfterSec}s.'
+              : 'Too many attempts. Try again shortly.';
         case 'SYNC_NOT_CONFIGURED':
-          return '当前构建未配置同步服务端地址';
+          return 'Sync server is not configured in this build.';
         case 'NETWORK_ERROR':
-          return '网络不可用，变更已暂存本地，联网后自动同步';
+          return 'Offline. Changes saved locally and will sync automatically.';
       }
       return err.message;
     }
-    return '同步暂不可用，稍后自动重试';
+    return 'Sync unavailable. Retrying automatically.';
   }
 
   @override

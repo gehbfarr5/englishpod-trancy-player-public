@@ -38,6 +38,19 @@ test('Harmony build preflight checks the staged Flutter Web bundle offline', t =
   writeFileSync(join(web, 'main.dart.js'), '// fixture');
   const fresh = run();
   assert.equal(fresh.status, 0, fresh.stderr);
+  writeFileSync(
+    join(web, 'main.dart.js'),
+    'const api = "https://43.155.232.185:8888/api/sync/v1"; const audio = "/audio/";'
+  );
+  assert.equal(run().status, 0, 'sync API base and relative /audio/ root must be allowed');
+  writeFileSync(
+    join(web, 'main.dart.js'),
+    'const audio = "https://43.155.232.185:8888/audio/";'
+  );
+  const badAudio = run();
+  assert.equal(badAudio.status, 1);
+  assert.match(badAudio.stderr, /43\.155\.232\.185:8888\/audio\/.*WEB_AUDIO_ROOT=\/audio\//);
+  writeFileSync(join(web, 'main.dart.js'), '// fixture');
   writeFileSync(join(root, 'flutter_app/pubspec.yaml'), 'version: 1.0.39+41\n');
   assert.match(run().stderr, /pubspec\.yaml must match AppScope/);
 });

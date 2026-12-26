@@ -127,7 +127,7 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  background-color: var(--ep-accent);
+  background-color: var(--ep-accent-cta-bg);
   border-radius: var(--ep-hero-radius);
   box-shadow: 0 6px 16px var(--ep-accent-soft);
   overflow: hidden;
@@ -193,7 +193,7 @@
 }
 
 .dock__play.is-unlock {
-  background-color: var(--ep-accent);
+  background-color: var(--ep-accent-cta-bg);
   box-shadow: 0 6px 16px var(--ep-accent-soft);
 }
 
@@ -272,7 +272,7 @@
 }
 
 .dock__util-btn.is-on .ic {
-  background-color: var(--ep-accent);
+  background-color: var(--ep-accent-text);
 }
 
 .ic--prev-lesson {
@@ -307,6 +307,6 @@
   margin-left: var(--ep-speed-gap);
   font-size: var(--ep-speed-font);
   font-weight: var(--ep-fw-heavy);
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
   font-variant-numeric: tabular-nums;
 }

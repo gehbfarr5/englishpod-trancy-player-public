@@ -35,11 +35,29 @@ _flutter.loader.load({
       window.englishpodBootError = String(error);
       console.error('EnglishPod bootstrap failed', error);
       const loading = document.getElementById('loading');
-      if (loading) {
-        const retry = document.createElement('button');
-        retry.textContent = 'Couldn’t open · Retry';
-        retry.onclick = () => window.location.reload();
-        loading.replaceChildren(retry);
+      let isHarmony = false;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        isHarmony = window.location.hostname === 'app.englishpod.local' || params.get('epHost') === 'harmonyos';
+      } catch (_) {}
+      if (isHarmony) {
+        loading?.remove();
+      } else if (loading) {
+        loading.setAttribute('role', 'alert');
+        loading.setAttribute('aria-label', 'EnglishPod failed to load');
+        loading.innerHTML = '';
+        const box = document.createElement('div');
+        box.style.cssText = 'text-align:center;padding:24px;max-width:340px;';
+        const title = document.createElement('p');
+        title.textContent = 'EnglishPod could not load.';
+        title.style.cssText = 'margin:0 0 16px;font:600 16px system-ui;';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'Retry';
+        btn.addEventListener('click', () => window.location.reload());
+        box.appendChild(title);
+        box.appendChild(btn);
+        loading.appendChild(box);
       }
     }
   }

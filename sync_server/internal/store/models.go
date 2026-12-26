@@ -73,11 +73,12 @@ type DeviceSummary struct {
 
 // ClaimPairResult contains credentials and device list returned after claiming a ticket.
 type ClaimPairResult struct {
-	Replayed bool `json:"-"`
+	Replayed       bool            `json:"-"`
 	GroupID        string          `json:"groupId"`
 	DeviceID       string          `json:"deviceId"`
 	DeviceToken    string          `json:"deviceToken,omitempty"`
 	ServerSeq      int64           `json:"serverSeq"`
+	DevicesRev     int64           `json:"devicesRev,omitempty"`
 	Devices        []DeviceSummary `json:"devices"`
 	Merged         bool            `json:"merged,omitempty"`
 	AlreadyInGroup bool            `json:"alreadyInGroup,omitempty"`
@@ -146,6 +147,8 @@ type PushResult struct {
 	AcceptedLessons   []string           `json:"acceptedLessons"`
 	RejectedConflicts []RejectedConflict `json:"rejectedConflicts"`
 	LastOpened        *LastOpenedOutput  `json:"lastOpened,omitempty"`
+	LastOpenedChanged bool               `json:"-"`
+	Mutated           bool               `json:"-"`
 }
 
 // LessonPullOutput is one lesson row returned by GET /api/sync/v1/sync/pull.
@@ -186,6 +189,8 @@ type SyncResult struct {
 	RejectedConflicts []RejectedConflict `json:"rejectedConflicts"`
 	LastOpened        *LastOpenedOutput  `json:"lastOpened"`
 	Lessons           []LessonPullOutput `json:"lessons"`
+	LastOpenedChanged bool               `json:"-"`
+	Mutated           bool               `json:"-"`
 }
 
 // StoreStats reports in-memory cache and database metrics for observability.

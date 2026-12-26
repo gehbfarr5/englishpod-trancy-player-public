@@ -20,8 +20,9 @@ export interface RecordedCall {
   /** 本次 patch 的顶层 key。 */
   keys: string[];
   playerScrollTop?: number;
+  playerScrollTopPb?: number;
   activeSegIdx?: number;
-  blocks?: number;
+  blocksPb?: number;
   scrollIntoView?: string;
   positionLabel?: string;
   activeTrack?: string;
@@ -64,20 +65,27 @@ export async function connect(port: number): Promise<AutomatorMiniProgram> {
   );
 }
 
-const TAB_INDEX = { pb: 0, dg: 1 } as const;
+const PLAYER_TRACK = 'pb' as const;
+const TRANSCRIPT_SELECTOR = '#transcript-pb';
+const VIEWPORT_SELECTOR = '#pbViewport';
 
 /**
  * 打开课程播放页。
  *
- * ⚠️ 页面**只认** `lessonId` / `intent` / `diagnostics`：`track=` 与 `autoplay=`
- * 都不是契约参数（早期 e2e 曾误当参数用，导致「以为在 DG、实际在 PB」）。
- * 因此目标音轨一律用「点标签」达成，暂停一律用页面自身的 `pause()`。
+ * M4 单源 Podcast 播放器契约：仅支持 `pb` 音轨，渲染键为 `blocksPb` / `playerScrollTopPb`。
+ * 页面**只认** `lessonId` / `intent` / `diagnostics`。
  */
 export async function openLesson(
   mp: AutomatorMiniProgram,
   lessonId: string,
   options: { track?: 'pb' | 'dg'; pause?: boolean; timeoutMs?: number } = {},
 ): Promise<AutomatorPage> {
+  if (options.track && options.track !== PLAYER_TRACK) {
+    throw new EnvError(
+      'TRACK_NOT_SUPPORTED',
+      `M4 小程序播放器已收敛为单一 Podcast (pb) 视口，不支持音轨 ${options.track}`,
+    );
+  }
   const timeoutMs = options.timeoutMs ?? 20_000;
   await mp.evaluate(function (id: string) {
     try {
@@ -91,18 +99,6 @@ export async function openLesson(
   const page = await mp.reLaunch(`/pages/player/index?lessonId=${lessonId}&intent=library`);
   await waitForBlocks(page, timeoutMs);
 
-  if (options.track && options.track !== 'pb') {
-    await tapTab(page, TAB_INDEX[options.track]);
-    await waitForBlocks(page, timeoutMs);
-    const data = await page.data();
-    if (String(data.activeTrack) !== options.track) {
-      throw new EnvError(
-        'TRACK_SWITCH_NOT_APPLIED',
-        `切轨未生效：期望 ${options.track}，实际 ${String(data.activeTrack)}`,
-      );
-    }
-  }
-
   if (options.pause) {
     await invokePageMethod(mp, 'pause');
     await page.waitFor(200);
@@ -110,12 +106,12 @@ export async function openLesson(
   return page;
 }
 
-/** 轮询直到台本渲染（blocks 非空）；加载报错时立即失败。 */
+/** 轮询直到台本渲染（blocksPb 非空）；加载报错时立即失败。 */
 async function waitForBlocks(page: AutomatorPage, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const data = await page.data();
-    const blocks = Array.isArray(data.blocks) ? data.blocks.length : 0;
+    const blocks = Array.isArray(data.blocksPb) ? data.blocksPb.length : 0;
     if (blocks > 0) {
       return;
     }
@@ -184,11 +180,14 @@ export async function installRecorder(mp: AutomatorMiniProgram): Promise<{ path:
         keys: Object.keys(patch || {}),
       };
       if (patch) {
-        if ('playerScrollTop' in patch) entry.playerScrollTop = patch.playerScrollTop;
+        if ('playerScrollTopPb' in patch) {
+          entry.playerScrollTopPb = patch.playerScrollTopPb;
+          entry.playerScrollTop = patch.playerScrollTopPb;
+        }
         if ('activeSegIdx' in patch) entry.activeSegIdx = patch.activeSegIdx;
         if ('activeTrack' in patch) entry.activeTrack = patch.activeTrack;
         if ('positionLabel' in patch) entry.positionLabel = patch.positionLabel;
-        if (Array.isArray(patch.blocks)) entry.blocks = patch.blocks.length;
+        if (Array.isArray(patch.blocksPb)) entry.blocksPb = patch.blocksPb.length;
         if ('scrollIntoView' in patch) entry.scrollIntoView = patch.scrollIntoView;
       }
       rec.calls.push(entry);
@@ -199,7 +198,7 @@ export async function installRecorder(mp: AutomatorMiniProgram): Promise<{ path:
     return {
       path: String((page as unknown as { route?: string }).route || ''),
       segIdx: Number(data.activeSegIdx),
-      scrollTop: Number(data.playerScrollTop),
+      scrollTop: Number(data.playerScrollTopPb ?? 0),
     };
   });
 }
@@ -226,20 +225,17 @@ export async function resetRecorder(mp: AutomatorMiniProgram): Promise<void> {
   });
 }
 
-/** 点击轨道标签（Podcast / Dialogue / Vocab）。 */
-export async function tapTab(page: AutomatorPage, index: number): Promise<void> {
-  const tabs = await page.$$('.pl__seg-item');
-  if (tabs.length <= index) {
-    throw new EnvError('TAB_NOT_FOUND', `轨道标签数量不足：期望 >${index}，实际 ${tabs.length}`);
-  }
-  await tabs[index].tap();
+/** M4 单源 Podcast 播放器已移除轨道 Tab 切换；保留函数避免调用方断链并明确报错。 */
+export async function tapTab(_page: AutomatorPage, _index: number): Promise<void> {
+  throw new EnvError(
+    'TABS_REMOVED',
+    'M4 小程序播放器已收敛为单一 Podcast (pb) 视口，不再存在轨道 Tab',
+  );
 }
 
 /** 点击台本第 `segIdx` 句（真实触摸，等价于用户点字幕行）。 */
 export async function tapTranscriptRow(page: AutomatorPage, segIdx: number): Promise<boolean> {
-  const data = await page.data();
-  const track = String(data.activeTrack ?? 'pb');
-  let transcript = await page.$(`#transcript-${track}`);
+  let transcript = await page.$(TRANSCRIPT_SELECTOR);
   if (!transcript) {
     transcript = await page.$('#transcript');
   }
@@ -254,15 +250,13 @@ export async function tapTranscriptRow(page: AutomatorPage, segIdx: number): Pro
   return true;
 }
 
-/** 读视口的真实滚动位移（兼容 CSS Transform 视口与 scroll-view）；读不到时返回 -1。 */
+/** 读视口的真实滚动位移（M4 单源 Podcast 视口 `#pbViewport`）；读不到时返回 -1。 */
 export async function readRealScrollTop(page: AutomatorPage): Promise<number> {
   const data = await page.data();
-  const track = String(data.activeTrack ?? 'pb');
-  const translateYProp = track === 'dg' ? 'translateYDg' : 'translateYPb';
-  if (typeof data[translateYProp] === 'number') {
-    return Number(data[translateYProp]);
+  if (typeof data.translateYPb === 'number') {
+    return Number(data.translateYPb);
   }
-  let viewport = await page.$(`#${track}Viewport`);
+  let viewport = await page.$(VIEWPORT_SELECTOR);
   if (!viewport) {
     viewport = await page.$('#transcriptViewport');
   }
@@ -274,20 +268,19 @@ export async function readRealScrollTop(page: AutomatorPage): Promise<number> {
   return Number.isFinite(num) ? num : -1;
 }
 
-/** 采集当前渲染事实。 */
+/** 采集当前渲染事实（M4 单源 Podcast 播放器契约）。 */
 export async function readFacts(page: AutomatorPage): Promise<RenderFacts> {
   const data = await page.data();
-  const track = String(data.activeTrack ?? 'pb');
-  let transcript: AutomatorElement | null = await page.$(`#transcript-${track}`);
+  let transcript: AutomatorElement | null = await page.$(TRANSCRIPT_SELECTOR);
   if (!transcript) {
     transcript = await page.$('#transcript');
   }
   const rows = transcript ? await transcript.$$('.tr__row') : [];
   const activeRows = transcript ? await transcript.$$('.is-active-line') : [];
   return {
-    activeTrack: String(data.activeTrack ?? ''),
+    activeTrack: String(data.activeTrack ?? PLAYER_TRACK),
     activeSegIdx: Number(data.activeSegIdx ?? -1),
-    playerScrollTop: Number(data.playerScrollTop ?? -1),
+    playerScrollTop: Number(data.playerScrollTopPb ?? -1),
     positionLabel: String(data.positionLabel ?? ''),
     playerProgressPct: Number(data.playerProgressPct ?? -1),
     realScrollTop: await readRealScrollTop(page),
@@ -311,13 +304,11 @@ export interface ActiveRowRect {
  * 不用 `scrollTop > 0` 判落位：短台本（如 DG）全部行本来就在首屏，滚动 0 也对。
  */
 export async function readActiveRowRect(page: AutomatorPage): Promise<ActiveRowRect | null> {
-  const data = await page.data();
-  const track = String(data.activeTrack ?? 'pb');
-  let transcript = await page.$(`#transcript-${track}`);
+  let transcript = await page.$(TRANSCRIPT_SELECTOR);
   if (!transcript) {
     transcript = await page.$('#transcript');
   }
-  let viewport = await page.$(`#${track}Viewport`);
+  let viewport = await page.$(VIEWPORT_SELECTOR);
   if (!viewport) {
     viewport = await page.$('#transcriptViewport');
   }

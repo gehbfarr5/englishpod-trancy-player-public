@@ -18,6 +18,7 @@ interface BridgePayload {
   scanId?: string;
   screen?: string;
   ready?: boolean;
+  bootError?: string;
   isDark?: boolean;
   themePref?: string;
   isPlaying?: boolean;
@@ -65,6 +66,7 @@ export class PlayerStore {
   @Trace insetsReady: boolean = false;
   @Trace flutterReady: boolean = false;
   @Trace splashDismissed: boolean = false;
+  @Trace launchError: string = '';
 
   readonly webController: webview.WebviewController = new webview.WebviewController();
   @Trace pasteBounds: PasteBounds | null = null;
@@ -100,6 +102,7 @@ export class PlayerStore {
     // The singleton can survive UIAbility recreation within the same process.
     this.flutterReady = false;
     this.splashDismissed = false;
+    this.launchError = '';
     this.abilityContext = context;
     if (!this.hostPrefs) {
       try {
@@ -114,11 +117,12 @@ export class PlayerStore {
       this.recomputeEffectiveTheme();
     }
     if (!this.avSessionInitPromise && this.avSessionDeferredTimer === -1) {
-      // Defer AVSession creation slightly so EntryAbility cold start reaches frame 1 faster.
+      // Defer AVSession creation until after the splash completes (with safety fallback)
+      // so cold-start splash drawing never competes with media session IPC.
       this.avSessionDeferredTimer = setTimeout(() => {
         this.avSessionDeferredTimer = -1;
         this.ensureAvSessionInit();
-      }, 250);
+      }, 4000);
     }
   }
 
@@ -161,6 +165,11 @@ export class PlayerStore {
 
   markSplashDismissed(): void {
     this.splashDismissed = true;
+    if (this.avSessionDeferredTimer !== -1) {
+      clearTimeout(this.avSessionDeferredTimer);
+      this.avSessionDeferredTimer = -1;
+    }
+    this.ensureAvSessionInit();
   }
 
   updateSafeInsets(topVp: number, bottomVp: number): void {
@@ -229,6 +238,23 @@ export class PlayerStore {
     }
   }
 
+  invalidateScan(): void {
+    this.scanEpoch++;
+  }
+
+  reportLaunchError(reason: string, force: boolean = false): void {
+    if (!force && this.flutterReady) {
+      return;
+    }
+    const msg = reason.trim().length > 0 ? reason.trim() : 'Unable to load player.';
+    this.launchError = msg;
+    hilog.error(LOG_DOMAIN, LOG_TAG, '[EP_LAUNCH_ERROR]%{public}s', msg);
+  }
+
+  clearLaunchError(): void {
+    this.launchError = '';
+  }
+
   handleWebConsole(msg: string): void {
     // Flutter sends this only after a button action takes effect. Media state
     // updates also arrive for autoplay and OS controls and must stay silent.
@@ -244,12 +270,20 @@ export class PlayerStore {
     }
     if (msg === '[EP_SYNC_MODAL]open' || msg === '[EP_SYNC_MODAL]closed') {
       this.syncModalVisible = msg === '[EP_SYNC_MODAL]open';
-      if (!this.syncModalVisible) this.scanEpoch++;
+      if (!this.syncModalVisible) this.invalidateScan();
       this.pairingClipboard.setSheetVisible(this.syncModalVisible);
+      return;
+    }
+    if (msg.startsWith('[EP_BOOT_ERROR]') || msg.includes('EnglishPod bootstrap failed')) {
+      const reason = msg.startsWith('[EP_BOOT_ERROR]')
+        ? msg.substring('[EP_BOOT_ERROR]'.length)
+        : msg;
+      this.reportLaunchError(reason, true);
       return;
     }
     if (msg === '[EP_LIBRARY_PAINTED]') {
       this.flutterReady = true;
+      this.launchError = '';
       this.pushSafeInsetsToWeb();
       return;
     }
@@ -258,6 +292,10 @@ export class PlayerStore {
       hilog.info(LOG_DOMAIN, LOG_TAG, '[EP_BRIDGE]%{public}s', rawJson);
       try {
         const parsed = JSON.parse(rawJson) as BridgePayload;
+        if (typeof parsed.bootError === 'string' && parsed.bootError.length > 0) {
+          this.reportLaunchError(parsed.bootError, true);
+          return;
+        }
         if (parsed.action === 'scanQr') {
           if (parsed.scanId === undefined ||
             (typeof parsed.scanId === 'string' && /^[0-9]{1,18}-[0-9]{1,10}$/.test(parsed.scanId))) {
@@ -398,20 +436,6 @@ export class PlayerStore {
     }
   }
 
-  evalJsForTest(script: string): void {
-    try {
-      this.webController.runJavaScript(script, (err, result) => {
-        if (err) {
-          hilog.error(LOG_DOMAIN, LOG_TAG, '[EP_EVAL_ERR]%{public}s', String(err.message));
-        } else {
-          hilog.info(LOG_DOMAIN, LOG_TAG, '[EP_EVAL_RES]%{public}s', String(result ?? ''));
-        }
-      });
-    } catch (e) {
-      hilog.error(LOG_DOMAIN, LOG_TAG, 'runJavaScript failed: %{public}s', String(e));
-    }
-  }
-
   navigateBackInWeb(): void {
     this.sendCommandToWeb('back');
   }
@@ -492,39 +516,65 @@ export class PlayerStore {
     }
 
     const rawPath = relPath.startsWith('audio/') ? relPath : `flutter_web/${relPath}`;
-    const fullBuf = this.readRawBuffer(rawPath);
-    if (!fullBuf) {
-      if (relPath.startsWith('audio/')) {
-        hilog.info(LOG_DOMAIN, LOG_TAG, 'Redirecting unbundled audio %{public}s to Seoul server', relPath);
-        const redirect = new WebResourceResponse();
-        redirect.setResponseCode(307);
-        redirect.setReasonMessage('Temporary Redirect');
-        redirect.setResponseHeader([
-          { headerKey: 'Location', headerValue: `https://43.155.232.185:8888/${relPath}` },
-          { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
-        ]);
-        redirect.setResponseIsReady(true);
-        return redirect;
-      }
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Missing rawfile for %{public}s -> %{public}s', url, rawPath);
-      const notFound = new WebResourceResponse();
-      notFound.setResponseCode(404);
-      notFound.setReasonMessage('Not Found');
-      notFound.setResponseMimeType('text/plain');
-      notFound.setResponseEncoding('utf-8');
-      notFound.setResponseData('Not Found');
-      notFound.setResponseHeader([
-        { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
-      ]);
-      notFound.setResponseIsReady(true);
-      return notFound;
-    }
-
-    const mime = this.resolveMimeType(rawPath);
-    const encoding = this.isTextMime(mime) ? 'utf-8' : '';
     const rangeHeader = this.findHeader(request.getRequestHeader(), 'range');
 
+    if (rawPath.startsWith('audio/') && rawPath === this.cachedAudioPath && this.cachedAudioBuf) {
+      const response = new WebResourceResponse();
+      this.populateWebResponse(response, rawPath, this.cachedAudioBuf, rangeHeader);
+      response.setResponseIsReady(true);
+      return response;
+    }
+
+    // Serve rawfiles asynchronously off the ArkUI main thread so multi-MB bundle
+    // reads (main.dart.js / canvaskit.wasm / fonts) never stutter the UI or splash.
     const response = new WebResourceResponse();
+    response.setResponseIsReady(false);
+    this.abilityContext.resourceManager.getRawFileContent(rawPath)
+      .then((bytes: Uint8Array) => {
+        const buf: ArrayBuffer = (bytes.buffer instanceof ArrayBuffer &&
+          bytes.byteOffset === 0 &&
+          bytes.byteLength === bytes.buffer.byteLength)
+          ? bytes.buffer
+          : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        if (rawPath.startsWith('audio/')) {
+          this.cachedAudioPath = rawPath;
+          this.cachedAudioBuf = buf;
+        }
+        this.populateWebResponse(response, rawPath, buf, rangeHeader);
+        response.setResponseIsReady(true);
+      })
+      .catch(() => {
+        this.populateMissingResponse(response, url, relPath, rawPath);
+        response.setResponseIsReady(true);
+      });
+    return response;
+  }
+
+  private populateMissingResponse(response: WebResourceResponse, url: string, relPath: string, rawPath: string): void {
+    if (relPath.startsWith('audio/')) {
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'Redirecting unbundled audio %{public}s to Seoul server', relPath);
+      response.setResponseCode(307);
+      response.setReasonMessage('Temporary Redirect');
+      response.setResponseHeader([
+        { headerKey: 'Location', headerValue: `https://43.155.232.185:8888/${relPath}` },
+        { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+      ]);
+      return;
+    }
+    hilog.warn(LOG_DOMAIN, LOG_TAG, 'Missing rawfile for %{public}s -> %{public}s', url, rawPath);
+    response.setResponseCode(404);
+    response.setReasonMessage('Not Found');
+    response.setResponseMimeType('text/plain');
+    response.setResponseEncoding('utf-8');
+    response.setResponseData('Not Found');
+    response.setResponseHeader([
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+    ]);
+  }
+
+  private populateWebResponse(response: WebResourceResponse, rawPath: string, fullBuf: ArrayBuffer, rangeHeader?: string): void {
+    const mime = this.resolveMimeType(rawPath);
+    const encoding = this.isTextMime(mime) ? 'utf-8' : '';
     response.setResponseMimeType(mime);
     response.setResponseEncoding(encoding);
 
@@ -552,41 +602,58 @@ export class PlayerStore {
           { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
           { headerKey: 'Cache-Control', headerValue: 'no-cache' }
         ]);
-        response.setResponseIsReady(true);
-        return response;
+        return;
       }
     }
 
     response.setResponseCode(200);
     response.setReasonMessage('OK');
     response.setResponseData(fullBuf);
+    const cacheHeader = this.resolveCacheControl(rawPath);
     response.setResponseHeader([
       { headerKey: 'Accept-Ranges', headerValue: 'bytes' },
       { headerKey: 'Content-Length', headerValue: `${fullBuf.byteLength}` },
-      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Cache-Control', headerValue: cacheHeader }
     ]);
-    response.setResponseIsReady(true);
-    return response;
   }
 
-  private readRawBuffer(rawPath: string): ArrayBuffer | undefined {
-    if (!this.abilityContext) {
-      return undefined;
+  private resolveCacheControl(rawPath: string): string {
+    if (rawPath.startsWith('audio/')) {
+      return 'no-cache';
     }
-    if (rawPath.startsWith('audio/') && rawPath === this.cachedAudioPath && this.cachedAudioBuf) {
-      return this.cachedAudioBuf;
+    const lower = rawPath.toLowerCase();
+    const slashIdx = lower.lastIndexOf('/');
+    const fileName = slashIdx >= 0 ? lower.substring(slashIdx + 1) : lower;
+    if (
+      fileName === 'index.html' ||
+      fileName === 'flutter_bootstrap.js' ||
+      fileName === 'main.dart.js' ||
+      lower.endsWith('.html') ||
+      lower.endsWith('.json')
+    ) {
+      return 'no-cache, no-store, must-revalidate';
     }
-    try {
-      const bytes = this.abilityContext.resourceManager.getRawFileContentSync(rawPath);
-      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      if (rawPath.startsWith('audio/')) {
-        this.cachedAudioPath = rawPath;
-        this.cachedAudioBuf = buf;
-      }
-      return buf;
-    } catch {
-      return undefined;
+    if (lower.endsWith('.js') || lower.endsWith('.mjs')) {
+      return /[._-][a-f0-9]{8,}\.m?js$/.test(fileName)
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache, no-store, must-revalidate';
     }
+    if (
+      lower.endsWith('.otf') ||
+      lower.endsWith('.ttf') ||
+      lower.endsWith('.woff') ||
+      lower.endsWith('.woff2') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.svg') ||
+      lower.endsWith('.wasm')
+    ) {
+      return 'public, max-age=31536000, immutable';
+    }
+    return 'no-cache, no-store, must-revalidate';
   }
 
   private findHeader(headers: Array<Header>, keyLower: string): string | undefined {
@@ -622,6 +689,7 @@ export class PlayerStore {
   }
 
   dispose(): void {
+    this.invalidateScan();
     if (this.avSessionDeferredTimer !== -1) {
       clearTimeout(this.avSessionDeferredTimer);
       this.avSessionDeferredTimer = -1;

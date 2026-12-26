@@ -44,11 +44,11 @@
 }
 
 .lcard.is-done .lcard__index-text {
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
 }
 
 .lcard.is-current .lcard__index-text {
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
 }
 
 .lcard__main {
@@ -142,5 +142,5 @@
 }
 
 .lcard__status.is-highlight .lcard__status-text {
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
 }

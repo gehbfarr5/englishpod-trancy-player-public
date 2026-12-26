@@ -89,13 +89,13 @@ class PlaybackContractPolicy {
       case CourseEntryIntent.continueListening:
         // EP-PBC-001: Continue card ALWAYS targets PB.
         // If completed -> 00:00; if uncompleted -> restore saved PB breakpoint.
-        // Explicitly requests playback. Does NOT change lastOpenedLesson anchor.
+        // Inherits current playing/paused state (WEB-01 / MOB-02). Does NOT change lastOpenedLesson anchor.
         final double pos = isTargetCompleted ? 0.0 : _sanitizeRestoreSec(savedPbSec, pbDurationSec);
         return PlaybackTransitionDecision(
           targetLessonId: targetLessonId,
           targetTrack: 'pb',
           targetPositionSec: pos,
-          requestPlay: true,
+          requestPlay: isCurrentlyPlaying,
           updateLastOpened: false,
         );
 

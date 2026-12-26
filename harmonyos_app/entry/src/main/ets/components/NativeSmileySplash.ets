@@ -17,13 +17,51 @@ function easeOutCubic(t: number): number {
   return 1 - x * x * x;
 }
 
-function easeInOutCubic(t: number): number {
+function easeOutQuad(t: number): number {
+  const x = 1 - clamp01(t);
+  return 1 - x * x;
+}
+
+function easeInOutQuad(t: number): number {
   const x = clamp01(t);
   if (x < 0.5) {
-    return 4 * x * x * x;
+    return 2 * x * x;
   }
   const u = -2 * x + 2;
-  return 1 - (u * u * u) / 2;
+  return 1 - (u * u) / 2;
+}
+
+interface GapKnot {
+  da: number;
+  r: number;
+}
+
+const HEAD_CX = 53.5;
+const HEAD_CY = 54.0;
+const HEAD_START_ANGLE = Math.atan2(29.54 - HEAD_CY, 53.18 - HEAD_CX);
+const HEAD_GAP_KNOTS: Array<GapKnot> = [
+  { da: 0.0000, r: 24.46 },
+  { da: 0.1110, r: 23.68 },
+  { da: 0.2911, r: 22.53 },
+  { da: 0.5689, r: 20.65 },
+  { da: 0.7818, r: 19.33 },
+  { da: 1.0764, r: 17.71 }
+];
+const HEAD_TAIL_END_DA = 1.0764;
+const HEAD_TOTAL_SWEEP = 2 * Math.PI + HEAD_TAIL_END_DA;
+
+function gapRadiusAt(da: number): number {
+  if (da <= HEAD_GAP_KNOTS[0].da) {
+    return HEAD_GAP_KNOTS[0].r;
+  }
+  for (let i = 0; i < HEAD_GAP_KNOTS.length - 1; i++) {
+    const k0 = HEAD_GAP_KNOTS[i];
+    const k1 = HEAD_GAP_KNOTS[i + 1];
+    if (da >= k0.da && da <= k1.da) {
+      return k0.r + ((da - k0.da) / (k1.da - k0.da)) * (k1.r - k0.r);
+    }
+  }
+  return 0.0;
 }
 
 function buildCanonicalHead(): Path2D {
@@ -162,26 +200,34 @@ const CANVAS_BOX_VP = 192;
 const SMILEY_SIZE_VP = 160;
 const CANVAS_PAD_VP = (CANVAS_BOX_VP - SMILEY_SIZE_VP) / 2;
 
-const PHASE12_DURATION_MS = 1530;
-const PHASE3_DURATION_MS = 270;
-const SAFETY_TIMEOUT_MS = 4500;
+const DRAW_DURATION_MS = 1440;
+const PHASE3_DURATION_MS = 360;
+const TOTAL_SPLASH_DURATION_MS = DRAW_DURATION_MS + PHASE3_DURATION_MS;
+const LAUNCH_TIMEOUT_MS = 12000;
+const MAX_FRAME_DT_MS = 34;
 
 @ComponentV2
 export struct NativeSmileySplash {
   @Local store: PlayerStore = PlayerStore.getInstance();
   @Param onAnimationStarted?: () => void = undefined;
+  @Param onDrawCompleted?: () => void = undefined;
+  @Param onLaunchTimeout?: () => void = undefined;
   @Local zoomScale: number = 1.0;
   @Local contentOpacity: number = 1.0;
   @Local bgOpacity: number = 1.0;
-  @Local showRetry: boolean = false;
   private fallbackTimer: number = -1;
+  private launchTimeoutTimer: number = -1;
   private startedNotified: boolean = false;
+  private drawCompletedNotified: boolean = false;
 
   private readonly ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  private bloomBitmap?: ImageBitmap;
+  private bloomBitmapDark?: boolean = undefined;
   private ds?: displaySync.DisplaySync;
   private dsCallback?: (info: displaySync.IntervalInfo) => void;
   private canvasReady: boolean = false;
-  private startMs: number = 0;
+  private lastFrameMs: number = 0;
+  private elapsedDrawMs: number = 0;
   private zoomStartMs: number = 0;
   private clockMode: 'none' | 'displaySync' | 'wall' = 'none';
   private skipRequested: boolean = false;
@@ -190,24 +236,61 @@ export struct NativeSmileySplash {
   private lastDark: boolean | undefined = undefined;
   private finished: boolean = false;
 
-  private applyHeadClip(t: number): void {
+  private applyHeadOuterLoopClip(sweepRad: number): void {
     this.ctx.beginPath();
-    if (t >= 1.0) {
-      this.ctx.rect(0, 0, 108, 108);
-      this.ctx.clip();
-      return;
-    }
-    const cx = 53.5;
-    const cy = 54.0;
-    const r = 45.0;
-    const startAngle = -Math.PI / 2;
-    const sweep = t * (2 * Math.PI + 0.18);
-    this.ctx.moveTo(cx, cy);
-    const steps = Math.max(4, Math.round(36 * t));
+    const rOut = 45.0;
+    const steps = Math.max(8, Math.round((64 * sweepRad) / (2 * Math.PI)));
     for (let i = 0; i <= steps; i++) {
-      const a = startAngle - (sweep * i) / steps;
-      this.ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
+      const da = (sweepRad * i) / steps;
+      const a = HEAD_START_ANGLE - da;
+      const x = HEAD_CX + rOut * Math.cos(a);
+      const y = HEAD_CY + rOut * Math.sin(a);
+      if (i === 0) {
+        this.ctx.moveTo(x, y);
+      } else {
+        this.ctx.lineTo(x, y);
+      }
     }
+    if (sweepRad > HEAD_TAIL_END_DA) {
+      this.ctx.lineTo(HEAD_CX, HEAD_CY);
+      for (let i = HEAD_GAP_KNOTS.length - 1; i >= 0; i--) {
+        const k = HEAD_GAP_KNOTS[i];
+        const a = HEAD_START_ANGLE - k.da;
+        this.ctx.lineTo(HEAD_CX + k.r * Math.cos(a), HEAD_CY + k.r * Math.sin(a));
+      }
+    } else {
+      const aEnd = HEAD_START_ANGLE - sweepRad;
+      const rEnd = gapRadiusAt(sweepRad);
+      this.ctx.lineTo(HEAD_CX + rEnd * Math.cos(aEnd), HEAD_CY + rEnd * Math.sin(aEnd));
+      for (let i = HEAD_GAP_KNOTS.length - 1; i >= 0; i--) {
+        const k = HEAD_GAP_KNOTS[i];
+        if (k.da < sweepRad) {
+          const a = HEAD_START_ANGLE - k.da;
+          this.ctx.lineTo(HEAD_CX + k.r * Math.cos(a), HEAD_CY + k.r * Math.sin(a));
+        }
+      }
+    }
+    this.ctx.closePath();
+    this.ctx.clip();
+  }
+
+  private applyHeadInnerTailClip(tailSweep: number): void {
+    this.ctx.beginPath();
+    this.ctx.moveTo(HEAD_CX, HEAD_CY);
+    // Slight -0.05 rad overlap inside the already-drawn top-right neck avoids any AA seam.
+    const aPre = HEAD_START_ANGLE + 0.05;
+    const rPre = HEAD_GAP_KNOTS[0].r;
+    this.ctx.lineTo(HEAD_CX + rPre * Math.cos(aPre), HEAD_CY + rPre * Math.sin(aPre));
+    for (let i = 0; i < HEAD_GAP_KNOTS.length; i++) {
+      const k = HEAD_GAP_KNOTS[i];
+      if (k.da <= tailSweep) {
+        const a = HEAD_START_ANGLE - k.da;
+        this.ctx.lineTo(HEAD_CX + k.r * Math.cos(a), HEAD_CY + k.r * Math.sin(a));
+      }
+    }
+    const aEnd = HEAD_START_ANGLE - tailSweep;
+    const rEnd = gapRadiusAt(tailSweep);
+    this.ctx.lineTo(HEAD_CX + rEnd * Math.cos(aEnd), HEAD_CY + rEnd * Math.sin(aEnd));
     this.ctx.closePath();
     this.ctx.clip();
   }
@@ -256,6 +339,67 @@ export struct NativeSmileySplash {
     this.ctx.clip();
   }
 
+  private ensureBloomBitmap(isDark: boolean, fgColor: string, scale: number): ImageBitmap | undefined {
+    if (this.bloomBitmap && this.bloomBitmapDark === isDark) {
+      return this.bloomBitmap;
+    }
+    this.releaseBloomBitmap();
+    try {
+      const offscreen = new OffscreenCanvas(CANVAS_BOX_VP, CANVAS_BOX_VP);
+      const octx = offscreen.getContext('2d', new RenderingContextSettings(true));
+      octx.save();
+      octx.translate(CANVAS_PAD_VP, CANVAS_PAD_VP);
+      octx.scale(scale, scale);
+      octx.fillStyle = fgColor;
+      octx.shadowBlur = 12;
+      octx.shadowColor = fgColor;
+      octx.fill(CANONICAL_HEAD, 'evenodd');
+      octx.fill(CANONICAL_LEFT_EYE);
+      octx.fill(CANONICAL_RIGHT_EYE);
+      octx.fill(CANONICAL_SMILE);
+      octx.restore();
+      this.bloomBitmap = offscreen.transferToImageBitmap();
+      this.bloomBitmapDark = isDark;
+      return this.bloomBitmap;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private releaseBloomBitmap(): void {
+    if (this.bloomBitmap) {
+      try {
+        this.bloomBitmap.close();
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.bloomBitmap = undefined;
+    }
+    this.bloomBitmapDark = undefined;
+  }
+
+  private clearLaunchTimeout(): void {
+    if (this.launchTimeoutTimer !== -1) {
+      clearTimeout(this.launchTimeoutTimer);
+      this.launchTimeoutTimer = -1;
+    }
+  }
+
+  private startLaunchTimeout(): void {
+    this.clearLaunchTimeout();
+    this.launchTimeoutTimer = setTimeout(() => {
+      this.launchTimeoutTimer = -1;
+      if (!this.finished && !this.store.flutterReady) {
+        this.stopDisplaySync();
+        if (this.onLaunchTimeout) {
+          this.onLaunchTimeout();
+        } else {
+          this.store.reportLaunchError('Launch timed out. Please retry.');
+        }
+      }
+    }, LAUNCH_TIMEOUT_MS);
+  }
+
   private drawCanvasFrame(drawProgress: number, bloom: number): void {
     if (!this.canvasReady) {
       return;
@@ -277,6 +421,18 @@ export struct NativeSmileySplash {
     const scale = SMILEY_SIZE_VP / 108.0;
 
     this.ctx.clearRect(0, 0, CANVAS_BOX_VP, CANVAS_BOX_VP);
+
+    // 0. Pre-rendered bloom halo drawn ONCE per theme and composited BEHIND crisp glyph strokes
+    if (bloom > 0.01) {
+      const bloomImg = this.ensureBloomBitmap(isDark, fgColor, scale);
+      if (bloomImg) {
+        this.ctx.save();
+        this.ctx.globalAlpha = clamp01(0.35 * bloom);
+        this.ctx.drawImage(bloomImg, 0, 0, CANVAS_BOX_VP, CANVAS_BOX_VP);
+        this.ctx.restore();
+      }
+    }
+
     this.ctx.save();
     this.ctx.translate(CANVAS_PAD_VP, CANVAS_PAD_VP);
     this.ctx.scale(scale, scale);
@@ -287,7 +443,7 @@ export struct NativeSmileySplash {
     this.ctx.shadowColor = 'transparent';
 
     const tHead = clamp01(drawProgress / 0.44);
-    const drawPHead = tHead > 0 ? easeOutCubic(tHead) : 0.0;
+    const drawPHead = tHead > 0 ? easeInOutQuad(tHead) : 0.0;
     const tLE = clamp01((drawProgress - 0.44) / 0.14);
     const pLE = easeOutCubic(tLE);
     const tRE = clamp01((drawProgress - 0.58) / 0.14);
@@ -295,12 +451,26 @@ export struct NativeSmileySplash {
     const tSmile = clamp01((drawProgress - 0.72) / 0.28);
     const pSmile = easeOutCubic(tSmile);
 
-    // 1. Head loop counter-clockwise (starts cleanly from empty canvas, no static dot)
+    // 1. Head as a single continuous CCW spiral (outer loop -> inner ending tail)
     if (drawPHead > 0.001) {
-      this.ctx.save();
-      this.applyHeadClip(drawPHead);
-      this.ctx.fill(CANONICAL_HEAD, 'evenodd');
-      this.ctx.restore();
+      if (drawPHead >= 0.999) {
+        this.ctx.fill(CANONICAL_HEAD, 'evenodd');
+      } else {
+        const sweep = drawPHead * HEAD_TOTAL_SWEEP;
+        const outerSweep = Math.min(2 * Math.PI, sweep);
+        this.ctx.save();
+        this.applyHeadOuterLoopClip(outerSweep);
+        this.ctx.fill(CANONICAL_HEAD, 'evenodd');
+        this.ctx.restore();
+
+        if (sweep > 2 * Math.PI) {
+          const tailSweep = Math.min(HEAD_TAIL_END_DA, sweep - 2 * Math.PI);
+          this.ctx.save();
+          this.applyHeadInnerTailClip(tailSweep);
+          this.ctx.fill(CANONICAL_HEAD, 'evenodd');
+          this.ctx.restore();
+        }
+      }
     }
 
     // 2. Left eye top-to-bottom
@@ -327,19 +497,6 @@ export struct NativeSmileySplash {
       this.ctx.restore();
     }
 
-    // 5. Bloom glow underneath when drawing finishes
-    if (bloom > 0.01) {
-      this.ctx.save();
-      this.ctx.globalAlpha = clamp01(0.35 * bloom);
-      this.ctx.shadowBlur = 12;
-      this.ctx.shadowColor = fgColor;
-      this.ctx.fill(CANONICAL_HEAD, 'evenodd');
-      this.ctx.fill(CANONICAL_LEFT_EYE);
-      this.ctx.fill(CANONICAL_RIGHT_EYE);
-      this.ctx.fill(CANONICAL_SMILE);
-      this.ctx.restore();
-    }
-
     this.ctx.restore();
   }
 
@@ -351,56 +508,77 @@ export struct NativeSmileySplash {
     this.onAnimationStarted?.();
   }
 
+  private notifyDrawCompleted(): void {
+    if (this.drawCompletedNotified) {
+      return;
+    }
+    this.drawCompletedNotified = true;
+    this.onDrawCompleted?.();
+  }
+
   private onFrame(nowMs: number): void {
     if (this.finished) {
       return;
     }
-    if (this.startMs === 0) {
-      // Seed one frame back so the very first tick already sweeps cleanly instead of pausing at 0.
-      this.startMs = nowMs - 16;
+    if (this.lastFrameMs === 0) {
+      this.lastFrameMs = nowMs;
+      // Seed initial motion so frame 1 is immediately progressing smoothly.
+      this.elapsedDrawMs = Math.max(this.elapsedDrawMs, 24);
+    } else {
+      const rawDt = Math.max(0, nowMs - this.lastFrameMs);
+      this.lastFrameMs = nowMs;
+      // Clamp per-frame dt during the drawing phase so an OS launch blip never teleports the stroke.
+      const dt = this.elapsedDrawMs < DRAW_DURATION_MS ? Math.min(MAX_FRAME_DT_MS, rawDt) : rawDt;
+      this.elapsedDrawMs += dt;
     }
-    const elapsedMs = Math.max(0, nowMs - this.startMs);
+    const elapsedMs = this.elapsedDrawMs;
 
-    if (this.skipRequested && this.zoomStartMs === 0) {
-      this.skipRequested = false;
-      this.zoomStartMs = nowMs;
+    if (this.skipRequested) {
+      this.notifyStarted();
+      this.notifyDrawCompleted();
+      if (this.store.flutterReady && this.zoomStartMs === 0) {
+        this.skipRequested = false;
+        this.zoomStartMs = nowMs;
+      } else if (this.elapsedDrawMs < DRAW_DURATION_MS) {
+        this.elapsedDrawMs = DRAW_DURATION_MS;
+      }
     }
 
     let v = 0.0;
     if (this.zoomStartMs > 0) {
       const zElapsed = Math.max(0, nowMs - this.zoomStartMs);
-      v = Math.min(1.0, 0.85 + 0.15 * (zElapsed / PHASE3_DURATION_MS));
-    } else if (elapsedMs < PHASE12_DURATION_MS) {
-      v = 0.85 * (elapsedMs / PHASE12_DURATION_MS);
+      v = Math.min(1.0, 0.80 + 0.20 * (zElapsed / PHASE3_DURATION_MS));
+    } else if (elapsedMs < DRAW_DURATION_MS) {
+      v = 0.80 * (elapsedMs / DRAW_DURATION_MS);
     } else {
-      // Hold cleanly at v=0.85 (scale=1.0, full bloom) until WebView paints its first library frame.
+      // Flow straight from completed smile into zoom-out without a dead-stop hold
+      // as soon as WebView has painted its first library frame.
       if (this.store.flutterReady) {
-        this.showRetry = false;
-        // Start zoom immediately with one frame of forward progress so there is no stall frame.
         this.zoomStartMs = nowMs - 8;
-        v = Math.min(1.0, 0.85 + 0.15 * (8 / PHASE3_DURATION_MS));
+        v = Math.min(1.0, 0.80 + 0.20 * (8 / PHASE3_DURATION_MS));
       } else {
-        v = 0.85;
-        if (elapsedMs >= SAFETY_TIMEOUT_MS && !this.showRetry) {
-          this.showRetry = true;
-        }
+        v = 0.80;
       }
     }
 
     const drawProgress = clamp01(v / 0.80);
-    const bloom = clamp01((v - 0.80) / 0.05);
+    // Overlap soft light bloom with the end of the smile (0.72 ~ 0.80).
+    const bloom = clamp01((v - 0.72) / 0.08);
 
-    // Single monotonic exit zoom (1.0 -> 3.8): no pre-zoom scale bounce that snaps back to 1.0.
-    const zoomT = clamp01((v - 0.85) / 0.15);
-    const curvedZoom = easeInOutCubic(zoomT);
+    // Single monotonic exit zoom (1.0 -> 3.8) starting immediately at v=0.80.
+    const zoomT = clamp01((v - 0.80) / 0.20);
+    const curvedZoom = easeOutQuad(zoomT);
     const nextScale = 1.0 + 2.8 * curvedZoom;
     const nextOpacity = clamp01(1.0 - 1.25 * curvedZoom);
 
     if (drawProgress < 1.0 || bloom < 1.0 || this.lastDrawProgress < 1.0 || this.lastBloom < 1.0 || this.lastDark !== this.store.isDark) {
       this.drawCanvasFrame(drawProgress, bloom);
     }
-    if (elapsedMs >= 16) {
+    if (elapsedMs >= 80) {
       this.notifyStarted();
+    }
+    if (drawProgress >= 1.0) {
+      this.notifyDrawCompleted();
     }
 
     this.zoomScale = nextScale;
@@ -409,7 +587,9 @@ export struct NativeSmileySplash {
 
     if (v >= 1.0) {
       this.finished = true;
+      this.clearLaunchTimeout();
       this.stopDisplaySync();
+      this.releaseBloomBitmap();
       this.store.markSplashDismissed();
     }
   }
@@ -462,8 +642,14 @@ export struct NativeSmileySplash {
     this.ds = undefined;
   }
 
+  aboutToAppear(): void {
+    this.startLaunchTimeout();
+  }
+
   aboutToDisappear(): void {
+    this.clearLaunchTimeout();
     this.stopDisplaySync();
+    this.releaseBloomBitmap();
   }
 
   build() {
@@ -475,38 +661,20 @@ export struct NativeSmileySplash {
         .opacity(this.contentOpacity)
         .onReady(() => {
           this.canvasReady = true;
-          this.drawCanvasFrame(0.0, 0.0);
+          this.elapsedDrawMs = 24;
+          this.drawCanvasFrame(0.016, 0.0);
           this.startDisplaySync();
         })
-      if (this.showRetry) {
-        Button('Retry')
-          .fontSize(15)
-          .fontColor(this.store.isDark ? '#070709' : '#FFFFFF')
-          .backgroundColor(this.store.isDark ? '#1ED760' : '#92371C')
-          .height(44)
-          .width(116)
-          .translate({ y: 100 })
-          .onClick(() => {
-            if (this.store.flutterReady) {
-              return;
-            }
-            try {
-              this.store.webController.refresh();
-              this.showRetry = false;
-              this.startMs = 0;
-            } catch {
-              hilog.error(0xE001, 'EpSplash', 'The library could not be reloaded');
-            }
-          })
-      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.store.isDark ? '#070709' : '#F2EDE2')
     .opacity(this.bgOpacity)
     .onClick(() => {
-      if (this.store.flutterReady && this.zoomStartMs === 0 && !this.finished) {
+      if (this.zoomStartMs === 0 && !this.finished) {
         this.skipRequested = true;
+        this.notifyStarted();
+        this.notifyDrawCompleted();
       }
     })
   }

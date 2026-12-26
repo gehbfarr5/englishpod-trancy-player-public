@@ -96,7 +96,7 @@ const PROGRESS_COMMIT_INTERVAL_MS = 3000;
 const SYNTHETIC_END_WINDOW_MS = 3000;
 
 /** 打开播放页的入口意图（§2 行为矩阵：不同入口的默认音轨与位置规则不同）。 */
-export type PlayerEntryIntent = 'library' | 'resume' | 'manual';
+export type PlayerEntryIntent = 'library' | 'resume' | 'manual' | 'share';
 
 function paymentFailureLabel(message = ''): string {
   if (/not support|unsupported|not available|不支持|不可用/i.test(message)) return '当前环境不支持支付';
@@ -151,6 +151,9 @@ function toInitialMode(raw: string | undefined): EntryMode {
   }
   if (raw === 'manual') {
     return 'manualNav';
+  }
+  if (raw === 'share') {
+    return 'share';
   }
   return 'library';
 }
@@ -230,10 +233,13 @@ interface PageCustom {
   playRequested?: boolean;
   /** 本轮加载的入口意图（§2 行为矩阵）；仅供诊断与自身判断，不参与位置决策。 */
   loadMode?: EntryMode;
+  /** 分享入口冷开课尚未开始播放时延迟写入 lastOpenedLessonId。 */
+  deferredLastOpenedLessonId?: string;
   detail?: LessonDetail | null;
   segmentsByTrack?: { dg: Segment[]; pb: Segment[] };
   blocksByTrack?: { dg: TranscriptBlockVM[]; pb: TranscriptBlockVM[] };
   durations?: { dg: number; pb: number };
+  /** 只有可折叠的例句和词组练习才有分组 ID，其余行均为 -1。 */
   segBoxIds?: number[];
   clockSample?: ClockSample;
   /**
@@ -481,12 +487,13 @@ Page<PageData, PageCustom>({
     // 迁移兼容：旧调用方只带 lessonId，按普通列表入口处理。
     const initialMode = toInitialMode(query.intent);
     // EP-PBC-001 v1.5（方案 B）：继续收听卡主体继承播放态（已暂停保持暂停，正在播放保持播放）
+    // 分享入口（MP-01）：同课活跃则保留原播放态，否则以 00:00 暂停态打开。
     const queryAutoPlay = query.autoPlay;
     if (queryAutoPlay === '0') {
       this.playRequested = false;
     } else if (queryAutoPlay === '1') {
       this.playRequested = true;
-    } else if (initialMode === 'resume') {
+    } else if (initialMode === 'resume' || initialMode === 'share') {
       const isThisLessonActive = playbackSession.isLessonActive(query.lessonId || '1', 'pb');
       this.playRequested = Boolean(isThisLessonActive.isActive && isThisLessonActive.isPlaying);
     } else {
@@ -589,10 +596,15 @@ Page<PageData, PageCustom>({
     } else if (this.data.isAudioLoading) {
       this.setData({ isPlaying: false });
     }
-    // 回前台时以引擎真实状态校准「播放意图」：后台可能被通知栏/系统暂停过。
+    // 回前台时以引擎真实状态校准「播放意图」与 UI 播放态：后台可能被通知栏/系统暂停过。
     // 首次 onShow 时 detail 尚未就绪（加载进行中），不能据此覆盖 onLoad 的初始意图。
     if (this.detail && !this.progressSuspended && !this.data.isAudioLoading) {
-      this.playRequested = Boolean(this.audio && !this.audio.isPaused());
+      const audioPlaying = Boolean(this.audio && !this.audio.isPaused());
+      this.playRequested = audioPlaying;
+      if (!audioPlaying && this.data.isPlaying) {
+        this.setData({ isPlaying: false });
+        this.stopTick();
+      }
     }
   },
 
@@ -802,13 +814,33 @@ Page<PageData, PageCustom>({
     this.progressSuspended = true;
 
     const cachedDetail = detailMemoryCache.get(lessonId);
-    const pbActive = (mode === 'library' || mode === 'resume')
+    const pbActive = (mode === 'library' || mode === 'resume' || mode === 'share')
       ? playbackSession.isLessonActive(lessonId, 'pb')
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
-    const dgActive = (mode === 'library' || mode === 'resume')
+    const dgActive = (mode === 'library' || mode === 'resume' || mode === 'share')
       ? playbackSession.isLessonActive(lessonId, 'dg')
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
     const isCurrentlyActiveLesson = !retrying && (pbActive.isActive || dgActive.isActive);
+
+    // MP-01：分享入口若命中当前会话已加载的同一课程，不重载、不中断播放。
+    if (mode === 'share' && isCurrentlyActiveLesson && this.detail?.lessonId === lessonId) {
+      this.progressSuspended = false;
+      this.deferredLastOpenedLessonId = undefined;
+      const activePlaying = Boolean(pbActive.isPlaying || dgActive.isPlaying);
+      this.playRequested = activePlaying;
+      this.setData({
+        isTranscriptReady: true,
+        isAudioLoading: false,
+        playerLoading: false,
+        playerErrorMsg: '',
+        ended: false,
+        isPlaying: activePlaying,
+      });
+      if (activePlaying) {
+        this.startTick();
+      }
+      return;
+    }
 
     this.hasUserScrolledTranscript = false;
     this.programmaticUntil = Date.now() + 1500;
@@ -900,10 +932,15 @@ Page<PageData, PageCustom>({
       });
       // §5.2：加载完成后的发声意图随计划落定，之后只服从用户更新的意图。
       this.playRequested = plan.autoPlay;
-      // §2：手动切课 / 自动连播关闭单句循环；音轨循环与连播设置保持不变。
-      if (plan.resetSingleSentenceLoop && this.machine) {
+      // §2 / MP-02：切课（无论手动切课 / 自动连播 / 列表切课）关闭单句循环；整课重复保持不变。
+      const isEpisodeSwitch = Boolean(previousLessonId && previousLessonId !== lessonId);
+      if ((plan.resetSingleSentenceLoop || isEpisodeSwitch) && this.machine) {
         if (this.machine.resetSingleSentenceLoop()) {
-          playbackSession.setLessonInfo({ lessonId, singleSentenceLoop: false });
+          playbackSession.setLessonInfo({
+            lessonId,
+            singleSentenceLoop: false,
+            repeatEpisode: this.machine.isRepeatEpisode(),
+          });
         }
       }
       // 页面已精简：仅响应 Podcast (pb) 音轨与文本台本
@@ -991,18 +1028,19 @@ Page<PageData, PageCustom>({
       // 只有「重新进入同一课」的入口（列表 / 继续收听）才允许复用活跃音频源；
       // 手动导航与自动连播**必须重新装载**，否则 F13（单课库循环回 00:00）会
       // 复用停在末尾的播放头。
-      const canReuseActiveSource = !retrying && (mode === 'library' || mode === 'resume');
+      const canReuseActiveSource = !retrying && (mode === 'library' || mode === 'resume' || mode === 'share');
       const sessionActive = canReuseActiveSource
         ? playbackSession.isLessonActive(lessonId, initialTrack)
         : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
       if (sessionActive.isActive) {
-        // 复用活跃音源（不重新 load，避免断音）：实时播放头与磁盘记录的恢复位置
-        // 可能不一致，交给纯函数对账（§2.2 / E15、E14）。
+        // MP-01：分享链接命中同一活跃课程时保留当前播放头，不强制 seek 回 00:00。
         const liveMs = Math.round(sessionActive.currentTime * 1000);
-        const reconcile = reconcileActivePlayhead({
-          plannedStartMs: plan.startMs,
-          livePositionMs: liveMs,
-        });
+        const reconcile = mode === 'share'
+          ? { action: 'keep' as const, seekToMs: liveMs }
+          : reconcileActivePlayhead({
+            plannedStartMs: plan.startMs,
+            livePositionMs: liveMs,
+          });
         const effectiveMs = reconcile.action === 'seek' ? reconcile.seekToMs : liveMs;
         if (reconcile.action === 'seek') {
           // 就地前跳：规范明确要求「不重新装载音频」（§2.2 例外 / E15）。
@@ -1107,8 +1145,13 @@ Page<PageData, PageCustom>({
         }, 360);
       }
 
-      // §4.1.7：成功打开课程元数据即更新锚点，与是否播放无关。
-      progressJournal.setLastOpenedLesson(lessonId);
+      // §4.1.7：成功打开课程元数据即更新锚点；MP-01 分享入口在未显式播放前延迟写入 lastOpenedLessonId。
+      if (mode === 'share' && !sessionActive.isActive) {
+        this.deferredLastOpenedLessonId = lessonId;
+      } else {
+        this.deferredLastOpenedLessonId = undefined;
+        progressJournal.setLastOpenedLesson(lessonId);
+      }
       // 音频已（重新）载入或已复用后台活跃源，从此可以安全写断点。
       this.progressSuspended = false;
       // §5.2：按用户最新意图落定播放态（加载期间点暂停 → 这里保持暂停）。
@@ -1536,7 +1579,7 @@ Page<PageData, PageCustom>({
     const segs = this.segmentsByTrack ? this.segmentsByTrack[track] : [];
     const map = new Array<number>(segs.length).fill(-1);
     for (const b of blocks) {
-      if (b.kind === 'box') {
+      if (b.kind === 'box' && b.stageKind !== 'dialogue') {
         for (const l of b.lines) {
           map[l.segIdx] = b.boxGroupId;
         }
@@ -1964,6 +2007,10 @@ Page<PageData, PageCustom>({
     }
     // §5.2：先记录**用户意图**，再交给引擎；加载完成时以意图为准。
     this.playRequested = true;
+    if (this.deferredLastOpenedLessonId && this.detail?.lessonId === this.deferredLastOpenedLessonId) {
+      progressJournal.setLastOpenedLesson(this.deferredLastOpenedLessonId);
+      this.deferredLastOpenedLessonId = undefined;
+    }
     if (!this.audio || !this.detail) return;
     if (this.machine) {
       this.audio.setPlaybackRate(this.machine.getRate());
@@ -2170,6 +2217,8 @@ Page<PageData, PageCustom>({
       collapsedBoxIds: [],
       durationLabel: formatTime(this.durations ? this.durations[track] : 0),
       isAudioLoading: true,
+      singleSentenceLoop: this.machine.isSingleSentenceLoop(),
+      repeatEpisode: this.machine.isRepeatEpisode(),
       // 换轨离开「已结束」态（DG 播完 → 切到 PB 不应再显示 ↺）。
       ended: false,
       // 校正必须发生在这一帧，不能被 300ms 滚动动画暴露出来。
@@ -2224,6 +2273,8 @@ Page<PageData, PageCustom>({
     playbackSession.setLessonInfo({
       lessonId: this.detail.lessonId,
       track,
+      singleSentenceLoop: this.machine.isSingleSentenceLoop(),
+      repeatEpisode: this.machine.isRepeatEpisode(),
       durationSec: this.durations && this.durations[track] > 0 ? this.durations[track] : undefined,
     });
     this.audio.seek(targetSec);
@@ -2386,16 +2437,26 @@ Page<PageData, PageCustom>({
   onToggleLoop(): void {
     if (this.machine) {
       const loop = this.machine.toggleSingleSentenceLoop();
-      this.setData({ singleSentenceLoop: loop });
-      playbackSession.setLessonInfo({ lessonId: this.currentLessonId || '', singleSentenceLoop: loop });
+      const rep = this.machine.isRepeatEpisode();
+      this.setData({ singleSentenceLoop: loop, repeatEpisode: rep });
+      playbackSession.setLessonInfo({
+        lessonId: this.currentLessonId || '',
+        singleSentenceLoop: loop,
+        repeatEpisode: rep,
+      });
     }
   },
 
   onToggleRepeat(): void {
     if (this.machine) {
       const rep = this.machine.toggleRepeatEpisode();
-      this.setData({ repeatEpisode: rep });
-      playbackSession.setLessonInfo({ lessonId: this.currentLessonId || '', repeatEpisode: rep });
+      const loop = this.machine.isSingleSentenceLoop();
+      this.setData({ singleSentenceLoop: loop, repeatEpisode: rep });
+      playbackSession.setLessonInfo({
+        lessonId: this.currentLessonId || '',
+        singleSentenceLoop: loop,
+        repeatEpisode: rep,
+      });
     }
   },
 
@@ -2550,7 +2611,7 @@ Page<PageData, PageCustom>({
 
   onToggleBox(event: WechatMiniprogram.CustomEvent<{ boxGroupId: number }>): void {
     const gid = event.detail && event.detail.boxGroupId;
-    if (typeof gid !== 'number') return;
+    if (typeof gid !== 'number' || gid < 0 || !this.segBoxIds?.includes(gid)) return;
     const current = this.data.collapsedBoxIds.slice();
     const idx = current.indexOf(gid);
     if (idx >= 0) {

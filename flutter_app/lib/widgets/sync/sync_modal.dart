@@ -158,6 +158,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   String? _transientNotice;
   Timer? _transientNoticeTimer;
   bool _codeInputInvalid = false;
+  bool _codeFilteredHint = false;
   int _codeErrorRevision = 0;
   bool _dissolvingCode = false;
   Timer? _clearDissolveTimer;
@@ -610,8 +611,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   void _focusPairingInput() {
-    if (mounted && _mode == _ModalViewMode.enterCode && !_busy)
+    if (mounted && _mode == _ModalViewMode.enterCode && !_busy) {
       _codeFocusNode.requestFocus();
+    }
   }
 
   Future<void> _pastePairingCode() async {
@@ -949,7 +951,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     if (_busy ||
         phase == PairFeedback.connecting ||
         phase == PairFeedback.syncing ||
-        phase == PairFeedback.unknown) return;
+        phase == PairFeedback.unknown) {
+      return;
+    }
     setState(() {
       _mode = _ModalViewMode.home;
       _clearNotice();
@@ -1383,6 +1387,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     }
     setState(() {
       _codeInputInvalid = invalidCharacter;
+      _codeFilteredHint = invalidCharacter;
       // Keep the match through a transient empty or partial edit only.
       if (_ownDetectedCode?.startsWith(clean) == false) _ownDetectedCode = null;
       if (invalidCharacter) _codeErrorRevision++;
@@ -1428,6 +1433,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     setState(() {
       _dissolvingCode = !MediaQuery.disableAnimationsOf(context);
       _codeInputInvalid = false;
+      _codeFilteredHint = false;
       _ownDetectedCode = null;
       _pasteDismissGuard = false;
       _clearNotice();
@@ -1581,64 +1587,79 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   }
 
   Widget _buildSubViewHeader(SyncPaletteTokens t, String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Row(
-        children: [
-          InkWell(
-            key: const ValueKey('sync_modal_back_btn'),
-            onTap: _busy && !_qrRequestActive && _mergeDecision == null
-                ? null
-                : _returnToSyncHome,
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
+    final backButton = InkWell(
+      key: const ValueKey('sync_modal_back_btn'),
+      onTap: _busy && !_qrRequestActive && _mergeDecision == null
+          ? null
+          : _returnToSyncHome,
+      borderRadius: BorderRadius.circular(999),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Center(
+          widthFactor: 1.0,
+          heightFactor: 1.0,
+          child: Container(
+            height: 28,
+            decoration: BoxDecoration(
+              color: t.surfaceInset,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: t.border),
+            ),
+            child: OpticalCapsuleContent(
               height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: t.surfaceInset,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: t.border),
-              ),
-              child: OpticalCapsuleContent(
-                height: 28,
-                fontSize: 11.5,
-                leading: Icon(Icons.chevron_left_rounded,
-                    size: 13.5, color: t.accent),
-                leadingKind: OpticalCapsuleAdornment.icon,
-                leadingSize: 13.5,
-                label: OpticalCapsuleLabel('Back',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: t.textPrimary,
-                    )),
-              ),
+              fontSize: 11.5,
+              leading: Icon(Icons.chevron_left_rounded,
+                  size: 13.5, color: t.accentText),
+              leadingKind: OpticalCapsuleAdornment.icon,
+              leadingSize: 13.5,
+              label: OpticalCapsuleLabel('Back',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: t.textPrimary,
+                  )),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Focus(
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 80),
+              child: Focus(
                 focusNode:
                     _mode == _ModalViewMode.showCode ? _qrTitleFocus : null,
                 child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.2,
-                        color: t.textPrimary,
-                      ),
-                    ))),
-          ),
-          if (!widget.isMobileSheet) ...[
-            const SizedBox(width: 8),
-            _buildWebCloseButton(t),
+                  header: true,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.2,
+                      color: t.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Align(alignment: Alignment.centerLeft, child: backButton),
+            if (!widget.isMobileSheet)
+              Align(
+                alignment: Alignment.centerRight,
+                child: _buildWebCloseButton(t),
+              ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1832,8 +1853,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         .actionableTicket;
                     if (display == null ||
                         current == null ||
-                        current.displayCode != display.displayCode)
+                        current.displayCode != display.displayCode) {
                       return false;
+                    }
                     await PairingClipboard.copy(current.displayCode);
                     if (mounted) {
                       _lastCopiedCode =
@@ -1846,6 +1868,25 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         widget.engine.pairingRemainingMs > 0;
                   },
                 ))),
+            if (valid && display != null && ticket.code == display.code) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Waiting for a device…',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: t.textSecondary,
+                ),
+              ),
+              Text(
+                'Enter this code on your other device.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: t.textSecondary,
+                ),
+              ),
+            ],
           ]),
         ),
         if (_canScan)
@@ -2031,6 +2072,19 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                           ],
                         ),
                       ),
+                      if (_codeFilteredHint) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '0, O, 1, I, L excluded',
+                          key: const ValueKey('sync_code_filtered_hint'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: t.textSecondary,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 5),
                       Center(
                           child: PairingPasteButton(
@@ -2064,7 +2118,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                                                 fontWeight: FontWeight.w800,
                                                 letterSpacing: 1.05)),
                                         const SizedBox(height: 9),
-                                        Text('Merge device groups?',
+                                        Text('Merge devices?',
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
                                                 color: t.textPrimary,
@@ -2112,7 +2166,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                         : recovery
                             ? 'Connection unknown · Check'
                             : pending
-                                ? 'Sync pending · Retry'
+                                ? 'Sync pending.'
                                 : disconnected
                                     ? 'Device disconnected · Done'
                                     : 'Connect',
@@ -2486,10 +2540,9 @@ class _OtpProcessingState extends State<_OtpProcessing>
   }
 
   void _updateMotion() {
-    // ignore: deprecated_member_use
     final enabled = widget.active &&
         _foreground &&
-        TickerMode.of(context) &&
+        TickerMode.valuesOf(context).enabled &&
         !MediaQuery.disableAnimationsOf(context);
     if (enabled && !_controller.isAnimating) {
       _controller.repeat();
@@ -2529,7 +2582,9 @@ class _OtpProcessingState extends State<_OtpProcessing>
         builder: (context, _) => widget.builder(context, (index) {
           if (!widget.active ||
               !_foreground ||
-              MediaQuery.disableAnimationsOf(context)) return 1;
+              MediaQuery.disableAnimationsOf(context)) {
+            return 1;
+          }
           final phase = (_controller.value - index * .07 / 1.15) % 1.0;
           if (phase < .16) return 1 - .72 * phase / .16;
           if (phase < .4) return .28 + .72 * (phase - .16) / .24;
@@ -2658,10 +2713,14 @@ class _PrimaryButton extends StatelessWidget {
       final showingFeedback = feedback != null;
       final foreground = showingFeedback
           ? (tokens.isDark ? const Color(0xFFEF7777) : const Color(0xFF993F36))
-          : tokens.accentFg;
+          : active
+              ? tokens.accentFg
+              : tokens.textSecondary;
       final background = showingFeedback
           ? tokens.surfaceInset
-          : tokens.accent.withValues(alpha: active ? 1 : .35);
+          : active
+              ? tokens.accentText
+              : tokens.surfaceMuted;
       final showLoading = loading && !showingFeedback;
       final displayLabel = feedback ?? label;
       final reduced = MediaQuery.disableAnimationsOf(context);
@@ -2735,10 +2794,10 @@ class _PrimaryButton extends StatelessWidget {
     return ElevatedButton.icon(
       onPressed: active ? onPressed : null,
       style: ElevatedButton.styleFrom(
-        backgroundColor: tokens.accent,
+        backgroundColor: tokens.accentText,
         foregroundColor: tokens.accentFg,
-        disabledBackgroundColor: tokens.accent.withValues(alpha: 0.35),
-        disabledForegroundColor: tokens.accentFg.withValues(alpha: 0.65),
+        disabledBackgroundColor: tokens.surfaceMuted,
+        disabledForegroundColor: tokens.textSecondary,
         minimumSize: const Size.fromHeight(44),
         elevation: 0,
         shape: const StadiumBorder(),

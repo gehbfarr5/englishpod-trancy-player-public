@@ -11,7 +11,7 @@
 }
 
 .sync-scrim {
-  background-color: rgba(0, 0, 0, 0.52);
+  background-color: var(--ep-scrim);
 }
 
 .sync-sheet {
@@ -155,10 +155,10 @@
 .sync-code-boxes.is-clearing .sync-code-cell__char {animation:sync-code-clear 400ms cubic-bezier(.22,1,.36,1) both;}
 @keyframes sync-code-error {0%,100%{transform:translateX(0);}25%{transform:translateX(3px);}50%{transform:translateX(-3px);}75%{transform:translateX(2px);}}
 @keyframes sync-code-clear {to{opacity:0;transform:translateY(12px);filter:blur(2px);}}
-.sync-inline-merge {display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0;}
-.sync-inline-merge__title {font-size:15px;font-weight:800;color:var(--ep-text-primary);}
+.sync-inline-merge {display:flex;flex-direction:column;align-items:stretch;gap:10px;padding:18px 0;}
+.sync-inline-merge__title {font-size:15px;font-weight:800;color:var(--ep-text-primary);text-align:center;}
 .sync-inline-merge__hint {font-size:12px;text-align:center;color:var(--ep-text-passed);}
-.sync-inline-merge__actions {display:flex;justify-content:center;gap:12px;}
+.sync-inline-merge__actions {display:flex;flex-direction:column;align-items:stretch;gap:4px;margin-top:4px;}
 @media(prefers-reduced-motion:reduce){.sync-code-boxes.is-invalid,.sync-code-boxes.is-clearing .sync-code-cell__char{animation:none!important;}}
 
 /* 标题栏 */
@@ -205,7 +205,7 @@
 }
 
 .sync-status-dot.is-warn {
-  background-color: #D99B26;
+  background-color: var(--ep-warn);
 }
 
 .sync-icon-btn {
@@ -390,10 +390,44 @@
   .sync-qr-placeholder.is-loading::after { animation: none; }
 }
 
-.sync-qr-placeholder__text {
-  font-size: 12px;
-  color: var(--ep-text-passed);
+/* Decorative tiles contain no pairing data. Retire the real canvas before
+ * showing Refresh so expired or unverified codes cannot be read or copied. */
+/* Flutter _QrSkeletonPainter's 23x23 round-dot pattern (seed 19). */
+.sync-qr-pattern {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9Ii0yLjUgLTIuNSAyNyAyNyIgc3Ryb2tlPSIjODg4IiBmaWxsPSJub25lIj48cGF0aCBkPSJNNiAwaC4wMU03IDBoLjAxTTggMGguMDFNMTIgMGguMDFNMTMgMGguMDFNNiAxaC4wMU03IDFoLjAxTTkgMWguMDFNMTEgMWguMDFNMTIgMWguMDFNMTMgMWguMDFNMTQgMWguMDFNMTYgMWguMDFNNyAyaC4wMU04IDJoLjAxTTkgMmguMDFNMTAgMmguMDFNMTEgMmguMDFNMTIgMmguMDFNMTUgMmguMDFNMTYgMmguMDFNNiAzaC4wMU04IDNoLjAxTTkgM2guMDFNMTAgM2guMDFNMTIgM2guMDFNMTMgM2guMDFNMTUgM2guMDFNMTYgM2guMDFNNyA0aC4wMU04IDRoLjAxTTkgNGguMDFNMTEgNGguMDFNMTIgNGguMDFNMTUgNGguMDFNMTIgNWguMDFNMCA2aC4wMU0yIDZoLjAxTTMgNmguMDFNNCA2aC4wMU02IDZoLjAxTTkgNmguMDFNMTEgNmguMDFNMTQgNmguMDFNMTUgNmguMDFNMTYgNmguMDFNMTcgNmguMDFNMTkgNmguMDFNMjIgNmguMDFNMyA3aC4wMU00IDdoLjAxTTUgN2guMDFNNyA3aC4wMU0xMCA3aC4wMU0xMSA3aC4wMU0xMiA3aC4wMU0xMyA3aC4wMU0xNCA3aC4wMU0xOCA3aC4wMU0xOSA3aC4wMU0yMCA3aC4wMU0yMiA3aC4wMU0wIDhoLjAxTTMgOGguMDFNOCA4aC4wMU05IDhoLjAxTTExIDhoLjAxTTE0IDhoLjAxTTE1IDhoLjAxTTE3IDhoLjAxTTE4IDhoLjAxTTE5IDhoLjAxTTIwIDhoLjAxTTIyIDhoLjAxTTIgOWguMDFNMyA5aC4wMU03IDloLjAxTTkgOWguMDFNMTAgOWguMDFNMTEgOWguMDFNMTIgOWguMDFNMTUgOWguMDFNMTggOWguMDFNMTkgOWguMDFNMjAgOWguMDFNMjEgOWguMDFNMSAxMGguMDFNMiAxMGguMDFNMyAxMGguMDFNNCAxMGguMDFNNSAxMGguMDFNNyAxMGguMDFNOCAxMGguMDFNMTcgMTBoLjAxTTE4IDEwaC4wMU0yMSAxMGguMDFNMCAxMWguMDFNMSAxMWguMDFNMyAxMWguMDFNOCAxMWguMDFNOSAxMWguMDFNMTAgMTFoLjAxTTEzIDExaC4wMU0yMCAxMWguMDFNMjIgMTFoLjAxTTIgMTJoLjAxTTMgMTJoLjAxTTUgMTJoLjAxTTYgMTJoLjAxTTggMTJoLjAxTTEwIDEyaC4wMU0xNCAxMmguMDFNMTUgMTJoLjAxTTE3IDEyaC4wMU0xOSAxMmguMDFNMjEgMTJoLjAxTTIyIDEyaC4wMU01IDEzaC4wMU02IDEzaC4wMU04IDEzaC4wMU0xMiAxM2guMDFNMTYgMTNoLjAxTTE3IDEzaC4wMU0xOCAxM2guMDFNMTkgMTNoLjAxTTIyIDEzaC4wMU0xIDE0aC4wMU0yIDE0aC4wMU02IDE0aC4wMU04IDE0aC4wMU05IDE0aC4wMU0xMiAxNGguMDFNMTQgMTRoLjAxTTE4IDE0aC4wMU0yMCAxNGguMDFNMjEgMTRoLjAxTTIgMTVoLjAxTTMgMTVoLjAxTTUgMTVoLjAxTTYgMTVoLjAxTTggMTVoLjAxTTkgMTVoLjAxTTExIDE1aC4wMU0xMiAxNWguMDFNMTMgMTVoLjAxTTE2IDE1aC4wMU0xNyAxNWguMDFNMjEgMTVoLjAxTTAgMTZoLjAxTTEgMTZoLjAxTTIgMTZoLjAxTTUgMTZoLjAxTTYgMTZoLjAxTTkgMTZoLjAxTTEwIDE2aC4wMU0xMSAxNmguMDFNMTIgMTZoLjAxTTEzIDE2aC4wMU0xNyAxNmguMDFNMjEgMTZoLjAxTTYgMTdoLjAxTTcgMTdoLjAxTTExIDE3aC4wMU0xMiAxN2guMDFNMTMgMTdoLjAxTTE1IDE3aC4wMU0xOSAxN2guMDFNMjEgMTdoLjAxTTIyIDE3aC4wMU03IDE4aC4wMU04IDE4aC4wMU05IDE4aC4wMU0xMiAxOGguMDFNMTQgMThoLjAxTTE2IDE4aC4wMU0xNyAxOGguMDFNMTggMThoLjAxTTIxIDE4aC4wMU02IDE5aC4wMU05IDE5aC4wMU0xMCAxOWguMDFNMTUgMTloLjAxTTE2IDE5aC4wMU0xOCAxOWguMDFNMjIgMTloLjAxTTcgMjBoLjAxTTggMjBoLjAxTTEyIDIwaC4wMU0xOSAyMGguMDFNMjAgMjBoLjAxTTkgMjFoLjAxTTEwIDIxaC4wMU0xMSAyMWguMDFNMTggMjFoLjAxTTE5IDIxaC4wMU0yMSAyMWguMDFNNiAyMmguMDFNOCAyMmguMDFNMTAgMjJoLjAxTTEyIDIyaC4wMU0xMyAyMmguMDFNMTQgMjJoLjAxTTE1IDIyaC4wMU0yMCAyMmguMDFNMjIgMjJoLjAxIiBzdHJva2Utd2lkdGg9Ii44NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMCAwKSI+PHJlY3Qgd2lkdGg9IjQiIGhlaWdodD0iNCIgcng9Ii44NSIvPjxyZWN0IHg9IjEuNDUiIHk9IjEuNDUiIHdpZHRoPSIxLjEiIGhlaWdodD0iMS4xIiByeD0iLjMiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMCAxOCkiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiIHJ4PSIuODUiLz48cmVjdCB4PSIxLjQ1IiB5PSIxLjQ1IiB3aWR0aD0iMS4xIiBoZWlnaHQ9IjEuMSIgcng9Ii4zIi8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4IDApIj48cmVjdCB3aWR0aD0iNCIgaGVpZ2h0PSI0IiByeD0iLjg1Ii8+PHJlY3QgeD0iMS40NSIgeT0iMS40NSIgd2lkdGg9IjEuMSIgaGVpZ2h0PSIxLjEiIHJ4PSIuMyIvPjwvZz48L3N2Zz4=');
+  background-size: contain;
+  opacity: .28;
+  pointer-events: none;
 }
+
+.sync-btn.sync-qr-regen {
+  position: relative;
+  width: 144px;
+  border-radius: 9999px;
+}
+
+.sync-qr-refresh {
+  width: 17px;
+  height: 17px;
+  margin-right: 6px;
+  background-color: currentColor;
+  -webkit-mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEwYTggOCAwIDEgMC0uNiA2TTIwIDR2NmgtNiIvPjwvc3ZnPg==');
+  mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIwIDEwYTggOCAwIDEgMC0uNiA2TTIwIDR2NmgtNiIvPjwvc3ZnPg==');
+}
+
+.sync-qr-regen .sync-qr-feedback,
+.sync-btn .sync-connect-feedback {
+  text-align: center;
+  padding: 0 10px;
+  white-space: normal;
+  line-height: 16px;
+}
+
 
 .sync-code-row {
   display: flex;
@@ -404,6 +438,8 @@
 }
 
 .sync-qr-code {
+  line-height: 30px;
+  white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 22px;
   font-weight: 900;
@@ -411,39 +447,25 @@
   color: var(--ep-text-primary);
 }
 
-.sync-copy-chip {
-  width: 58px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background-color: var(--ep-surface-inset);
-  border: 1px solid var(--ep-border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.sync-copy-chip__text {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ep-accent);
+/* Fit nine code characters and the fixed Copy target on compact phones. */
+@media (max-width: 359px) {
+  .sync-qr-code { font-size: 18px; letter-spacing: 1.4px; }
 }
 
 .sync-qr-countdown {
+  height: 16px;
+  line-height: 16px;
   margin-top: 6px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ep-text-passed);
 }
 
-.sync-qr-countdown.is-warn {
-  color: #D99B26;
+.sync-qr-code--inactive { opacity: .34; text-align: center; width: calc(9ch + 21.6px); }
+@media (max-width: 359px) {
+  .sync-qr-code--inactive { width: calc(9ch + 12.6px); }
 }
-
-.sync-qr-regen {
-  width: 100%;
-  margin-top: 12px;
-}
+.sync-qr-waiting { height: 16px; line-height: 16px; }
 
 /* 8 格分段输码视图 */
 .sync-code-hint {
@@ -658,7 +680,7 @@
   justify-content: center;
 }
 .sync-device-failure {
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
   font-size: 11px;
   font-weight: 700;
 }
@@ -788,7 +810,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background-color: var(--ep-accent-soft);
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
   font-size: 10px;
   font-weight: 800;
 }
@@ -885,12 +907,15 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  height: 44px;
-  border-radius: 13px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-radius: 9999px;
 }
 
 .sync-btn--primary {
-  background-color: var(--ep-accent);
+  background-color: var(--ep-accent-cta-bg);
   color: var(--ep-accent-fg);
 }
 
@@ -933,16 +958,6 @@
   color: var(--ep-text-passed);
 }
 
-/* M02: stable copy surface; only the existing text node changes state. */
-.sync-copy-chip--disabled { opacity:.45; }
-.sync-copy-chip--copied .sync-copy-chip__text, .sync-copy-chip--failed .sync-copy-chip__text { animation:sync-copy-feedback 220ms cubic-bezier(.32,.72,0,1); }
-@keyframes sync-copy-feedback { from { opacity:.7; } to { opacity:1; } }
-@media (prefers-reduced-motion: no-preference) {
-  .sync-copy-chip--copied .sync-copy-chip__text { animation-name:sync-copy-morph; }
-  @keyframes sync-copy-morph { from { transform:scale(.96); opacity:.7; } to { transform:scale(1); opacity:1; } }
-}
-@media (prefers-reduced-motion: reduce) { .sync-copy-chip--copied .sync-copy-chip__text,.sync-copy-chip--failed .sync-copy-chip__text { animation-duration:150ms; } }
-
 /* M03: one fixed target rectangle, transform-only disclosure. */
 .sync-menu-layer {position:fixed;inset:0;z-index:2;}
 .sync-disclosure {position:absolute;box-sizing:border-box;transform-origin:0 0;background:var(--ep-deck-bg);border:1px solid var(--ep-deck-border);border-radius:16px;overflow:hidden;transition:opacity 150ms ease-out;opacity:0;}
@@ -972,14 +987,110 @@
 .sync-input-morph {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);}
 .sync-input-morph.is-positioning {transition:none;}
 .sync-paste-row {display:flex;justify-content:center;margin:8px 0 12px;}
-.sync-paste-btn {padding:6px 10px;font-size:12px;font-weight:600;color:var(--ep-accent);}
+.sync-paste-btn {padding:6px 10px;font-size:12px;font-weight:600;color:var(--ep-accent-text);}
+
+/* Same fixed icon and letter slots as PairingClipboardButton. */
+.sync-clipboard {
+  position: relative;
+  flex: none;
+  width: 108px;
+  height: 36px;
+  border-radius: 18px;
+  background-color: var(--ep-clipboard-bg);
+  color: var(--ep-clipboard-fg);
+}
+
+.sync-clipboard--disabled { opacity: .45; }
+
+.sync-clipboard__label {
+  position: absolute;
+  left: 44px;
+  right: 14px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--ep-text-primary);
+}
+
+.sync-clipboard__icon {
+  position: absolute;
+  top: 9px;
+  left: 21px;
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+}
+
+.sync-clipboard__paste {
+  -webkit-mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04IDVINi41UTQgNSA0IDcuNVYxOVE0IDIxLjUgNi41IDIxLjVIMTcuNVEyMCAyMS41IDIwIDE5VjcuNVEyMCA1IDE3LjUgNUgxNiIvPjxyZWN0IHg9IjgiIHk9IjIuNSIgd2lkdGg9IjgiIGhlaWdodD0iNSIgcng9IjIiLz48L3N2Zz4=');
+  mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04IDVINi41UTQgNSA0IDcuNVYxOVE0IDIxLjUgNi41IDIxLjVIMTcuNVEyMCAyMS41IDIwIDE5VjcuNVEyMCA1IDE3LjUgNUgxNiIvPjxyZWN0IHg9IjgiIHk9IjIuNSIgd2lkdGg9IjgiIGhlaWdodD0iNSIgcng9IjIiLz48L3N2Zz4=');
+}
+
+.sync-clipboard__check {
+  -webkit-mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik00LjUgMTJMOS4yIDE2LjdMMTkuNSA2LjUiLz48L3N2Zz4=');
+  mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik00LjUgMTJMOS4yIDE2LjdMMTkuNSA2LjUiLz48L3N2Zz4=');
+}
+
+.sync-clipboard__copy {
+  -webkit-mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04IDZIMTlWMjFIOFpNMTYgNlYzSDVWMThIOCIvPjwvc3ZnPg==');
+  mask-image: url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPjxwYXRoIGQ9Ik04IDZIMTlWMjFIOFpNMTYgNlYzSDVWMThIOCIvPjwvc3ZnPg==');
+}
+
+/* Hold to replay. Normal state reverses each easing curve and stagger.
+ * On return the old word starts at 380 - 250 ms and finishes letter by
+ * letter, with the leading icon settling last. */
+.sync-glyph--idle, .sync-glyph--done {
+  display: block;
+  flex: none;
+  transform-origin: bottom center;
+  transition-property: transform, opacity;
+}
+
+.sync-glyph--idle {
+  opacity: 1;
+  transform: perspective(250px) translateY(0) rotateX(0) scale(1);
+  transition-duration: 250ms;
+  transition-delay: 130ms;
+  transition-timing-function: cubic-bezier(.64,0,.78,0);
+}
+
+.sync-glyph--done {
+  opacity: 0;
+  transform: perspective(250px) translateY(6.5px) rotateX(-40deg) scale(.90);
+  transition-duration: 380ms;
+  transition-timing-function: cubic-bezier(.36,0,.66,-.38), linear;
+}
+
+.is-confirmed .sync-glyph--idle {
+  opacity: 0;
+  transform: perspective(250px) translateY(-4.5px) rotateX(26deg) scale(.94);
+  transition-delay: 0ms;
+  transition-timing-function: cubic-bezier(.22,1,.36,1);
+}
+
+.is-confirmed .sync-glyph--done {
+  opacity: 1;
+  transform: perspective(250px) translateY(0) rotateX(0) scale(1);
+  transition-delay: 0ms;
+  transition-timing-function: cubic-bezier(.34,1.38,.64,1), linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-glyph--idle, .sync-glyph--done { transition: none; }
+}
+
 @media (prefers-reduced-motion:reduce){.sync-input-morph {transform:none!important;transition:none;}}
 
 /* M05: only the opaque surface moves. The QR canvas mounts after settlement. */
 .sync-qr-morph {transform-origin:0 0;transition:transform 480ms cubic-bezier(.32,.72,0,1);}
 .sync-qr-morph.is-positioning {transition:none;}
 .sync-qr-morph .sync-qr-placeholder {width:166px;height:166px;box-sizing:border-box;}
-.sync-qr-code-placeholder {height:38px;}
 @media(prefers-reduced-motion:reduce){.sync-qr-morph {transform:none!important;transition:none;}}
 
 /* M07: source capsule and measured sheet share one moving surface; no layout property animation. */
@@ -990,7 +1101,7 @@
 .sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transition:opacity 150ms ease-out;}
 .sync-sheet.capsule-opening {opacity:1;}
 .sync-sheet.capsule-closing {opacity:0;}
-.sync-capsule-label-flight {position:fixed;z-index:3;display:none;pointer-events:none;font-size:11.5px;font-weight:700;color:var(--ep-accent);white-space:nowrap;}
+.sync-capsule-label-flight {position:fixed;z-index:3;display:none;pointer-events:none;font-size:11.5px;font-weight:700;color:var(--ep-accent-text);white-space:nowrap;}
 @media(prefers-reduced-motion:no-preference){
   .sync-sheet.capsule-start {transform-origin:0 0;opacity:1;border-radius:999px;background:var(--ep-surface-inset);}
   .sync-sheet.capsule-opening,.sync-sheet.capsule-closing {transform-origin:0 0;opacity:1;transition:transform 550ms cubic-bezier(.32,.72,0,1),border-radius 550ms cubic-bezier(.32,.72,0,1),background-color 550ms ease-out;}
@@ -1028,7 +1139,7 @@
 .sync-showcase-track {height:4px;border-radius:3px;overflow:hidden;background:var(--ep-surface-2);margin-top:9px;}
 .sync-showcase-fill {height:100%;width:100%;border-radius:3px;background:var(--ep-accent);transform-origin:left center;transform:scaleX(.72);}
 .sync-showcase-meta {display:flex;justify-content:space-between;color:var(--ep-text-passed);font-size:9.5px;margin-top:6px;font-variant-numeric:tabular-nums;white-space:nowrap;}
-.sync-showcase-status {height:25px;display:flex;justify-content:center;align-items:center;gap:5px;font-size:10px;font-weight:600;color:var(--ep-accent);}
+.sync-showcase-status {height:25px;display:flex;justify-content:center;align-items:center;gap:5px;font-size:10px;font-weight:600;color:var(--ep-accent-text);}
 .sync-showcase-dot {width:5px;height:5px;border-radius:50%;background:var(--ep-accent);}
 .sync-showcase-dynamic {display:none;}
 @media(prefers-color-scheme:dark){
@@ -1083,18 +1194,14 @@
 
 /* M-QA3: one flight dot inherits the measured source and destination rects. */
 .sync-capsule-dot-flight{display:none;position:fixed;z-index:3;pointer-events:none;transform-origin:0 0;border-radius:50%;background:var(--ep-accent);}
-.sync-capsule-dot-flight.dot-offline{background:#D99B26;}
-.sync-capsule-dot-flight.dot-error{background:#D9534F;}
-@media(prefers-color-scheme:dark){
- .sync-capsule-dot-flight.dot-offline{background:#F5B73B;}
- .sync-capsule-dot-flight.dot-error{background:#FF6B6B;}
-}
+.sync-capsule-dot-flight.dot-offline{background:var(--ep-warn);}
+.sync-capsule-dot-flight.dot-error{background:var(--ep-error);}
 @media(prefers-reduced-motion:no-preference){
  .sync-status-dot.is-flight{opacity:0;}
  .sync-capsule-dot-flight{display:block;transition:transform 550ms cubic-bezier(.32,.72,0,1),background-color 550ms ease-out,opacity 550ms ease-out;}
  .sync-capsule-dot-flight.capsule-start{transition:none;}
  .sync-capsule-dot-flight.capsule-opening{background:var(--ep-accent);}
- .sync-capsule-dot-flight.capsule-opening.target-warn{background:#D99B26;}
+ .sync-capsule-dot-flight.capsule-opening.target-warn{background:var(--ep-warn);}
  .sync-capsule-dot-flight.capsule-opening:not(.has-target){opacity:0;}
  .sync-capsule-dot-flight.capsule-closing{opacity:1;}
 }

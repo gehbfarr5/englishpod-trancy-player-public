@@ -167,6 +167,8 @@ export class AvPlayerEngine {
     if (!this.player || !this.isPrepared) {
       return;
     }
+    // Prefer continuous setPlaybackRate; fall back to legacy discrete setSpeed
+    // enum for older HarmonyOS builds that reject arbitrary playback rates.
     try {
       this.player.setPlaybackRate(speed);
       return;

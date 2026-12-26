@@ -1,7 +1,8 @@
 # Include inside the TLS server block for https://<SYNC_HOST>/
 # SSE real-time event stream (unbuffered, long-lived)
+# For Dockerized Nginx talking to host ep-syncd, replace 127.0.0.1:8787 with 172.17.0.1:8787.
 location = /api/sync/v1/events {
-    proxy_pass http://172.17.0.1:8787;
+    proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_set_header Host $host;
@@ -17,7 +18,8 @@ location = /api/sync/v1/events {
 # Standard + bidirectional sync + long-polling endpoints (256 KB body limit for 335-lesson full push)
 location /api/sync/v1/ {
     client_max_body_size 256k;
-    proxy_pass http://172.17.0.1:8787;
+    # For Dockerized Nginx talking to host ep-syncd, replace 127.0.0.1:8787 with 172.17.0.1:8787.
+    proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;

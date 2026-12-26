@@ -1,7 +1,7 @@
 name: englishpod_trancy
 description: Trancy-style immersive sentence player for EnglishPod (Android & iOS)
 publish_to: 'none'
-version: 1.0.45+46
+version: 1.0.47+48
 
 environment:
   sdk: ^3.5.0

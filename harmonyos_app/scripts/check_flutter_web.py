@@ -27,6 +27,12 @@ def check(harmony, source):
         path = web / filename
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f'Missing or empty {path}')
+    main_js = (web / 'main.dart.js').read_text(encoding='utf-8', errors='ignore')
+    if '43.155.232.185:8888/audio/' in main_js:
+        raise ValueError(
+            'flutter_web/main.dart.js contains hardcoded 43.155.232.185:8888/audio/ fallback; '
+            'rebuild with --dart-define=WEB_AUDIO_ROOT=/audio/'
+        )
     return expected
 
 

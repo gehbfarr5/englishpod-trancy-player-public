@@ -9,14 +9,16 @@ struct MainShellPage {
   @Local store: PlayerStore = PlayerStore.getInstance();
   @Local webMounted: boolean = false;
   private webMountTimer: number = -1;
+  private needsWebRemount: boolean = false;
 
   aboutToAppear(): void {
-    // Safety net: ensure ArkWeb mounts promptly even if Canvas onReady is delayed.
+    // Safety net: mount ArkWeb in parallel shortly after the opening splash frames
+    // so Flutter Web finishes booting BEFORE the smiley draw completes (zero pause).
     if (!this.webMounted) {
       this.webMountTimer = setTimeout(() => {
         this.webMountTimer = -1;
         this.webMounted = true;
-      }, 90);
+      }, 140);
     }
   }
 
@@ -36,6 +38,70 @@ struct MainShellPage {
       this.webMountTimer = -1;
     }
     this.webMounted = true;
+  }
+
+  private remountWeb(): void {
+    if (this.webMountTimer !== -1) {
+      clearTimeout(this.webMountTimer);
+      this.webMountTimer = -1;
+    }
+    this.webMounted = false;
+    this.webMountTimer = setTimeout(() => {
+      this.webMountTimer = -1;
+      this.webMounted = true;
+    }, 60);
+  }
+
+  private retryLaunch(): void {
+    this.store.clearLaunchError();
+    this.store.invalidateScan();
+    this.store.flutterReady = false;
+    this.store.splashDismissed = false;
+    this.store.syncModalVisible = false;
+    this.store.pairingClipboard.setSheetVisible(false);
+    if (this.needsWebRemount || !this.webMounted) {
+      this.needsWebRemount = false;
+      this.remountWeb();
+      return;
+    }
+    try {
+      this.store.webController.loadUrl(this.store.buildInitialWebUrl());
+    } catch {
+      this.remountWeb();
+    }
+  }
+
+  @Builder
+  launchRetryOverlay() {
+    Column({ space: 16 }) {
+      Text('Unable to Load EnglishPod')
+        .fontSize(20)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.store.isDark ? '#FFFFFF' : '#141413')
+      Text(this.store.launchError)
+        .fontSize(14)
+        .fontColor(this.store.isDark ? '#A0A3AD' : '#5F5B54')
+        .textAlign(TextAlign.Center)
+        .maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Button('Retry')
+        .height(44)
+        .padding({ left: 28, right: 28 })
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.store.isDark ? '#070709' : '#FFFFFF')
+        .backgroundColor(this.store.isDark ? '#1ED760' : '#CC785C')
+        .borderRadius(22)
+        .onClick(() => {
+          this.retryLaunch();
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding(32)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.store.isDark ? '#070709' : '#F2EDE2')
   }
 
   @Builder
@@ -114,10 +180,23 @@ struct MainShellPage {
             }
             return false;
           })
+          .onErrorReceive((event) => {
+            if (event && event.request && event.request.isMainFrame()) {
+              const info = event.error ? event.error.getErrorInfo() : 'Page load failed';
+              this.store.reportLaunchError(info, true);
+            }
+          })
+          .onRenderExited(() => {
+            this.needsWebRemount = true;
+            this.store.invalidateScan();
+            this.store.flutterReady = false;
+            this.store.reportLaunchError('Renderer exited unexpectedly.', true);
+          })
           .onPageBegin(() => {
             if (!this.store.splashDismissed) {
               this.store.flutterReady = false;
             }
+            this.store.invalidateScan();
             this.store.syncModalVisible = false;
             this.store.pairingClipboard.setSheetVisible(false);
           })
@@ -126,10 +205,15 @@ struct MainShellPage {
           })
       }
 
-      if (!this.store.splashDismissed) {
+      if (this.store.launchError.length > 0) {
+        this.launchRetryOverlay()
+      } else if (!this.store.splashDismissed) {
         NativeSmileySplash({
           onAnimationStarted: () => {
             this.scheduleWebMount();
+          },
+          onLaunchTimeout: () => {
+            this.store.reportLaunchError('Launch timed out. Please retry.');
           }
         })
       } else if (this.store.syncModalVisible && this.store.pasteBounds !== null) {

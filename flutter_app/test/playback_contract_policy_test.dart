@@ -66,6 +66,27 @@ void main() {
 
       expect(decision.targetTrack, equals('pb'));
       expect(decision.targetPositionSec, equals(120.0));
+      expect(decision.requestPlay, isFalse);
+      expect(decision.updateLastOpened, isFalse);
+    });
+
+    test('Continue Learning card inherits active playing state', () {
+      final decision = PlaybackContractPolicy.evaluateTransition(
+        intent: CourseEntryIntent.continueListening,
+        currentLessonId: '0001',
+        targetLessonId: '0001',
+        currentTrack: 'pb',
+        requestedTrack: null,
+        lessonIdOrder: lessons,
+        isCurrentlyPlaying: true,
+        isTargetCompleted: false,
+        savedPbSec: 120.0,
+        savedDgSec: 30.0,
+        pbDurationSec: 600.0,
+        dgDurationSec: 120.0,
+      );
+
+      expect(decision.targetTrack, equals('pb'));
       expect(decision.requestPlay, isTrue);
       expect(decision.updateLastOpened, isFalse);
     });

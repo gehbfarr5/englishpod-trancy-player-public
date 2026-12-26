@@ -256,7 +256,7 @@ describe('resolveContinueToggleAction', () => {
     );
   });
 
-  test('热态播放中：本进程已加载源且会话匹配 → 就地切换（暂停）', () => {
+  test('热态播放中：本进程已加载源且会话匹配 → keepPlaying（保持播放，绝不暂停）', () => {
     assert.equal(
       resolveContinueToggleAction({
         targetLessonId: '0002',
@@ -265,11 +265,11 @@ describe('resolveContinueToggleAction', () => {
         positionSec: 42.5,
         srcLoadedInProcess: true,
       }),
-      'toggle',
+      'keepPlaying',
     );
   });
 
-  test('热态暂停中：已加载源且 positionSec > 0 → 就地切换（恢复播放）', () => {
+  test('热态暂停中：已加载源且 positionSec > 0 → play（显式请求恢复播放）', () => {
     assert.equal(
       resolveContinueToggleAction({
         targetLessonId: '0002',
@@ -278,7 +278,7 @@ describe('resolveContinueToggleAction', () => {
         positionSec: 42.5,
         srcLoadedInProcess: true,
       }),
-      'toggle',
+      'play',
     );
   });
 

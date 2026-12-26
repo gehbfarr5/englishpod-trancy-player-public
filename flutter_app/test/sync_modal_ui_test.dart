@@ -92,12 +92,12 @@ void main() {
       expect(tester.widget<Container>(find.byKey(const ValueKey('sync_qr_outer'))).decoration, isNull);
       expect(tester.getRect(surface), originalBounds);
       expect(find.textContaining('On your other device'), findsNothing);
-      expect(find.textContaining('Waiting for a device'), findsNothing);
+      expect(find.text('Waiting for a device…'), findsOneWidget);
       final code = find.byKey(const ValueKey('sync_display_pairing_code'));
       final copy = find.byKey(const ValueKey('sync_copy_code_btn'));
       expect(tester.getTopLeft(copy).dy, greaterThan(tester.getBottomLeft(code).dy));
       final countdown = find.textContaining('Expires in');
-      expect(tester.getCenter(countdown), labelCenter);
+      expect(tester.getCenter(countdown).dx, labelCenter.dx);
       expect(tester.widget<Text>(countdown).style, labelStyle);
       final initialCountdown = tester.widget<Text>(countdown).data;
       final arrival = tester.state(qr) as dynamic;

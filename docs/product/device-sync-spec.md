@@ -85,7 +85,7 @@
     ```
   - 写入连接池限制为 `SetMaxOpenConns(1)` 序列化事务写（配合 SQLite WAL 多读并发），彻底杜绝 `SQLITE_BUSY` 竞态。
 - **部署与运维**：
-  - 编译为单二进制 `ep-syncd`，通过 `systemd` 托管监听 `127.0.0.1:8787`，由现有 Nginx 反代 `/api/sync/v1/`（开启 TLS 1.2/1.3 与严格请求体上限 `client_max_body_size 64k`）。
+  - 编译为单二进制 `ep-syncd`，通过 `systemd` 托管监听 `127.0.0.1:8787`，由现有 Nginx 反代 `/api/sync/v1/`（开启 TLS 1.2/1.3 与 v2 请求体上限 `client_max_body_size 256k`，以支持 335 课全量同步）。
   - 常驻内存目标控制在 **15–30 MB**，支持 `SIGTERM` 优雅停机与本机 `/healthz` 健康检查。
   - 配置每日 `systemd timer` 执行 `sqlite3 <db> ".backup '<backup_dir>/sync-YYYYMMDD.db'"` 在线热备，保留近 7 天快照。
   - 服务启动时加载内置静态 335 课 `lesson_id` 白名单（与 `processed_lessons/index.json` 及 `flutter_app/pubspec.yaml` 资源清单对齐，覆盖 `0001`–`0120` 与 `0151`–`0365`）。
@@ -433,7 +433,7 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
 | `409` | `CODE_USED` | 配对码已被消费，提示重新生成 |
 | `409` | `GROUP_FULL` | 同步组已达 10 台上限，提示先移除闲置设备 |
 | `410` | `CODE_EXPIRED` | 配对码超过 5 分钟已过期，提示重新生成 |
-| `413` | `PAYLOAD_TOO_LARGE` | 请求体超过 64 KB（服务端拒收，客户端分批推送） |
+| `413` | `PAYLOAD_TOO_LARGE` | 请求体超过 256 KB（v2 335 课全量同步上限；服务端拒收，客户端分批推送） |
 | `429` | `RATE_LIMITED` | 触发限流，按 `retryAfterSec` 退避重试 |
 
 ### 6.2 微信小程序 `syncGateway` 云函数代理规范 `[D]`
@@ -460,12 +460,12 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
 1. **分层限流策略**：
    - `POST /pair/claim`（防撞库核心）：单限流主体（直连客户端 IP 或经网关验签的 `rateSubject`）**5 次/分钟**；连续失败 10 次进入 **15 分钟冷却期**。
    - `POST /pair/create`：单限流主体 **10 次/小时**，防止恶意刷爆组与票据表；同时定期清理过期未消费票据。
-   - `POST /sync/push` / `GET /sync/pull`：单设备 **30 次/分钟**（令牌桶），正常用户每 45s 推一次远低于阈值。
+   - `POST /sync` / `POST /sync/push` / `GET /sync/pull`：单设备 **120 次/分钟**（v2 限流上限，支持 335 课全量同步、实时唤醒与多标签页并发），正常用户每 45s 推一次远低于阈值。
 2. **反云盘滥用校验**：
    - `lessonId` 必须命中 335 课静态白名单；
    - `positionMs` 与 `durationMs` 必须为 `[0, 7200000]` 整数；`segmentIndex` 为 `[0, 5000]` 整数；
    - `deviceName` 去除控制字符与 HTML 特殊字符后截断至 ≤ 32 Unicode 字符；
-   - 单次 `push` 最多携带 335 条课程记录且请求体 ≤ 64 KB（Nginx 与 Go 双重限制）。
+   - 单次 `push` 最多携带 335 条课程记录且请求体 ≤ 256 KB（Nginx 与 Go 双重限制，支持 gzip 压缩的 335 课全量同步）。
 3. **零 PII 合规**：同步数据库不含任何个人身份信息（PII），微信小程序无需额外申请手机号/头像昵称/地理位置权限；使用 `wx.scanCode` 仅在用户主动点击「扫一扫加入设备」时按需触发相机权限。
 4. **公共仓库脱敏要求**：公共仓库源码与文档禁止包含真实部署 IP、端口、内部服务器名、真实 CloudBase `envId` 及密钥。
 
@@ -597,7 +597,7 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
 | SYNC-12 | B 正在播放第 5 课 PB 至 `03:10`，后台拉取到 A 推来的第 5 课 PB `06:00` | 当前正在播放的音轨不被强行 Seek 打断，非当前课静默落盘更新 | NOT TESTED |
 | SYNC-13 | 设备 A 踢除设备 B，或 B 主动点「退出同步」 | B 收到 `401 DEVICE_REVOKED` 后清除凭证并温和提示，B 本地全部历史进度完整保留 | NOT TESTED |
 | SYNC-14 | 组内最后一台设备退出，经过清理窗口 | `orphaned_at_ms` 打标并在 7 天后由清理任务回收孤儿组数据 | NOT TESTED |
-| SYNC-15 | 推送非 335 课白名单 ID 或超大请求体（>64 KB） | 分别返回 `400 INVALID_LESSON_ID` / `413 PAYLOAD_TOO_LARGE` 拒绝入库 | NOT TESTED |
+| SYNC-15 | 推送非 335 课白名单 ID 或超大请求体（>256 KB） | 分别返回 `400 INVALID_LESSON_ID` / `413 PAYLOAD_TOO_LARGE` 拒绝入库 | NOT TESTED |
 | SYNC-16 | 深色主题（Dark Cocoon）与浅色主题（Warm Parchment）下打开同步弹窗 | 文件夹双主题令牌与项目一致；暗色模式下二维码仍保有高对比浅色静区可秒扫 | NOT TESTED |
 | SYNC-17 | 打开/收起文件夹动效及系统开启「减少动效」 | 正常模式呈 3D 磨砂前盖与三卡片弹簧错峰展开；减少动效时降级为 160ms 平滑淡入且小程序无逐帧 `setData` | NOT TESTED |
 | SYNC-18 | Tesla Web 播放音频期间点击右上角打开/关闭同步弹窗及切换 `1256×706` ↔ `773×601` 视口 | 弹窗布局自适应不溢出，音频持续播放无重载、无暂停、无 Seek 跳变 | NOT TESTED |

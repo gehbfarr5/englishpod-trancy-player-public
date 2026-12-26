@@ -84,6 +84,44 @@ describe('syncGateway · route allowlist & SSRF guard', () => {
     assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/pair/status', { code: 'bad' }), null);
     assert.equal(resolveAllowlistedRoute('PUT', '/api/sync/v1/devices/me', {}), null);
   });
+
+  test('SRV-07 allows pair/inspect, sync, and forwards validated v2/1.0.12 pull query params', () => {
+    assert.deepEqual(resolveAllowlistedRoute('POST', '/api/sync/v1/pair/inspect', {}), {
+      method: 'POST',
+      pathAndQuery: '/api/sync/v1/pair/inspect',
+      authMode: 'optional',
+      hasBody: true,
+    });
+    assert.deepEqual(resolveAllowlistedRoute('POST', '/api/sync/v1/sync', {}), {
+      method: 'POST',
+      pathAndQuery: '/api/sync/v1/sync',
+      authMode: 'required',
+      hasBody: true,
+    });
+    assert.deepEqual(
+      resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', {
+        since_seq: 10,
+        limit: 50,
+        since_devices_rev: 3,
+        since_group_id: 'grp_123-abc',
+        wait: 20,
+      }),
+      {
+        method: 'GET',
+        pathAndQuery:
+          '/api/sync/v1/sync/pull?since_seq=10&limit=50&since_devices_rev=3&since_group_id=grp_123-abc&wait=20',
+        authMode: 'required',
+        hasBody: false,
+      },
+    );
+    // Reject invalid v2 query parameters
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { since_devices_rev: -1 }), null);
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { since_devices_rev: 1.5 }), null);
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { since_group_id: 'bad&evil=1' }), null);
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { since_group_id: 123 }), null);
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { wait: -5 }), null);
+    assert.equal(resolveAllowlistedRoute('GET', '/api/sync/v1/sync/pull', { wait: 'abc' }), null);
+  });
 });
 
 describe('syncGateway · configuration, HMAC signing & error passthrough', () => {

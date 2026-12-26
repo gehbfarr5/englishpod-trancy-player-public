@@ -37,6 +37,8 @@ export type EntryMode =
   | 'library'
   /** 点击「继续收听」卡片（主体或播放图标）。 */
   | 'resume'
+  /** 分享链接打开（PB 00:00 暂停态，不覆盖历史断点，不写 lastOpened 直到显式播放）。 */
+  | 'share'
   /** 页内手动上一课 / 下一课。 */
   | 'manualNav'
   /** PB 自然结束触发的自动连播（含末课环绕回第一课）。 */
@@ -108,6 +110,7 @@ function normalizeIndex(targetIndex: number): number {
  *   | mode      | track        | startMs                    | autoPlay     | 关单句循环 |
  *   | library   | pb           | PB 有效断点（完成/末尾→0） | true         | false      |
  *   | resume    | pb           | 同上                       | = wasPlaying | false      |
+ *   | share     | pb           | **0**                      | false        | false      |
  *   | manualNav | 继承当前音轨 | **0**                      | = wasPlaying | **true**   |
  *   | autoNext  | pb           | **0**                      | true         | **true**   |
  */
@@ -140,6 +143,17 @@ export function planEntry(input: EntryPlanInput): EntryPlan {
         startMs: 0,
         autoPlay: true,
         resetSingleSentenceLoop: true,
+        canGoPrev,
+        canGoNext,
+        autoNextTargetIndex,
+      };
+    case 'share':
+      return {
+        // 分享入口打开 PB 00:00 暂停态，不恢复收件人历史断点，也不覆盖历史断点。
+        track: 'pb',
+        startMs: 0,
+        autoPlay: false,
+        resetSingleSentenceLoop: false,
         canGoPrev,
         canGoNext,
         autoNextTargetIndex,

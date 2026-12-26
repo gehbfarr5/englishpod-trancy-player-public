@@ -14,8 +14,8 @@ class TeslaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(brightness: Brightness.dark, useMaterial3: true,
-      scaffoldBackgroundColor: const Color(0xff0b1014),
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff71dda6), brightness: Brightness.dark)),
+      scaffoldBackgroundColor: const Color(0xff070709),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff1ed760), brightness: Brightness.dark)),
     home: TeslaHome(player: player));
 }
 
@@ -105,7 +105,7 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
   void back() { preview = null; unawaited(p.checkpoint()); setState(() => library = true); }
   Widget button(String label, IconData icon, VoidCallback? action, {bool selected = false}) => IconButton(
     tooltip: label, onPressed: action, isSelected: selected,
-    style: IconButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: selected ? const Color(0xff71dda6) : null),
+    style: IconButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: selected ? const Color(0xff1ed760) : null),
     icon: Icon(icon));
   String time(double seconds) { final s = seconds.isFinite ? seconds.toInt() : 0; return '${s ~/ 60}:${(s % 60).toString().padLeft(2,'0')}'; }
   @override
@@ -144,8 +144,8 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
     SizedBox(height: 60, child: Row(children: [button('Library', Icons.arrow_back_rounded, back),
       Expanded(child: Text(p.lesson == null ? (p.loading ? 'Loading lesson…' : 'EnglishPod') : '${p.lesson!.lessonNumber.toString().padLeft(3,'0')} · ${p.lesson!.title}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18))),
       if (!p.immersive || secondary) ...[
-        for (final t in ['pb','dg','vocab']) TextButton(onPressed: () => p.switchTrack(t), child: Text(t == 'pb' ? 'Podcast' : t == 'dg' ? 'Dialogue' : 'Vocab', style: TextStyle(color: p.tab == t ? const Color(0xff71dda6) : Colors.grey)))],
-      button(p.immersive ? 'Standard mode' : 'Immersive mode', p.immersive ? Icons.fullscreen_exit : Icons.fullscreen, () { p.toggleImmersive(); touch(); }),
+        for (final t in ['pb','dg','vocab']) TextButton(onPressed: () => p.switchTrack(t), child: Text(t == 'pb' ? 'Podcast' : t == 'dg' ? 'Dialogue' : 'Vocab', style: TextStyle(color: p.tab == t ? const Color(0xff1ed760) : const Color(0xadffffff))))],
+      if (!wide) button(p.immersive ? 'Standard mode' : 'Immersive mode', p.immersive ? Icons.fullscreen_exit : Icons.fullscreen, () { p.toggleImmersive(); touch(); }),
     ])),
     Expanded(child: Row(children: [Expanded(child: transcript()), if (wide) SizedBox(width: 276, child: sideControls())])),
     if (!wide) bottomControls(),
@@ -175,7 +175,7 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
             onTap: p.loading ? null : () => p.seek(s.start),
             child: Text(s.text, style: TextStyle(fontSize: s.isSection ? font * .7 : font,
               height: 1.5, fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-              color: active ? Colors.white : const Color(0xff7f8993)))));
+              color: active ? Colors.white : const Color(0x8affffff)))));
         }))),
         if (!following) Positioned(bottom: 16, right: 24, child: FilledButton.icon(onPressed: () { setState(() => follow = true); align(p.activeIndex, .28); }, icon: const Icon(Icons.my_location), label: const Text('Current sentence'))),
       ]);
@@ -235,7 +235,7 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
 
   Widget progress() => Column(mainAxisSize: MainAxisSize.min, children: [
     slider(),
-    Text('${time(displayTime)} / ${time(p.duration)}', style: const TextStyle(color: Color(0xff9daab4))),
+    Text('${time(displayTime)} / ${time(p.duration)}', style: const TextStyle(color: Color(0xadffffff))),
   ]);
   Widget navigation() => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
     button('Previous lesson', Icons.skip_previous_rounded, p.canNavigate(-1) ? () => p.navigate(-1) : null),
@@ -246,13 +246,13 @@ class _TeslaHomeState extends State<TeslaHome> with WidgetsBindingObserver {
     SwitchListTile(title: const Text('Auto-next Podcast'), value: p.autoNext, onChanged: (_) => p.toggleAutoNext()),
     ListTile(title: const Text('Speed'), trailing: DropdownButton<double>(value: p.rate, items: [0.75,1.0,1.25,1.5,2.0].map((x) => DropdownMenuItem(value: x, child: Text('${x}x'))).toList(), onChanged: (v) { if (v != null) p.setRate(v); })),
   ];
-  Widget sideControls() => Material(color: const Color(0xff131c23), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+  Widget sideControls() => Material(color: const Color(0xff13151c), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
     if (p.loading) const LinearProgressIndicator(),
-    Text(p.track == 'pb' ? 'PODCAST' : 'DIALOGUE', style: const TextStyle(letterSpacing: 3, color: Color(0xff71dda6))),
+    Text(p.track == 'pb' ? 'PODCAST' : 'DIALOGUE', style: const TextStyle(letterSpacing: 3, color: Color(0xff1ed760))),
     const SizedBox(height: 20), navigation(), progress(),
     if (!p.immersive || secondary) ...options(),
   ]));
-  Widget bottomControls() => Material(color: const Color(0xff131c23), child: SizedBox(height: 66, child: Row(children: [
+  Widget bottomControls() => Material(color: const Color(0xff13151c), child: SizedBox(height: 66, child: Row(children: [
     navigation(), Expanded(child: slider()),
     Text('${time(displayTime)} / ${time(p.duration)}'),
     if (p.loading) const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),

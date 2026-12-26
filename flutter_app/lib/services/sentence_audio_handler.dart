@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -12,9 +14,17 @@ class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
   void Function()? onSkipToPreviousSentence;
   void Function()? onSkipToNextSentence;
   Uri? _defaultArtUri;
+  StreamSubscription<PlaybackState>? _playbackEventSub;
 
   SentenceAudioHandler(this.player) {
-    player.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    _playbackEventSub = player.playbackEventStream
+        .map(_transformEvent)
+        .listen(playbackState.add, onError: playbackState.addError);
+  }
+
+  Future<void> dispose() async {
+    await _playbackEventSub?.cancel();
+    _playbackEventSub = null;
   }
 
   void setDefaultArtUri(Uri? artUri) {
@@ -27,18 +37,16 @@ class SentenceAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void updateCurrentMediaItem({
+    String? id,
     required String title,
     required String subtitle,
     Duration? duration,
     Uri? artUri,
   }) {
     final effectiveArt = artUri ?? _defaultArtUri;
-    if (artUri != null) {
-      _defaultArtUri = artUri;
-    }
     mediaItem.add(
       MediaItem(
-        id: title,
+        id: id ?? title,
         album: 'EnglishPod',
         title: title,
         artist: subtitle,

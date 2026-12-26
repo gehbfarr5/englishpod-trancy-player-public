@@ -41,7 +41,7 @@
       font: 600 15px system-ui; background: var(--launch-ink); color: var(--launch-paper);
     }
     #loading ~ #build { visibility: hidden; }
-    #build { position: fixed; right: 6px; bottom: 4px; z-index: 10;
+    #build { display: none; position: fixed; right: 6px; bottom: 4px; z-index: 10;
       font: 10px system-ui; color: #888; text-decoration: none; }
   </style>
 </head>
@@ -52,9 +52,10 @@
     (function () {
       try {
         var params = new URLSearchParams(window.location.search);
-        if (window.location.hostname === 'app.englishpod.local' || params.get('epHost') === 'harmonyos') {
+        var isHarmony = window.location.hostname === 'app.englishpod.local' || params.get('epHost') === 'harmonyos';
+        if (!isHarmony && params.get('debug') === '1') {
           var b = document.getElementById('build');
-          if (b) b.style.display = 'none';
+          if (b) b.style.display = 'block';
         }
       } catch (e) {}
     })();

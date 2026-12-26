@@ -3,6 +3,7 @@
 CREATE TABLE IF NOT EXISTS sync_groups (
   group_id              TEXT PRIMARY KEY,
   server_seq            INTEGER NOT NULL DEFAULT 0,
+  devices_rev           INTEGER NOT NULL DEFAULT 1,
   last_opened_lesson_id TEXT,
   last_opened_at_ms     INTEGER NOT NULL DEFAULT 0,
   last_opened_by        TEXT,

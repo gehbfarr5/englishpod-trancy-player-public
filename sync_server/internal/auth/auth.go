@@ -260,10 +260,23 @@ func ExtractClientIP(r *http.Request, trustedCIDRs []*net.IPNet) string {
 			}
 		}
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			for _, part := range strings.Split(xff, ",") {
-				if ip := net.ParseIP(strings.TrimSpace(part)); ip != nil {
-					return ip.String()
+			parts := strings.Split(xff, ",")
+			var fallback net.IP
+			for i := len(parts) - 1; i >= 0; i-- {
+				ip := net.ParseIP(strings.TrimSpace(parts[i]))
+				if ip == nil {
+					continue
 				}
+				if fallback == nil {
+					fallback = ip
+				}
+				if isTrustedIP(ip, trustedCIDRs) || ip.IsLoopback() || ip.IsPrivate() {
+					continue
+				}
+				return ip.String()
+			}
+			if fallback != nil {
+				return fallback.String()
 			}
 		}
 	}

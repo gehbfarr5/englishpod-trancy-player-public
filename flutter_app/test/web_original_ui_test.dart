@@ -336,7 +336,7 @@ void main() {
       tester.view.physicalSize = size; await tester.pumpAndSettle();
       final nextAlignment = (tester.getRect(paragraph).top - 60) / (size.height - 60 - (size.width < 1000 ? 66 : 0));
       expect(nextAlignment, closeTo(alignment,.25));
-      expect(loads,1); expect(p.position,0); expect(p.playing,true);
+      expect(loads,1); expect(p.position,0); expect(p.playing,false);
       expect(tester.takeException(),isNull);
     }
     await tester.pumpWidget(const SizedBox());

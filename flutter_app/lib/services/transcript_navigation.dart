@@ -66,6 +66,7 @@ int? previousTranscriptSegmentIndex(
   while (target > 0 && segments[target].isSection) {
     target--;
   }
+  if (segments[target].isSection) return null;
   return target;
 }
 
@@ -78,5 +79,6 @@ int? nextTranscriptSegmentIndex(
   while (target < segments.length - 1 && segments[target].isSection) {
     target++;
   }
+  if (segments[target].isSection) return null;
   return target;
 }

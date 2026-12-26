@@ -109,7 +109,7 @@ void main() {
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     final next = find.byTooltip('Next sentence');
-    final icon = find.descendant(of: next, matching: find.byIcon(Icons.skip_next_rounded));
+    final icon = find.descendant(of: next, matching: find.byIcon(Icons.fast_forward_rounded));
     final before = tester.getSize(icon);
     final gesture = await tester.startGesture(tester.getCenter(next));
     await tester.pump(const Duration(milliseconds: 120));
@@ -184,7 +184,7 @@ void main() {
   testWidgets('a confirmed header tap keeps feedback and switches tracks', (tester) async {
     final player = await openPlayer(tester);
     final tab = find.text('Dialogue');
-    final before = tester.getSize(tab);
+    final before = tester.getRect(tab).size;
     final gesture = await tester.startGesture(tester.getCenter(tab));
     await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 120));

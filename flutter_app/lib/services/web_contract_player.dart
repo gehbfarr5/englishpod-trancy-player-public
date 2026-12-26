@@ -69,6 +69,7 @@ class ContractPlayer extends ChangeNotifier {
   bool _disposed = false, _advanced = false, _seeking = false;
   bool get advancedSinceSeek => _advanced;
   double? _previous;
+  String? _lastCompleteCommitKey;
   DateTime _lastSave = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void> _writes = Future.value();
   LearningRecord record(String id) => records.putIfAbsent(id, LearningRecord.new);
@@ -225,7 +226,10 @@ class ContractPlayer extends ChangeNotifier {
       return value.isNegative ? Duration.zero : value;
     }
     _retryId = id; _retryTrack = target; _seeking = false;
-    wantsPlay = requestPlay || (intent == EntryIntent.autoNext) || wantsPlay;
+    _lastCompleteCommitKey = null;
+    wantsPlay = intent == EntryIntent.resume
+        ? (requestPlay || playing)
+        : (requestPlay || (intent == EntryIntent.autoNext) || wantsPlay);
     final old = _audio; _audio = null;
     if (old != null) { unawaited(old.dispose()); }
     loading = true; playing = false; error = null; waitingGesture = false;
@@ -319,6 +323,7 @@ class ContractPlayer extends ChangeNotifier {
   Future<void> restart({bool requestPlay = true}) async {
     if (loading || _audio == null) return;
     final my = generation;
+    _lastCompleteCommitKey = null;
     pendingZero = true; manualZero = false;
     await seek(0, user: false);
     if (my != generation) return;
@@ -333,6 +338,7 @@ class ContractPlayer extends ChangeNotifier {
     if (user) {
       ++_playIntent;
       _loopIndex = activeIndex;
+      _lastCompleteCommitKey = null;
       pendingZero = false; manualZero = false;
       if (ended) { wantsPlay = false; playing = false; await audio.pause(); }
     }
@@ -350,7 +356,12 @@ class ContractPlayer extends ChangeNotifier {
     if (playing && prior != null && position > prior) {
       _advanced = true; pendingZero = false; manualZero = false;
       if (track == 'pb' && prior < duration * .95 && position >= duration * .95) {
-        record(lesson!.lessonId).completed = true; unawaited(checkpoint(trigger: 'complete'));
+        final key = '${lesson!.lessonId}:$track:true';
+        record(lesson!.lessonId).completed = true;
+        if (_lastCompleteCommitKey != key) {
+          _lastCompleteCommitKey = key;
+          unawaited(checkpoint(trigger: 'complete'));
+        }
       }
       if (sentenceLoop && segments.isNotEmpty && position >= segments[_loopIndex.clamp(0, segments.length - 1)].end) {
         unawaited(seek(segments[_loopIndex.clamp(0, segments.length - 1)].start, user: false));
@@ -373,14 +384,18 @@ class ContractPlayer extends ChangeNotifier {
     currentRecord.position = duration;
     currentRecord.duration = duration;
     currentRecord.ended = true;
-    onSyncCommit?.call(
-      lesson!.lessonId,
-      track,
-      duration,
-      duration,
-      record(lesson!.lessonId).completed,
-      'complete',
-    );
+    final completeKey = '${lesson!.lessonId}:$track:${record(lesson!.lessonId).completed}';
+    if (_lastCompleteCommitKey != completeKey) {
+      _lastCompleteCommitKey = completeKey;
+      onSyncCommit?.call(
+        lesson!.lessonId,
+        track,
+        duration,
+        duration,
+        record(lesson!.lessonId).completed,
+        'complete',
+      );
+    }
     unawaited(persist());
     if (trackLoop) {
       ended = true;

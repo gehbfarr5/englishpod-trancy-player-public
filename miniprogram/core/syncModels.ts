@@ -240,6 +240,8 @@ export interface SyncEngineSnapshot {
   readonly devices: readonly SyncDeviceSummary[];
   readonly activeTicket: PairingTicket | null;
   readonly pairOutcome?: PairOutcome;
+  /** Action only. Recovery keys and submitted codes stay inside the engine. */
+  readonly pendingPairAction?: 'create' | 'claim';
   readonly pairingBusy?: boolean;
   readonly ticketVerified?: boolean;
   readonly remoteChecked?: boolean;
@@ -455,33 +457,71 @@ export function mapSyncErrorMessage(err: unknown): { code: string; message: stri
   if (err instanceof SyncApiError) {
     switch (err.code) {
       case 'SYNC_NOT_CONFIGURED':
-        return { code: err.code, message: '云端同步服务尚未配置，暂不可连接' };
+        return { code: err.code, message: 'Sync service is not configured yet.' };
       case 'CODE_NOT_FOUND':
       case 'INVALID_CODE':
-        return { code: err.code, message: '配对码无效或不存在，请核对后重试' };
+        return { code: err.code, message: 'Invalid pairing code.' };
       case 'CODE_EXPIRED':
-        return { code: err.code, message: '配对码已过期，请在另一台设备重新生成' };
+        return { code: err.code, message: 'Pairing code expired.' };
       case 'CODE_USED':
-        return { code: err.code, message: '该配对码已被使用，请重新生成' };
+        return { code: err.code, message: 'Pairing code already used.' };
+      case 'OWN_PAIRING_CODE':
+        return { code: err.code, message: 'Use this code on another device.' };
+      case 'PAIR_CANCELLED':
+        return { code: err.code, message: 'Pairing cancelled.' };
+      case 'MERGE_CONFIRMATION_REQUIRED':
+        return { code: err.code, message: 'Confirm merging devices to continue.' };
+      case 'INVALID_PAIR_ATTEMPT':
+        return { code: err.code, message: 'Invalid pairing attempt. Try again.' };
+      case 'PAIR_ATTEMPT_MISMATCH':
+        return { code: err.code, message: 'Pairing request does not match. Try again.' };
+      case 'PAIR_ATTEMPT_EXPIRED':
+        return { code: err.code, message: 'Pairing attempt expired. Start again.' };
+      case 'PAIR_ATTEMPT_CHANGED':
+        return { code: err.code, message: 'Device membership changed. Try again.' };
+      case 'MISSING_TOKEN':
+        return { code: err.code, message: 'Missing device credentials. Try again.' };
+      case 'INCOMPLETE_PULL':
+        return { code: err.code, message: 'Sync incomplete. Try again.' };
+      case 'SYNC_PERSIST_FAILED':
+        return { code: err.code, message: 'Could not save sync state locally.' };
+      case 'INVALID_NAME':
+        return { code: err.code, message: 'Device name cannot be empty.' };
       case 'GROUP_FULL':
-        return { code: err.code, message: '当前同步组已达 10 台设备上限，请先移除闲置设备' };
+        return { code: err.code, message: 'Sync group limit reached (10 devices).' };
+      case 'DEVICE_NOT_FOUND':
+        return { code: err.code, message: 'Device not found in sync group.' };
       case 'DEVICE_REVOKED':
       case 'UNAUTHORIZED':
-        return { code: err.code, message: '该设备已不在当前同步组中，本地进度已保留' };
+        return { code: err.code, message: 'Device disconnected. Local progress is preserved.' };
       case 'RATE_LIMITED':
         return {
           code: err.code,
           message: err.retryAfterSec
-            ? `操作过于频繁，请 ${err.retryAfterSec} 秒后再试`
-            : '操作过于频繁，请稍后再试',
+            ? `Too many requests. Try again in ${err.retryAfterSec}s.`
+            : 'Too many requests. Try again later.',
         };
       case 'UPSTREAM_TIMEOUT':
+        return { code: err.code, message: 'Connection timed out. Changes are queued.' };
       case 'UPSTREAM_UNREACHABLE':
-        return { code: err.code, message: '无法连接同步服务器，已保留待同步记录' };
+        return { code: err.code, message: 'Server unavailable. Changes are queued.' };
+      case 'PAYLOAD_TOO_LARGE':
+        return { code: err.code, message: 'Sync payload is too large.' };
+      case 'DB_UNAVAILABLE':
+      case 'INTERNAL_ERROR':
+        return { code: err.code, message: 'Sync service unavailable. Try again later.' };
+      case 'INVALID_QUERY':
+      case 'INVALID_JSON':
+      case 'INVALID_PLATFORM':
+      case 'INVALID_LESSON_ID':
+      case 'INVALID_POSITION':
+      case 'TOO_MANY_LESSONS':
+      case 'DUPLICATE_LESSON_ID':
+        return { code: err.code, message: 'Sync request rejected. Update and try again.' };
       default:
-        return { code: err.code || 'SYNC_ERROR', message: err.message || '同步失败，请稍后重试' };
+        return { code: err.code || 'SYNC_ERROR', message: err.message || 'Sync failed. Try again.' };
     }
   }
   const msg = err instanceof Error ? err.message : String(err);
-  return { code: 'NETWORK_ERROR', message: msg || '网络连接异常，请稍后重试' };
+  return { code: 'NETWORK_ERROR', message: msg || 'Network error. Try again.' };
 }

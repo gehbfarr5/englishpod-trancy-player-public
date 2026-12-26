@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "mobile": {
-    "version": "1.0.45",
-    "build": 46
+    "version": "1.0.47",
+    "build": 48
   },
   "miniprogram": {
     "version": "0.3.34",

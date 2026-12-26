@@ -35,7 +35,7 @@
   font-size: var(--ep-font-continue-badge);
   font-weight: var(--ep-fw-bold);
   letter-spacing: 1px;
-  color: var(--ep-accent);
+  color: var(--ep-accent-text);
 }
 
 .ccard__pct {
@@ -90,7 +90,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--ep-accent);
+  background-color: var(--ep-accent-cta-bg);
   border-radius: var(--ep-continue-btn-radius);
   overflow: hidden;
 }
