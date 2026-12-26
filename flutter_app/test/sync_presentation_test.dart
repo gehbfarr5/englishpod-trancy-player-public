@@ -43,9 +43,15 @@ void main() {
     expect((await native.invokePlatformQrScanner()).status, QrScanStatus.unavailable);
   });
 
-  test('browser identity is coarse and unknown model falls back', () {
-    expect(browserSyncDeviceName('Mozilla Macintosh Safari/123'), 'Safari on Mac');
-    expect(browserSyncDeviceName('Mozilla Tesla Chrome/123 Safari/123'), 'Chrome on Tesla');
+  test('only Web and Mini Program use fixed platform labels', () {
+    expect(fixedSyncDeviceName('web'), 'Web');
+    expect(fixedSyncDeviceName('  WeChat '), 'Mini Program');
+    for (final platform in ['ios', 'ipad', 'android', 'harmonyos', null]) {
+      expect(fixedSyncDeviceName(platform), isNull);
+    }
+  });
+
+  test('native names are sanitized and unknown models fall back', () {
     expect(sanitizeSyncDisplayName('unknown', 'iPhone'), 'iPhone');
     expect(sanitizeSyncDisplayName('  My <iPhone>  ', 'iPhone'), 'My iPhone');
     expect(harmonySyncDeviceName('  HUAWEI Pura X  '), 'HUAWEI Pura X');

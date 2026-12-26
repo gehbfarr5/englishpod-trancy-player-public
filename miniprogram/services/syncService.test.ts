@@ -123,7 +123,6 @@ describe('services/syncService · 双向联动与防回环/活跃播放保护', 
       transport,
       journal,
       getPlaybackState: () => playbackState,
-      detectDeviceName: () => 'Test WeChat Device',
     });
 
     service.init();

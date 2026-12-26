@@ -83,6 +83,21 @@ test('sync modal supports pairing and inline membership changes', async (t) => {
     await import('../components/sync-modal/index');
     const modal:any={...definition.methods,data:{...definition.data,visible:true,subView:'code',busy:false},
       setData(patch:Record<string,unknown>,done?:()=>void){Object.assign(this.data,patch);done?.();},triggerEvent(){}};
+    await t.test('device rows and pairing results hide old host names and select duplicate labels by ID',()=>{
+      const view={...modal,data:{...modal.data,subView:'home',hasLinkedPeers:false}};
+      const browser={...snapshot.devices[1],platform:'web',deviceName:'Chrome on Mac',lastSeenAtMs:3};
+      const legacy={...snapshot,devices:[snapshot.devices[0],browser,{...browser,deviceId:'c',lastSeenAtMs:2},
+        {...snapshot.devices[1],deviceId:'d',deviceName:'My iPhone'}]};
+      view.applySnapshot(legacy);
+      assert.equal(view.data.deviceName,'Mini Program');
+      assert.deepEqual(view.data.devices.map((d:{deviceId:string;deviceName:string})=>[d.deviceId,d.deviceName]),
+        [['a','Mini Program'],['b','Web'],['c','Web'],['d','My iPhone']]);
+      assert.deepEqual(view.pairResultPatch(legacy).resultDevices.map((d:{deviceId:string;deviceName:string})=>d.deviceName),['Mini Program','Web']);
+      view.onDirectDeviceAction({currentTarget:{dataset:{id:'c'}}});
+      assert.equal(view.data.confirmRemovalId,'c');
+      assert.equal(browser.deviceName,'Chrome on Mac');
+      view.handleCloseCleanup();
+    });
     let acknowledged=0;
     service.getSnapshot=()=>snapshot;
     service.acknowledgePairOutcome=()=>{acknowledged++;};

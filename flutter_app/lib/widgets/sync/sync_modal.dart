@@ -1131,7 +1131,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                     SyncPlatformMark(_markPlatform(dev), color: t.accent),
                     const SizedBox(width: 8),
                     Expanded(
-                        child: Text(dev.deviceName,
+                        child: Text(_deviceLabel(dev),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style:
@@ -1182,7 +1182,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final current = device.isCurrent;
     final open = _confirmRemovalId == device.deviceId;
     final actionName =
-        current ? 'Disconnect this device' : 'Remove ${device.deviceName}';
+        current ? 'Disconnect this device' : 'Remove ${_deviceLabel(device)}';
     final confirmName = current ? 'Confirm disconnect' : 'Confirm removal';
     final danger =
         tokens.isDark ? const Color(0xFFFF978A) : const Color(0xFFAB4235);
@@ -1228,7 +1228,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
   ) {
     final question = device.isCurrent
         ? 'Disconnect this device?'
-        : 'Remove ${device.deviceName}?';
+        : 'Remove ${_deviceLabel(device)}?';
     return Row(
       children: [
         Expanded(
@@ -1924,6 +1924,9 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     return device.platform;
   }
 
+  String _deviceLabel(SyncDeviceSummary device) =>
+      fixedSyncDeviceName(_markPlatform(device)) ?? device.deviceName;
+
   // View 3: Enter 8-Char Code (segmented boxes inspired by WeChat Input)
   // ---------------------------------------------------------------------------
   Widget _buildEnterCodeBody(SyncPaletteTokens t) {
@@ -2448,7 +2451,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    dev.deviceName,
+                                    _deviceLabel(dev),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

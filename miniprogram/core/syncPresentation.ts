@@ -1,5 +1,5 @@
 // EP-SYNC-UX-001 presentation projection. No platform or animation dependencies.
-import { PairingTicket, PairOutcome, SyncDeviceSummary, SyncEngineSnapshot } from './syncModels';
+import { PairingTicket, PairOutcome, SyncDeviceSummary, SyncEngineSnapshot, withSyncDeviceLabel } from './syncModels';
 
 export type SyncRelation = 'localOnly' | 'unknown' | 'linked' | 'revoked';
 export type SyncFreshness = 'localOnly' | 'unknown' | 'checking' | 'upToDate' | 'pending' | 'offline' | 'error';
@@ -27,7 +27,7 @@ export interface SyncPresentation {
   readonly actionableTicket: Pick<PairingTicket,'displayCode'|'qrPayload'|'expiresAtMs'> | null;
 }
 export function projectSyncPresentation(snapshot: SyncEngineSnapshot, canScanQr: boolean): SyncPresentation {
-  const devices = [...snapshot.devices].sort((a,b) => Number(b.isCurrent) - Number(a.isCurrent)
+  const devices = snapshot.devices.map(withSyncDeviceLabel).sort((a,b) => Number(b.isCurrent) - Number(a.isCurrent)
     || b.lastSeenAtMs - a.lastSeenAtMs || a.deviceId.localeCompare(b.deviceId));
   const relation: SyncRelation = snapshot.revokedNotice ? 'revoked' : !snapshot.linked ? 'localOnly'
     : devices.length === 0 ? 'unknown' : snapshot.hasLinkedPeers ? 'linked' : 'localOnly';

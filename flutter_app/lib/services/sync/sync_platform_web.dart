@@ -38,13 +38,7 @@ String defaultSyncDeviceName(String platform) {
       return 'HarmonyOS device';
     }
   }
-  try {
-    final nav = globalContext.getProperty<JSObject?>('navigator'.toJS);
-    final ua = nav?.getProperty<JSString?>('userAgent'.toJS)?.toDart ?? '';
-    return browserSyncDeviceName(ua);
-  } catch (_) {
-    return 'Web Browser';
-  }
+  return kWebSyncDeviceName;
 }
 
 Future<String> resolveSyncDeviceName(String platform) async => defaultSyncDeviceName(platform);

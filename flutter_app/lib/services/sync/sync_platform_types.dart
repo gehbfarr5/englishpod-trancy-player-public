@@ -54,18 +54,13 @@ bool isDefaultDeviceLabel(String platform, String name) {
 String harmonySyncDeviceName(String? nativeModel) =>
     sanitizeSyncDisplayName(nativeModel, 'HarmonyOS device');
 
-String browserSyncDeviceName(String ua) {
-  final lower = ua.toLowerCase();
-  final browser = lower.contains('edg/') ? 'Edge'
-      : lower.contains('firefox/') || lower.contains('fxios/') ? 'Firefox'
-      : lower.contains('chrome/') || lower.contains('crios/') ? 'Chrome'
-      : lower.contains('safari/') ? 'Safari' : 'Browser';
-  final host = lower.contains('tesla') ? 'Tesla'
-      : lower.contains('ipad') ? 'iPad'
-      : lower.contains('iphone') ? 'iPhone'
-      : lower.contains('android') ? 'Android'
-      : lower.contains('windows') ? 'Windows'
-      : lower.contains('macintosh') || lower.contains('mac os') ? 'Mac'
-      : lower.contains('linux') ? 'Linux' : '';
-  return sanitizeSyncDisplayName(host.isEmpty ? browser : '$browser on $host', 'Web Browser');
-}
+const kWebSyncDeviceName = 'Web';
+
+/// Use the protocol platform for new pairings and for displaying legacy rows.
+/// Cached names and journaled requests can remain intact.
+String? fixedSyncDeviceName(String? platform) =>
+    switch (platform?.trim().toLowerCase()) {
+      'web' => kWebSyncDeviceName,
+      'wechat' => 'Mini Program',
+      _ => null,
+    };

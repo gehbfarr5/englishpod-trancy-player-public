@@ -955,7 +955,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 60));
 
     expect(engine.lastPairingStatus?.status, 'consumed');
-    expect(engine.statusMessage, contains('Tesla Web'));
+    expect(engine.statusMessage, 'Device connected: Web');
     expect(api.pullCalls, greaterThanOrEqualTo(1));
 
     engine.dispose();

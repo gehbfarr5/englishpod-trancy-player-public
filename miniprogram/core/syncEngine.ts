@@ -16,6 +16,7 @@ import { PairAttemptJournal } from './pairAttemptJournal';
 import {
   MAX_SEGMENT_INDEX,
   MAX_TRACK_DURATION_MS,
+  MINI_PROGRAM_DEVICE_NAME,
   PersistedSyncState,
   SYNC_DEBOUNCE_MS,
   SYNC_HEARTBEAT_INTERVAL_MS,
@@ -42,6 +43,7 @@ import {
   normalizePairingCode,
   sanitizeDeviceName,
   trackBaseKey,
+  withSyncDeviceLabel,
 } from './syncModels';
 
 export type SyncTimerHandle = ReturnType<typeof setTimeout>;
@@ -50,7 +52,6 @@ export interface SyncEngineOptions {
   readonly kv: SyncKeyValuePort;
   readonly transport: SyncTransport;
   readonly bridge: SyncProgressBridge;
-  readonly defaultDeviceName?: string;
   readonly now?: () => number;
   readonly setTimer?: (fn: () => void, ms: number) => SyncTimerHandle;
   readonly clearTimer?: (handle: SyncTimerHandle) => void;
@@ -70,7 +71,6 @@ export class SyncEngine {
   private readonly kv: SyncKeyValuePort;
   private readonly transport: SyncTransport;
   private readonly bridge: SyncProgressBridge;
-  private readonly defaultDeviceName: string;
   private readonly now: () => number;
   private readonly setTimerFn: (fn: () => void, ms: number) => SyncTimerHandle;
   private readonly clearTimerFn: (handle: SyncTimerHandle) => void;
@@ -119,11 +119,10 @@ export class SyncEngine {
     this.kv = options.kv;
     this.transport = options.transport;
     this.bridge = options.bridge;
-    this.defaultDeviceName = sanitizeDeviceName(options.defaultDeviceName ?? 'WeChat Mini Program');
     this.now = options.now ?? (() => Date.now());
     this.setTimerFn = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimerFn = options.clearTimer ?? ((handle) => clearTimeout(handle));
-    this.state = createEmptyPersistedState(this.defaultDeviceName);
+    this.state = createEmptyPersistedState();
   }
 
   init(): SyncEngineSnapshot {
@@ -153,6 +152,10 @@ export class SyncEngine {
     return this.isLinked() && this.state.devices.length >= 2;
   }
 
+  private get displayDevices(): readonly SyncDeviceSummary[] {
+    return this.state.devices.map(withSyncDeviceLabel);
+  }
+
   getSnapshot(): SyncEngineSnapshot {
     return {
       linked: this.isLinked(),
@@ -160,11 +163,11 @@ export class SyncEngine {
       status: this.status,
       groupId: this.state.groupId,
       deviceId: this.state.deviceId,
-      deviceName: this.state.deviceName,
+      deviceName: MINI_PROGRAM_DEVICE_NAME,
       lastSyncedSeq: this.state.lastSyncedSeq,
       lastSyncedAtMs: this.state.lastSyncedAtMs,
       pendingCount: this.state.dirtyLessonIds.length + (this.state.dirtyLastOpened ? 1 : 0),
-      devices: [...this.state.devices],
+      devices: this.displayDevices,
       activeTicket: this.activeTicket,
       pairOutcome: this.pairOutcome,
       pendingPairAction: this.pairOutcome === 'unknownOutcome' ? this.pendingPairAction : undefined,
@@ -173,7 +176,7 @@ export class SyncEngine {
       remoteChecked: this.remoteChecked,
       pairingRemainingMs: Math.max(0, (this.activeTicket?.expiresAtMs ?? 0) - this.now() - this.state.clockOffsetMs),
       ticketStatus: this.ticketStatus,
-      lastClaimedDevice: this.lastClaimedDevice,
+      lastClaimedDevice: this.lastClaimedDevice && withSyncDeviceLabel(this.lastClaimedDevice),
       errorMessage: this.errorMessage,
       errorCode: this.errorCode,
       revokedNotice: this.revokedNotice,
@@ -277,12 +280,14 @@ export class SyncEngine {
 
     try {
       const attempt = this.transport.makePairAttemptKey ? await this.attempts.begin({
-        action:'create',callerId:wasLinked ? this.state.deviceId : '',deviceName:this.state.deviceName || this.defaultDeviceName,code:''
+        action:'create',callerId:wasLinked ? this.state.deviceId : '',deviceName:MINI_PROGRAM_DEVICE_NAME,code:''
       }, () => this.transport.makePairAttemptKey!()) : null;
       if (attempt) this.attempts.validate(attempt,this.state.deviceId);
+      // Recovery must repeat the original request, including any pre-upgrade device name.
+      const deviceName = attempt?.deviceName ?? MINI_PROGRAM_DEVICE_NAME;
       const ticket = await this.transport.pairCreate({
         token: attempt ? (attempt.callerId ? this.state.deviceToken : undefined) : wasLinked ? this.state.deviceToken : undefined,
-        deviceName: attempt?.deviceName ?? (this.state.deviceName || this.defaultDeviceName),
+        deviceName,
         platform:'wechat',attemptKey:attempt?.attemptKey,
       });
       this.recordClockOffset(ticket.serverTimeMs);
@@ -299,7 +304,7 @@ export class SyncEngine {
         this.state.devices = [
           {
             deviceId: ticket.deviceId,
-            deviceName: this.state.deviceName || this.defaultDeviceName,
+            deviceName,
             platform: 'wechat',
             createdAtMs: ticket.serverTimeMs,
             lastSeenAtMs: ticket.serverTimeMs,
@@ -444,7 +449,7 @@ export class SyncEngine {
       }
       if (!attempt && this.transport.makePairAttemptKey) {
         attempt = await this.attempts.begin({action:'claim',callerId:wasLinked ? this.state.deviceId : '',
-          deviceName:this.state.deviceName || this.defaultDeviceName,code,confirmation}, () => this.transport.makePairAttemptKey!());
+          deviceName:MINI_PROGRAM_DEVICE_NAME,code,confirmation}, () => this.transport.makePairAttemptKey!());
       }
       if (attempt) {
         if (attempt.action !== 'claim' || attempt.code !== code) throw new Error('Recover the previous pairing attempt first.');
@@ -453,7 +458,7 @@ export class SyncEngine {
       const claim = await this.transport.pairClaim({
         token: attempt ? (attempt.callerId ? prevToken : undefined) : wasLinked ? prevToken : undefined,
         code,confirmation:attempt ? attempt.confirmation : confirmation,attemptKey:attempt?.attemptKey,
-        deviceName:attempt?.deviceName ?? (this.state.deviceName || this.defaultDeviceName),platform:'wechat',
+        deviceName:attempt?.deviceName ?? MINI_PROGRAM_DEVICE_NAME,platform:'wechat',
       });
       this.recordClockOffset(claim.serverTimeMs);
 
@@ -621,12 +626,12 @@ export class SyncEngine {
     if (!this.isLinked()) {
       return [];
     }
-    if (this.membershipMutation) return this.state.devices;
+    if (this.membershipMutation) return this.displayDevices;
     const generation = this.membershipGeneration;
     const expectedGroup = this.state.groupId;
     try {
       const res = await this.transport.listDevices({ token: this.state.deviceToken });
-      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.state.devices;
+      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.displayDevices;
       this.recordClockOffset(res.serverTimeMs);
       this.state.devices = [...res.devices];
       const self = res.devices.find((d) => d.isCurrent || d.deviceId === this.state.deviceId);
@@ -635,15 +640,15 @@ export class SyncEngine {
       }
       this.savePersistedState();
       this.emit();
-      return this.state.devices;
+      return this.displayDevices;
     } catch (err) {
-      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.state.devices;
+      if (generation !== this.membershipGeneration || expectedGroup !== this.state.groupId) return this.displayDevices;
       // A list-only failure must not invalidate a verified learning-progress pass.
       // Revocation remains authoritative.
       const revoked = err instanceof SyncApiError && err.status === 401 &&
         (err.code === 'DEVICE_REVOKED' || err.code === 'UNAUTHORIZED');
       if (revoked || !this.remoteChecked || this.status !== 'synced') this.handleTransportFailure(err);
-      return this.state.devices;
+      return this.displayDevices;
     }
   }
 
@@ -1311,28 +1316,24 @@ export class SyncEngine {
     this.status = 'unlinked';
     this.lastPullCheckMs = 0;
 
-    const currentName = this.state.deviceName || this.defaultDeviceName;
-    this.state = createEmptyPersistedState(currentName);
+    this.state = createEmptyPersistedState();
     this.kv.remove(SYNC_STATE_STORAGE_KEY);
   }
 
   private loadPersistedState(): PersistedSyncState {
     const raw = this.kv.get(SYNC_STATE_STORAGE_KEY);
     if (typeof raw !== 'string' || !raw) {
-      return createEmptyPersistedState(this.defaultDeviceName);
+      return createEmptyPersistedState();
     }
     try {
       const parsed = JSON.parse(raw) as Partial<PersistedSyncState>;
-      const base = createEmptyPersistedState(this.defaultDeviceName);
+      const base = createEmptyPersistedState();
       return {
         schemaVersion: SYNC_SCHEMA_VERSION,
         groupId: typeof parsed.groupId === 'string' ? parsed.groupId : '',
         deviceId: typeof parsed.deviceId === 'string' ? parsed.deviceId : '',
         deviceToken: typeof parsed.deviceToken === 'string' ? parsed.deviceToken : '',
-        deviceName: sanitizeDeviceName(
-          typeof parsed.deviceName === 'string' ? parsed.deviceName : this.defaultDeviceName,
-          this.defaultDeviceName,
-        ),
+        deviceName: sanitizeDeviceName(typeof parsed.deviceName === 'string' ? parsed.deviceName : base.deviceName),
         lastSyncedSeq:
           typeof parsed.lastSyncedSeq === 'number' && parsed.lastSyncedSeq >= 0
             ? Math.trunc(parsed.lastSyncedSeq)
@@ -1362,7 +1363,7 @@ export class SyncEngine {
         devices: Array.isArray(parsed.devices) ? [...parsed.devices] : base.devices,
       };
     } catch {
-      return createEmptyPersistedState(this.defaultDeviceName);
+      return createEmptyPersistedState();
     }
   }
 

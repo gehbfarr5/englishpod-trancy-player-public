@@ -242,6 +242,7 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
 
 ### 4.3 设备管理、踢除与孤儿清理 `[D]`
 
+- **同步显示名**　小程序固定显示 `Mini Program`，网页端（含车载浏览器）固定显示 `Web`。新配对使用这些英文名，列表、配对结果和移除确认也按平台显示。多个同名设备各自保留，操作按 `deviceId` 区分。原生端沿用机型或用户设置的名称。恢复未完成的配对时使用原请求参数。
 - **设备清单**：组内任意活跃设备可调用 `GET /devices` 查看同组所有未撤销设备（`deviceId`、`deviceName`、`platform`、`lastSeenAtMs`、`isCurrent`），单组活跃设备上限 **10 台**（超限返回 `409 GROUP_FULL`）。
 - **解绑与踢除**：
   - 用户可在任意设备上移除其他设备或退出本机（`DELETE /devices/:deviceId`）。
@@ -341,7 +342,7 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
 // Request
 {
   "code": "K7M9-P2XR",
-  "deviceName": "Tesla Web",
+  "deviceName": "Web",
   "platform": "web"
 }
 
@@ -354,7 +355,7 @@ CREATE INDEX idx_tickets_expires           ON pairing_tickets(expires_at_ms);
   "serverSeq": 14,
   "devices": [
     { "deviceId": "8f2a9c10-...", "deviceName": "iPhone 17", "platform": "ios", "lastSeenAtMs": 1795400010000, "isCurrent": false },
-    { "deviceId": "2d91f7a3-...", "deviceName": "Tesla Web", "platform": "web", "lastSeenAtMs": 1795400020000, "isCurrent": true }
+    { "deviceId": "2d91f7a3-...", "deviceName": "Web", "platform": "web", "lastSeenAtMs": 1795400020000, "isCurrent": true }
   ]
 }
 ```

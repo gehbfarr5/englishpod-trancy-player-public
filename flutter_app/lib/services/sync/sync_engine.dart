@@ -158,7 +158,8 @@ class SyncEngine extends ChangeNotifier {
   String get groupId => _state.groupId;
   String get deviceId => _state.deviceId;
   String get deviceName =>
-      _state.deviceName.isNotEmpty ? _state.deviceName : defaultDeviceName;
+      fixedSyncDeviceName(platform) ??
+      (_state.deviceName.isNotEmpty ? _state.deviceName : defaultDeviceName);
   int get lastServerSeq => _state.lastServerSeq;
   int get lastSyncedAtMs => _state.lastSyncedAtMs;
   SyncHandoffState? get activeHandoff => _activeHandoff;
@@ -186,7 +187,7 @@ class SyncEngine extends ChangeNotifier {
       }
     }
     if (_state.deviceName.isEmpty) {
-      _state.deviceName = defaultDeviceName;
+      _state.deviceName = deviceName;
     } else if (!isLinked) {
       _state.deviceName = _modelUpgrade ?? _state.deviceName;
     }
@@ -590,9 +591,10 @@ class SyncEngine extends ChangeNotifier {
       _lastPairingStatus = st;
       _pairOutcome = SyncPairOutcome.connected;
       _remoteChecked = false;
-      _statusMessage = st.claimedDeviceName != null
-          ? 'Device connected: ${st.claimedDeviceName}'
-          : 'Device connected.';
+      final name =
+          fixedSyncDeviceName(st.claimedPlatform) ?? st.claimedDeviceName;
+      _statusMessage =
+          name != null ? 'Device connected: $name' : 'Device connected.';
       _safeNotify();
       try {
         await refreshDevices();
