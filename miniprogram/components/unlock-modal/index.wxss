@@ -174,12 +174,12 @@
   width: 100% !important;
   height: 48px;
   border-radius: 24px;
-  background: linear-gradient(135deg, #E08768 0%, var(--ep-accent) 100%);
+  background-color: var(--ep-accent);
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  box-shadow: 0 4px 16px rgba(204, 120, 92, 0.35);
+  box-shadow: 0 4px 16px var(--ep-accent-soft);
   transition: transform 120ms ease, opacity 120ms ease;
   margin: 0 !important;
   padding: 0 !important;
@@ -193,7 +193,7 @@
 .unlock-btn__text {
   font-size: 15px;
   font-weight: 700;
-  color: #FFFFFF;
+  color: var(--ep-accent-fg);
 }
 
 .unlock-btn.is-loading {

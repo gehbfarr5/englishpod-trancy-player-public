@@ -235,12 +235,12 @@ class AppPalette {
     textPassed: Color(0xB8141413),
     textUpcoming: Color(0x9E141413),
     accent: Color(0xFFCC785C),
-    accentText: Color(0xFF9E4E34),
+    accentText: Color(0xFFCC785C),
     accentFg: Color(0xFFFFFFFF),
     accentSoft: Color(0x26CC785C),
     vocabHlUnplayed: Color(0x8CCC785C),
     vocabHlPassed: Color(0xCCCC785C),
-    vocabHlActive: Color(0xFF9E4E34),
+    vocabHlActive: Color(0xFFCC785C),
     locateBarBg: Color(0xF7F7EBE6),
     locateBarBorder: Color(0x73CC785C),
     scrollbarThumb: Color(0x2E141413),
@@ -3288,8 +3288,8 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
         _showingHoldContent ? _holdPlayedSnapshot : widget.isPlayedBefore;
     final String actionWord = isPlayedBefore ? 'REPLAY' : 'START';
 
-    final Color pillBg = isComplete ? p.accentText : p.accentSoft;
-    final Color pillFg = isComplete ? p.accentFg : p.accentText;
+    final Color pillBg = isComplete ? p.accent : p.accentSoft;
+    final Color pillFg = isComplete ? p.accentFg : p.accent;
 
     final TextStyle idleBadgeStyle = TextStyle(
       fontSize: 10,
@@ -3651,7 +3651,7 @@ class _HoldToReplayTopLiveCardState extends State<_HoldToReplayTopLiveCard>
                                           fontSize: 12.5,
                                           height: 1.2,
                                           fontWeight: FontWeight.w600,
-                                          color: p.accentText,
+                                          color: p.accent,
                                         );
                                         final quoteText = _fitTextAtWordBoundary(
                                           widget.liveSentence,
@@ -6093,7 +6093,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         key: const ValueKey('web_audio_hero'),
         child: FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: failed ? p.surfaceInset : p.accentText,
+            backgroundColor: failed ? p.surfaceInset : p.accent,
             foregroundColor: failed ? p.textPrimary : p.accentFg,
             side: failed ? BorderSide(color: p.border) : null,
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -6267,7 +6267,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Widget _webOptions(AppPalette p, {VoidCallback? refresh, VoidCallback? onSpeed, bool showImmersive = true}) {
     final w = _web;
     if (w == null) return const SizedBox();
-    final quietTextStyle = TextButton.styleFrom(foregroundColor: p.accentText).copyWith(
+    final quietTextStyle = TextButton.styleFrom(foregroundColor: p.accent).copyWith(
       overlayColor: WidgetStateProperty.resolveWith((states) =>
           states.contains(WidgetState.pressed) ? Colors.transparent : null),
     );
@@ -6292,13 +6292,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       option('Track loop', w.trackLoop, w.toggleTrackLoop),
       option('Auto-next Podcast', w.autoNext, w.toggleAutoNext),
       if (showImmersive) option('Immersive mode', w.immersive, () { w.toggleImmersive(); _webTouch(); }),
-      TextButton(style: quietTextStyle, onPressed: onSpeed ?? () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accentText))),
+      TextButton(style: quietTextStyle, onPressed: onSpeed ?? () => _showSpeedPickerModal(p), child: Text('Speed ${_formatSpeedMultiplier(w.rate)}', style: TextStyle(color: p.accent))),
       TextButton(
         style: quietTextStyle,
         onPressed: _showReturnBanner ? _snapBackToActiveSentence : null,
         child: Text(
           'Current sentence',
-          style: TextStyle(color: _showReturnBanner ? p.accentText : p.textUpcoming),
+          style: TextStyle(color: _showReturnBanner ? p.accent : p.textUpcoming),
         ),
       ),
     ]));
@@ -9043,7 +9043,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                   Icon(
                                     Icons.error_outline_rounded,
                                     size: 40,
-                                    color: p.accentText,
+                                    color: p.accent,
                                   ),
                                   const SizedBox(height: 12),
                                   Text(
@@ -9074,7 +9074,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                                       FilledButton.icon(
                                         key: const ValueKey('native_audio_retry_btn'),
                                         style: FilledButton.styleFrom(
-                                          backgroundColor: p.accentText,
+                                          backgroundColor: p.accent,
                                           foregroundColor: p.accentFg,
                                           minimumSize: const Size(120, 44),
                                         ),
@@ -9461,7 +9461,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               fontSize: 11,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.8,
-              color: p.accentText,
+              color: p.accent,
             ),
           ),
           const SizedBox(height: 3),
@@ -9687,7 +9687,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                   height: 20,
                   fontSize: 10.5,
                   leading: kIsWeb && badgeText.startsWith('💡 ')
-                      ? Icon(Icons.lightbulb_outline_rounded, size: 12, color: p.accentText)
+                      ? Icon(Icons.lightbulb_outline_rounded, size: 12, color: p.accent)
                       : null,
                   leadingKind: kIsWeb && badgeText.startsWith('💡 ')
                       ? OpticalCapsuleAdornment.icon
@@ -9701,7 +9701,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
-                      color: p.accentText,
+                      color: p.accent,
                     ),
                   ),
                 ),
@@ -10008,7 +10008,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                             child: Icon(
                               Icons.my_location_rounded,
                               size: 13,
-                              color: p.accentText,
+                              color: p.accent,
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -10029,7 +10029,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: p.accentText,
+                              color: p.accent,
                               borderRadius: BorderRadius.circular(9999),
                             ),
                             child: Text(

@@ -55,7 +55,7 @@ class SyncProgressPillState extends State<SyncProgressPill>
   TextStyle get _labelStyle => TextStyle(
       fontSize: 11.5,
       fontWeight: FontWeight.w700,
-      color: widget.tokens.accentText,
+      color: widget.tokens.accent,
       fontFeatures: const [FontFeature.tabularFigures()],
       height: 1);
   ProgressCapsuleOrigin? captureOrigin() {

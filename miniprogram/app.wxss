@@ -51,8 +51,8 @@ page {
   --ep-text-passed: rgba(20, 20, 19, 0.65);
   --ep-text-upcoming: rgba(20, 20, 19, 0.54);
   --ep-accent: #CC785C;
-  --ep-accent-text: #9E4E34;
-  --ep-accent-cta-bg: #9E4E34;
+  --ep-accent-text: #CC785C;
+  --ep-accent-cta-bg: #CC785C;
   --ep-accent-fg: #FFFFFF;
   --ep-accent-soft: rgba(204, 120, 92, 0.149);
   --ep-warn: #B45309;

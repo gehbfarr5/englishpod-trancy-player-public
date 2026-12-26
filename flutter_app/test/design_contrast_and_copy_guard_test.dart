@@ -103,7 +103,7 @@ SyncPaletteTokens _tokensFor(AppPalette p) => SyncPaletteTokens.fromColors(
     );
 
 void main() {
-  group('WCAG AA contrast guard', () {
+  group('Text contrast and playback accent', () {
     test('dark palette meets readable contrast thresholds', () {
       const p = AppPalette.dark;
       expect(_contrastRatio(p.textPrimary, p.bgWell), greaterThanOrEqualTo(4.5));
@@ -111,20 +111,30 @@ void main() {
       expect(_contrastRatio(p.textUpcoming, p.bgWell), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(p.accentText, p.bgWell), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(p.accentFg, p.accentText), greaterThanOrEqualTo(4.5));
+      expect(p.accent, const Color(0xFF1ED760));
+      expect(p.accentText, p.accent);
+      expect(p.vocabHlActive, p.accent);
       final t = _tokensFor(p);
+      expect(t.accentText, t.accent);
       expect(_contrastRatio(t.textSecondary, t.surfaceMuted), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(t.warning, t.dialogBg), greaterThanOrEqualTo(4.5));
     });
 
-    test('paper palette meets readable contrast thresholds', () {
+    test('paper uses readable body text and the playback accent for controls', () {
       const p = AppPalette.paper;
       expect(_contrastRatio(p.textPrimary, p.bgWell), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(p.textPassed, p.bgWell), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(p.textUpcoming, p.bgWell), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(p.textUpcoming, p.surface1), greaterThanOrEqualTo(4.5));
-      expect(_contrastRatio(p.accentText, p.surface1), greaterThanOrEqualTo(4.5));
-      expect(_contrastRatio(p.accentFg, p.accentText), greaterThanOrEqualTo(4.5));
+      expect(p.accent, const Color(0xFFCC785C));
+      expect(p.accentText, p.accent);
+      expect(p.vocabHlActive, p.accent);
+      // Paper uses the specified white-on-terracotta combination (~3.28:1).
+      // This control check does not establish AA for small labels.
+      expect(_contrastRatio(p.accent, p.surface1), greaterThanOrEqualTo(3.0));
+      expect(_contrastRatio(p.accentFg, p.accent), greaterThanOrEqualTo(3.0));
       final t = _tokensFor(p);
+      expect(t.accentText, t.accent);
       expect(_contrastRatio(t.textSecondary, t.surfaceMuted), greaterThanOrEqualTo(4.5));
       expect(_contrastRatio(t.warning, t.dialogBg), greaterThanOrEqualTo(4.5));
     });

@@ -8,12 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # Shared mobile-v1.0.29-b30 cards (lazy hold animation and audioPulse),
 # with one buttonHaptic() call at hold completion on each card.
 EXPECTED = {
-    'AppPalette': '0188bab8bca850dd475d0b505755ee954ec20a4d1dfd8a0d2b8b53c6dd83843a',
+    'AppPalette': '39ca7f8f0523ec7a23be3a446444e35931b75ebc4df36a52c1f74d4078f4de5e',
     '_HandDrawnSmileyPainter': '26b7ef228ad07f260134f9ef008931a371bf99f987192b14ab6e7df46232b53f',
     '_HoldToReplayCourseCard': '2f398b36342c8916f95c941fd839fe90ca36ab25add48da6b3703f5d17cd1800',
     '_HoldToReplayCourseCardState': '2ddd12739351e498fa1215a7dba6de5bbdc6e06450f78360a77f82bc1ae7dc7d',
     '_HoldToReplayTopLiveCard': '735bcbaafaac44b78e13b2694df94929e17eb529430ecaee259805af05017bb3',
-    '_HoldToReplayTopLiveCardState': '6b868dee9ae3f74585f735d761a2d3b9735378ba5340c43fac69dec2db323bf4',
+    '_HoldToReplayTopLiveCardState': '1132e8fd26a294f8a54ae014898703cb490825e320c1bfabc0050ece0830ab11',
 }
 
 def component(text, name):

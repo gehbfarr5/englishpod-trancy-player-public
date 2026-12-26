@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SyncEngineSnapshot } from './syncModels';
+import { DARK_COLORS, PAPER_COLORS } from './themeTokens';
+
+test('sync and playback actions share the same accent in both themes', () => {
+  for (const colors of [DARK_COLORS, PAPER_COLORS]) {
+    assert.equal(colors.accentCtaBg, colors.accent);
+    assert.equal(colors.accentText, colors.accent);
+    assert.equal(colors.vocabHlActive, colors.accent);
+  }
+  const styles = (component: string) =>
+    readFileSync(join(__dirname, '../components', component, 'index.wxss'), 'utf8');
+  assert.match(styles('control-dock'), /\.dock__play\s*\{[^}]*background-color:\s*var\(--ep-accent-cta-bg\)/);
+  assert.match(styles('sync-modal'), /\.sync-btn--primary\s*\{[^}]*background-color:\s*var\(--ep-accent-cta-bg\)/);
+  assert.match(styles('sync-modal'), /\.sync-subtle-link__text\s*\{[^}]*color:\s*var\(--ep-accent\)/);
+});
 
 test('the library progress pill always has a measurable dot, including before pairing', () => {
   const deck = join(__dirname, '../components/pinned-top-deck/index');

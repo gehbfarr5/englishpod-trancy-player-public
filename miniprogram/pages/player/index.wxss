@@ -373,12 +373,12 @@ control-dock {
   width: 100% !important;
   height: 44px;
   border-radius: 22px;
-  background: linear-gradient(135deg, #E08768 0%, var(--ep-accent) 100%);
+  background-color: var(--ep-accent);
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  box-shadow: 0 4px 14px rgba(204, 120, 92, 0.3);
+  box-shadow: 0 4px 14px var(--ep-accent-soft);
   margin: 0 !important;
   padding: 0 !important;
 }
@@ -386,5 +386,5 @@ control-dock {
 .pl__trial-lock-btn-text {
   font-size: 14px;
   font-weight: var(--ep-fw-bold);
-  color: #FFFFFF;
+  color: var(--ep-accent-fg);
 }

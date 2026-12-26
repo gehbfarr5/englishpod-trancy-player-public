@@ -244,6 +244,10 @@
   justify-content: center;
 }
 
+.sync-back-btn__chevron {
+  color: var(--ep-accent);
+}
+
 .sync-back-btn__text {
   font-size: 12px;
   font-weight: 700;
@@ -955,7 +959,7 @@
 .sync-subtle-link__text {
   font-size: 12px;
   font-weight: 600;
-  color: var(--ep-text-passed);
+  color: var(--ep-accent);
 }
 
 /* M03: one fixed target rectangle, transform-only disclosure. */

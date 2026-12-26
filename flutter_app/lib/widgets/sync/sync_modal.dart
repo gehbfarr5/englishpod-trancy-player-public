@@ -1167,6 +1167,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
                 onPressed: _busy ? null : _finishPairResult),
           if (!canDone && widget.isMobileSheet)
             TextButton(
+                style: TextButton.styleFrom(foregroundColor: t.accent),
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text('Close')),
         ]);
@@ -1609,7 +1610,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
               height: 28,
               fontSize: 11.5,
               leading: Icon(Icons.chevron_left_rounded,
-                  size: 13.5, color: t.accentText),
+                  size: 13.5, color: t.accent),
               leadingKind: OpticalCapsuleAdornment.icon,
               leadingSize: 13.5,
               label: OpticalCapsuleLabel('Back',
@@ -2719,7 +2720,7 @@ class _PrimaryButton extends StatelessWidget {
       final background = showingFeedback
           ? tokens.surfaceInset
           : active
-              ? tokens.accentText
+              ? tokens.accent
               : tokens.surfaceMuted;
       final showLoading = loading && !showingFeedback;
       final displayLabel = feedback ?? label;
@@ -2794,7 +2795,7 @@ class _PrimaryButton extends StatelessWidget {
     return ElevatedButton.icon(
       onPressed: active ? onPressed : null,
       style: ElevatedButton.styleFrom(
-        backgroundColor: tokens.accentText,
+        backgroundColor: tokens.accent,
         foregroundColor: tokens.accentFg,
         disabledBackgroundColor: tokens.surfaceMuted,
         disabledForegroundColor: tokens.textSecondary,

@@ -138,7 +138,7 @@ export struct HoldToReplayCourseCard {
         SinjaHoldFiller({
           fillProgress: this.fillProgress,
           confirmProgress: 0.0,
-          fillerBg: this.stage === CardHoldStage.COMPLETE ? '#3D1ED760' : this.palette.accentSoft,
+          fillerBg: this.stage === CardHoldStage.COMPLETE ? (this.palette.isDark ? '#3D1ED760' : '#3DCC785C') : this.palette.accentSoft,
           fillerEdge: this.palette.accent
         })
 
