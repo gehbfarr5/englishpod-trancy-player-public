@@ -6673,7 +6673,6 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   /// persists. Writes therefore land in revision order even when the platform
   /// store is slow, and a failure is recorded instead of breaking the queue.
   Future<void> _flushProgressToPrefs({bool strict = false}) {
-    _lastDiskFlushMs = DateTime.now().millisecondsSinceEpoch;
     final int revision = ++_progressRevision;
     final lessonSnapshot = _lastOpenedLessonId;
     final String encoded =
@@ -6738,6 +6737,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final pb = _currentTrack == 'pb';
     final seconds = pb ? record.pbPosSec : record.dgPosSec;
     final duration = pb ? record.pbDurSec : record.dgDurSec;
+    _lastDiskFlushMs = nowMs;
     _resume.didFlush();
     // Queue the exact snapshot and mark the matching track dirty in the
     // same turn. Never read the player again after awaiting storage.
@@ -6971,12 +6971,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     const targetTrack = 'pb';
     // A replay can start at zero without erasing either committed checkpoint.
     // Only a real seek or playback advance will publish the new position.
-    _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
-      hasStarted: true,
-    );
-    _lastOpenedLessonId = lessonId;
-    unawaited(_flushProgressToPrefs());
-    _syncEngine?.recordLocalLastOpened(lessonId);
+    final bool metaChanged =
+        rec?.hasStarted != true || _lastOpenedLessonId != lessonId;
+    if (metaChanged) {
+      _progressMap[lessonId] = (rec ?? const LessonProgressRecord()).copyWith(
+        hasStarted: true,
+      );
+      _lastOpenedLessonId = lessonId;
+      unawaited(_flushProgressToPrefs());
+      _syncEngine?.recordLocalLastOpened(lessonId);
+    }
 
     _singleSentenceLoop = false;
     _resetTranscriptScrollController();
@@ -8065,38 +8069,39 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                             // Never unmounted or remounted! Moves with iOS native -28% parallax during push/pop.
                             KeyedSubtree(
                               key: const ValueKey('layer_library'),
-                              child: Offstage(
-                                offstage: navT >= 1,
-                                child: IgnorePointer(
-                                  ignoring: _activeScreen == 'player' ||
-                                      navT > 0.001 ||
-                                      (_isSplashActive &&
-                                          _splashAnimationController.value <
-                                              0.96),
-                                  child: Transform.translate(
-                                    offset: Offset(-0.28 * navT * screenW, 0.0),
-                                    child: Transform.scale(
-                                      scale: libraryScale,
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          TickerMode(
-                                            enabled: navT < 1,
-                                            child: library,
-                                          ),
-                                          IgnorePointer(
-                                            child: ColoredBox(
-                                              color: navT <= 0.001
-                                                  ? Colors.transparent
-                                                  : Colors.black.withValues(
-                                                      alpha: (p.isDark
-                                                              ? 0.34
-                                                              : 0.14) *
-                                                          navT,
-                                                    ),
+                              child: ExcludeSemantics(
+                                excluding: _isSplashActive,
+                                child: Offstage(
+                                  offstage: navT >= 1,
+                                  child: IgnorePointer(
+                                    ignoring: _activeScreen == 'player' ||
+                                        navT > 0.001 ||
+                                        _isSplashActive,
+                                    child: Transform.translate(
+                                      offset: Offset(-0.28 * navT * screenW, 0.0),
+                                      child: Transform.scale(
+                                        scale: libraryScale,
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            TickerMode(
+                                              enabled: navT < 1,
+                                              child: library,
                                             ),
-                                          ),
-                                        ],
+                                            IgnorePointer(
+                                              child: ColoredBox(
+                                                color: navT <= 0.001
+                                                    ? Colors.transparent
+                                                    : Colors.black.withValues(
+                                                        alpha: (p.isDark
+                                                                ? 0.34
+                                                                : 0.14) *
+                                                            navT,
+                                                      ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
