@@ -4,6 +4,7 @@ import 'package:englishpod_trancy/main.dart';
 import 'package:englishpod_trancy/models/lesson_models.dart';
 import 'package:englishpod_trancy/services/transcript_navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart' show PlayerState, ProcessingState;
 
 TranscriptSegment spoken(double start, double end, {int id = 0}) =>
     TranscriptSegment(
@@ -50,6 +51,39 @@ LessonProgressRecord advance(
     );
 
 void main() {
+  group('HarmonyOS paused transport', () {
+    test('a late buffering event cannot mask the Play button after pause', () {
+      final states = [
+        PlayerState(true, ProcessingState.ready),
+        PlayerState(false, ProcessingState.ready),
+        PlayerState(false, ProcessingState.buffering),
+        PlayerState(true, ProcessingState.buffering),
+        PlayerState(false, ProcessingState.buffering),
+        PlayerState(true, ProcessingState.ready),
+      ];
+      expect(
+        states.map((s) => shouldShowPlayerBuffering(s, harmonyHost: true)),
+        [false, false, false, true, false, false],
+      );
+    });
+
+    test('initial loads and other native platforms retain their indicator', () {
+      for (final playing in [false, true]) {
+        final loading = PlayerState(playing, ProcessingState.loading);
+        expect(shouldShowPlayerBuffering(loading, harmonyHost: true), isTrue);
+        for (final state in ProcessingState.values) {
+          expect(
+            shouldShowPlayerBuffering(
+              PlayerState(playing, state),
+              harmonyHost: false,
+            ),
+            state == ProcessingState.loading || state == ProcessingState.buffering,
+          );
+        }
+      }
+    });
+  });
+
   group('Transcript selection, timing, and section boundaries', () {
     final segments = [
       heading(),

@@ -4528,6 +4528,15 @@ class _EnglishPodAnimatedSplashOverlay extends StatelessWidget {
   }
 }
 
+/// ArkWeb may send waiting/stalled after pause and never issue canplaythrough
+/// until playback resumes. A paused track must still offer Play. Source loads
+/// are separately guarded by _isAudioLoading, including seeks on startup.
+bool shouldShowPlayerBuffering(PlayerState state, {required bool harmonyHost}) {
+  return state.processingState == ProcessingState.loading ||
+      (state.processingState == ProcessingState.buffering &&
+          (!harmonyHost || state.playing));
+}
+
 class ImmersivePlayerScreen extends StatefulWidget {
   final ContractPlayer? webPlayer;
   final AppThemePreference initialPreference;
@@ -6391,10 +6400,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           st.playing && st.processingState != ProcessingState.completed;
       final wasPlaying = _isPlaying;
       if (!nowPlaying) _pendingPlayTap = null;
-      final bool nowBuffering =
-          st.processingState == ProcessingState.loading ||
-          st.processingState == ProcessingState.buffering;
-      _isAudioBuffering = nowBuffering;
+      _isAudioBuffering = shouldShowPlayerBuffering(st, harmonyHost: isHarmonyHost);
       _syncNativeAudioLoadingIndicator();
       if (mounted) {
         setState(() {
