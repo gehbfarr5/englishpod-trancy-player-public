@@ -588,6 +588,26 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
   });
 });
 
+test('one corrupt cached device leaves valid labels, membership and pending progress intact', () => {
+  const kv = createMemoryKeyValue(), scheduler = new FakeTimerScheduler();
+  const row = {deviceId: 'me', deviceName: 'Old Phone', platform: 'wechat',
+    createdAtMs: 1, lastSeenAtMs: 2, isCurrent: true};
+  kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify({
+    groupId: 'g', deviceId: 'me', deviceToken: '1'.repeat(64), lastSyncedSeq: 42,
+    dirtyLessonIds: ['0001'], devices: [null, row, {}, {...row, deviceId: 'peer', isCurrent: false, platform: 'web'}],
+  }));
+  const engine = new SyncEngine({kv, transport: createFakeTransport(), bridge: new FakeProgressBridge(),
+    setTimer: scheduler.setTimer, clearTimer: scheduler.clearTimer});
+  const snap = engine.init();
+  assert.equal(snap.linked, true);
+  assert.equal(snap.groupId, 'g');
+  assert.equal(snap.deviceId, 'me');
+  assert.equal(snap.lastSyncedSeq, 42);
+  assert.equal(snap.pendingCount, 1);
+  assert.deepEqual(snap.devices.map(d => [d.deviceId, d.deviceName]), [['me', 'Mini Program'], ['peer', 'Web']]);
+  engine.dispose();
+});
+
 test('stored and refreshed devices use platform labels without renaming records or conflating IDs', async () => {
   const kv = createMemoryKeyValue(), transport = createFakeTransport(), scheduler = new FakeTimerScheduler();
   const base = {createdAtMs: 1, lastSeenAtMs: 2, isCurrent: false};

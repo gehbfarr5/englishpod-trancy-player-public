@@ -1360,7 +1360,11 @@ export class SyncEngine {
             )
           : [],
         dirtyLastOpened: Boolean(parsed.dirtyLastOpened),
-        devices: Array.isArray(parsed.devices) ? [...parsed.devices] : base.devices,
+        // A malformed display row must not prevent restoring the sync group or pending progress.
+        devices: Array.isArray(parsed.devices)
+          ? parsed.devices.filter(d => d != null && typeof d.deviceId === 'string' && d.deviceId.length > 0
+              && typeof d.platform === 'string' && typeof d.deviceName === 'string')
+          : base.devices,
       };
     } catch {
       return createEmptyPersistedState();
