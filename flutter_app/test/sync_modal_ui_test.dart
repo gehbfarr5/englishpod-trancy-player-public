@@ -74,6 +74,20 @@ void main() {
       expect(originalBounds.bottom, tester.view.physicalSize.height);
       expect(tester.widget<Container>(find.byKey(const ValueKey('sync_showcase'))).decoration, isNull);
 
+      final palette = preference == AppThemePreference.dark
+          ? AppPalette.dark
+          : AppPalette.paper;
+      void expectPrimaryAccent(String key) {
+        final button = tester.widget<ElevatedButton>(find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.bySubtype<ElevatedButton>(),
+        ));
+        expect(button.enabled, isTrue);
+        expect(button.style!.backgroundColor!.resolve({}), palette.accent);
+        expect(button.style!.foregroundColor!.resolve({}), palette.accentFg);
+      }
+
+      expectPrimaryAccent('sync_generate_code_btn');
       api.createGate = Completer<void>();
       await tester.tap(find.byKey(const ValueKey('sync_generate_code_btn')));
       await tester.pump();
@@ -171,6 +185,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('Pasted')), findsOneWidget);
       expect(tester.widget<TextField>(input).controller!.text, '2345-6789');
+      // Let the disabled-to-active fill transition finish before sampling.
+      await tester.pump(const Duration(milliseconds: 400));
+      expectPrimaryAccent('sync_submit_claim_btn');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
       expect(tester.takeException(), isNull);
       await tester.tapAt(const Offset(20, 100));

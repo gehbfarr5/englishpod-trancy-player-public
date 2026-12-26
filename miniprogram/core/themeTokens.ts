@@ -68,9 +68,9 @@ export interface ThemeColors {
   textUpcoming: string;
   /** 强调色（Signal Green / Warm Terracotta — 装饰性描边/大面积填充）。 */
   accent: string;
-  /** 强调色文字/小标签（WCAG AA >= 4.5:1）。 */
+  /** 强调色标签与播放按钮同色，正文使用 textPrimary。 */
   accentText: string;
-  /** 主按钮 CTA 背景（配白/深色前景 >= 4.5:1）。 */
+  /** 主按钮背景与播放按钮同色。 */
   accentCtaBg: string;
   /** 强调色上的前景色。 */
   accentFg: string;
@@ -163,8 +163,8 @@ export const PAPER_COLORS: ThemeColors = {
   textPassed: 'rgba(20,20,19,0.65)',
   textUpcoming: 'rgba(20,20,19,0.54)',
   accent: '#CC785C',
-  accentText: '#9E4E34',
-  accentCtaBg: '#9E4E34',
+  accentText: '#CC785C',
+  accentCtaBg: '#CC785C',
   accentFg: '#FFFFFF',
   accentSoft: 'rgba(204,120,92,0.149)',
   warn: '#B45309',

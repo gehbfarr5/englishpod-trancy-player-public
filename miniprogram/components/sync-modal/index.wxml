@@ -35,7 +35,7 @@
     <view class="sync-panel">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
-          <text class="sync-back-btn__text">‹ Back</text>
+          <text class="sync-back-btn__text"><text class="sync-back-btn__chevron">‹</text> Back</text>
         </view>
         <text class="sync-subhead__title">Pairing code</text>
       </view>
@@ -92,7 +92,7 @@
     <view class="sync-panel">
       <view class="sync-subhead">
         <view class="sync-back-btn" hover-class="sync-btn--hover" bindtap="onCancelSubView">
-          <text class="sync-back-btn__text">‹ Back</text>
+          <text class="sync-back-btn__text"><text class="sync-back-btn__chevron">‹</text> Back</text>
         </view>
         <text class="sync-subhead__title">Enter pairing code</text>
       </view>

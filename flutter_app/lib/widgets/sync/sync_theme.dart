@@ -111,7 +111,7 @@ class SyncPaletteTokens {
       textSecondary: textPassed,
       textMuted: textUpcoming,
       accent: accent,
-      accentText: accentText ?? (isDark ? accent : const Color(0xFF9E4E34)),
+      accentText: accentText ?? accent,
       accentFg: accentFg,
       accentSoft: accentSoft,
       warning: isDark ? const Color(0xFFF5B041) : const Color(0xFFB45309),

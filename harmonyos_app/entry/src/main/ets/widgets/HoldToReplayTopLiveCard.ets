@@ -128,7 +128,7 @@ export struct HoldToReplayTopLiveCard {
       SinjaHoldFiller({
         fillProgress: this.fillProgress,
         confirmProgress: 0.0,
-        fillerBg: this.stage === LiveHoldStage.COMPLETE ? '#3D1ED760' : this.palette.accentSoft,
+        fillerBg: this.stage === LiveHoldStage.COMPLETE ? (this.palette.isDark ? '#3D1ED760' : '#3DCC785C') : this.palette.accentSoft,
         fillerEdge: this.palette.accent
       })
 
