@@ -13,6 +13,7 @@ import { MOTION, InlineFeedbackPhase } from '../../core/motionTokens';
 import { C2_CYCLE_MS, showcaseFrameAt, nextShowcaseDelay, showcasePlatformsFor, ShowcasePlatform } from '../../core/syncShowcase';
 import { copyablePairingCode, manualSyncStatusLabel, manualSyncSucceeded, projectSyncPresentation, projectPairFeedback, PairFeedback, syncPlatformIcon, invertSurface } from '../../core/syncPresentation';
 import {
+  MINI_PROGRAM_DEVICE_NAME,
   SyncDeviceSummary,
   SyncEngineSnapshot,
   PAIRING_ALPHABET,
@@ -218,7 +219,7 @@ Component({
     linked: false,
     status: 'unlinked',
     statusLabel: 'Not connected',
-    deviceName: 'WeChat Mini Program',
+    deviceName: MINI_PROGRAM_DEVICE_NAME,
     deviceCount: 0,
     devices: [] as DeviceViewModel[],
     subView: 'home' as ModalSubView,
@@ -231,7 +232,7 @@ Component({
     showcaseForeground:true,pairCelebrate:false,
     claimRecovery: false,
     pairFlowActive:false,pairFeedback:'none' as PairFeedback,pairResultTitle:'',pairResultDescription:'',pairCanDone:false,pairCanRetry:false,
-    resultDevices:[] as DeviceViewModel[],showcaseFrame:showcaseFrameAt(0),
+    resultDevices:[] as DeviceViewModel[],showcaseFrame:showcaseFrameAt(0,showcasePlatformsFor('wechat',false)),
     displayCode: '',
     qrPayload: '',
     qrSizePx: 148,
@@ -375,8 +376,7 @@ Component({
       if(!inIntro||!this.data.showcaseForeground){this.stopShowcase(!inIntro);return;}
       if(rt.showcaseStartedAt!==undefined)return;
       if(!rt.showcasePlatforms){
-        const info=typeof wx.getDeviceInfo==='function'?wx.getDeviceInfo():wx.getSystemInfoSync();
-        rt.showcasePlatforms=showcasePlatformsFor(info.platform,Math.random()<0.5);
+        rt.showcasePlatforms=showcasePlatformsFor('wechat',Math.random()<0.5);
       }
       const platforms=rt.showcasePlatforms;
       const epoch=(rt.showcaseEpoch??0)+1;rt.showcaseEpoch=epoch;
@@ -504,7 +504,7 @@ Component({
         hasLinkedPeers,
         status: snap.status,
         statusLabel: this.computeStatusLabel(snap),
-        deviceName: snap.deviceName || 'WeChat Mini Program',
+        deviceName: MINI_PROGRAM_DEVICE_NAME,
         deviceCount: devices.length,
         devices,
         ticketExpired,

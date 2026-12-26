@@ -52,6 +52,13 @@ void main() {
     replaceUrl(initialUrl.toString());
   });
 
+  test('only a Harmony host may supply the sync device model', () async {
+    replaceUrl('?epHost=web&epDeviceName=Legacy');
+    expect(await resolveSyncDeviceName(detectSyncPlatform()), 'Web');
+    replaceUrl('?epHost=harmonyos&epDeviceName=HUAWEI%20Pura%20X');
+    expect(await resolveSyncDeviceName(detectSyncPlatform()), 'HUAWEI Pura X');
+  });
+
   test('ordinary Web and hosts without ScanKit never dispatch a scan',
       () async {
     for (final url in ['?epHost=web', '?epHost=harmonyos&epQrBridge=0']) {

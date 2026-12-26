@@ -12,7 +12,7 @@
  */
 
 import { createWxKeyValue } from '../adapters/wechat/learningStore';
-import { WechatSyncTransport, detectWechatDeviceName } from '../adapters/wechat/syncTransport';
+import { WechatSyncTransport } from '../adapters/wechat/syncTransport';
 import { CommitReason } from '../core/learningRecord';
 import { SyncEngine, SyncTimerHandle } from '../core/syncEngine';
 import {
@@ -38,7 +38,6 @@ export interface SyncServiceOptions {
   readonly transport?: SyncTransport;
   readonly journal?: ProgressJournal;
   readonly getPlaybackState?: () => ActivePlaybackProbe;
-  readonly detectDeviceName?: () => string;
   readonly now?: () => number;
   readonly setTimer?: (fn: () => void, ms: number) => SyncTimerHandle;
   readonly clearTimer?: (handle: SyncTimerHandle) => void;
@@ -64,12 +63,10 @@ export class SyncService {
     this.getPlaybackState = options.getPlaybackState ?? (() => playbackSession.getState());
     const kv = options.kv ?? createWxKeyValue();
     const transport = options.transport ?? new WechatSyncTransport();
-    const defaultName = options.detectDeviceName?.() ?? detectWechatDeviceName();
 
     this.engine = new SyncEngine({
       kv,
       transport,
-      defaultDeviceName: defaultName,
       now: options.now,
       setTimer: options.setTimer,
       clearTimer: options.clearTimer,

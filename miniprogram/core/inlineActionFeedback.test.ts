@@ -93,7 +93,9 @@ test('C2 component stops timers on page hide, subview change, and detach',async(
  const oldComponent=globals.Component,oldWx=globals.wx;
  let definition:any;
  globals.Component=(value:unknown)=>{definition=value;};
- globals.wx={getDeviceInfo:()=>({platform:'android'}),getStorageSync:()=>undefined,setStorageSync:()=>{},removeStorageSync:()=>{}};
+ let hostReads=0;
+ const readHost=()=>{hostReads++;return {platform:'android',brand:'Phone',model:'Legacy'};};
+ globals.wx={getDeviceInfo:readHost,getSystemInfoSync:readHost,getStorageSync:()=>undefined,setStorageSync:()=>{},removeStorageSync:()=>{}};
  try{
   await import('../components/sync-modal/index');
   assert.ok(definition);
@@ -111,7 +113,9 @@ test('C2 component stops timers on page hide, subview change, and detach',async(
       definition.observers['visible, showcaseForeground, subView, hasLinkedPeers'].call(this);
     }};
    modal.reconcileShowcase();
-   assert.equal(modal.data.showcaseFrame.cards[2].label,'Android');
+   assert.equal(hostReads,0);
+   assert.equal(definition.data.showcaseFrame.cards[2].label,'Mini Program');
+   assert.equal(modal.data.showcaseFrame.cards[2].label,'Mini Program');
    assert.equal(timers.size,1);
    const stale=[...timers.values()][0].fn;
    now+=300;

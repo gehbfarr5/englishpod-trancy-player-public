@@ -252,6 +252,57 @@ void main() {
       expect(find.text('Devices ($count)'), findsOneWidget);
     }
 
+    testWidgets('fixed platform labels keep removal tied to the selected ID',
+        (tester) async {
+      final api = FakeSyncApiClient();
+      final engine = await linked(tester, api, platform: 'ios');
+      SyncDeviceSummary peer(String id, String platform, String legacyName) =>
+          SyncDeviceSummary(
+            deviceId: id,
+            deviceName: legacyName,
+            platform: platform,
+            createdAtMs: api.serverTimeMs,
+            lastSeenAtMs: api.serverTimeMs,
+            isCurrent: false,
+          );
+      api.serverDevices = [
+        engine.devices.singleWhere((d) => d.isCurrent),
+        peer('a', 'web', 'Chrome on Tesla'),
+        peer('b', 'web', 'Safari on Mac'),
+        peer('c', 'wechat', 'Legacy phone'),
+      ];
+      await engine.refreshDevices();
+      await tester.pumpAndSettle();
+      expect(find.text('Web'), findsNWidgets(2));
+      expect(find.text('Mini Program'), findsOneWidget);
+      expect(find.text('Test device'), findsOneWidget);
+      for (final name in ['Chrome on Tesla', 'Safari on Mac', 'Legacy phone']) {
+        expect(find.textContaining(name), findsNothing);
+      }
+      for (final (id, label) in [('c', 'Mini Program'), ('b', 'Web')]) {
+        final action = find.byKey(ValueKey('sync_revoke_$id'));
+        final icon = tester.widget<DeviceTrashIcon>(find.descendant(
+            of: action, matching: find.byType(DeviceTrashIcon)));
+        expect(icon.semanticLabel, 'Remove $label');
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove $label?'), findsOneWidget);
+        expect(api.revokeCalls, 0);
+        if (id == 'c') {
+          await tester.tap(find.byKey(const ValueKey('sync_cancel_revoke_btn')));
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.byKey(const ValueKey('sync_confirm_revoke_btn')));
+      await tester.pumpAndSettle();
+      expect(api.revokeCalls, 1);
+      expect(api.serverDevices.map((d) => d.deviceId), ['dev-b', 'a', 'c']);
+      expect(find.text('Web'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      engine.dispose();
+    });
+
     testWidgets(
         'iPhone disconnect returns to pairing inside the original panel',
         (tester) async {
@@ -672,6 +723,8 @@ void main() {
     expect(tester.widget<SyncPlatformMark>(self).platform, 'harmonyos');
     expect(tester.getSize(self), const Size.square(22));
     expect(tester.widget<SyncPlatformMark>(peer).platform, 'web');
+    expect(find.text('Test device'), findsOneWidget);
+    expect(find.text('Web'), findsOneWidget);
 
     // The old 22px mark passed the size check with a dash and a hook in
     // place of OS. Check the painted strokes and the counter of the O.

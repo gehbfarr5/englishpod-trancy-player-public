@@ -11,6 +11,7 @@ import { LessonLearningRecord } from './learningRecord';
 import { AudioTrackKey } from './types';
 
 export const SYNC_SCHEMA_VERSION = 1;
+export const MINI_PROGRAM_DEVICE_NAME = 'Mini Program';
 export const SYNC_STATE_STORAGE_KEY = 'ep_sync_v1_state';
 export const CANONICAL_LESSON_COUNT = 335;
 export const SYNC_PUSH_CHUNK_SIZE = 335;
@@ -65,6 +66,13 @@ export interface ClaimedDeviceInfo {
   readonly deviceName: string;
   readonly platform: string;
   readonly consumedAtMs: number;
+}
+
+// Preserve the stored name and device identity. Only the display label is platform-specific.
+export function withSyncDeviceLabel<T extends SyncDeviceSummary | ClaimedDeviceInfo>(device: T): T {
+  const name = device.platform === 'wechat' ? MINI_PROGRAM_DEVICE_NAME
+    : device.platform === 'web' ? 'Web' : device.deviceName;
+  return name === device.deviceName ? device : { ...device, deviceName: name };
 }
 
 export interface PairingStatusResult {
@@ -408,7 +416,7 @@ export function buildQrPayload(code: string): string {
 }
 
 /** 清理设备名称：剥离控制字符和 HTML 符号，压缩空白并截断至 32 个字符。 */
-export function sanitizeDeviceName(raw: string, fallback = 'WeChat Mini Program'): string {
+export function sanitizeDeviceName(raw: string, fallback = MINI_PROGRAM_DEVICE_NAME): string {
   if (typeof raw !== 'string') {
     return fallback;
   }
@@ -431,7 +439,7 @@ export function sanitizeDeviceName(raw: string, fallback = 'WeChat Mini Program'
   return Array.from(collapsed).slice(0, 32).join('').trim() || fallback;
 }
 
-export function createEmptyPersistedState(defaultDeviceName = 'WeChat Mini Program'): PersistedSyncState {
+export function createEmptyPersistedState(defaultDeviceName = MINI_PROGRAM_DEVICE_NAME): PersistedSyncState {
   return {
     schemaVersion: SYNC_SCHEMA_VERSION,
     groupId: '',

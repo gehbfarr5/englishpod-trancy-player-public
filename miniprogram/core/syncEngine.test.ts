@@ -574,7 +574,9 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
     await engine.claimPairingCode('K7M9P2XR');
 
     assert.equal(await engine.renameSelf('我的主力手机'), true);
-    assert.equal(engine.getSnapshot().deviceName, '我的主力手机');
+    assert.equal(JSON.parse(kv.data.get(SYNC_STATE_STORAGE_KEY)!).deviceName, '我的主力手机');
+    assert.equal(engine.getSnapshot().deviceName, 'Mini Program');
+    assert.equal(engine.getSnapshot().devices[0].deviceName, 'Mini Program');
 
     assert.equal(await engine.removeDevice('dev-ipad-2'), true);
     assert.equal(engine.getSnapshot().devices.length, 1);
@@ -585,6 +587,110 @@ describe('core/syncEngine · pairing, chunking, conflicts & revocation', () => {
     engine.dispose();
   });
 });
+
+test('one corrupt cached device leaves valid labels, membership and pending progress intact', () => {
+  const kv = createMemoryKeyValue(), scheduler = new FakeTimerScheduler();
+  const row = {deviceId: 'me', deviceName: 'Old Phone', platform: 'wechat',
+    createdAtMs: 1, lastSeenAtMs: 2, isCurrent: true};
+  kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify({
+    groupId: 'g', deviceId: 'me', deviceToken: '1'.repeat(64), lastSyncedSeq: 42,
+    dirtyLessonIds: ['0001'], devices: [null, row, {}, {...row, deviceId: 'peer', isCurrent: false, platform: 'web'}],
+  }));
+  const engine = new SyncEngine({kv, transport: createFakeTransport(), bridge: new FakeProgressBridge(),
+    setTimer: scheduler.setTimer, clearTimer: scheduler.clearTimer});
+  const snap = engine.init();
+  assert.equal(snap.linked, true);
+  assert.equal(snap.groupId, 'g');
+  assert.equal(snap.deviceId, 'me');
+  assert.equal(snap.lastSyncedSeq, 42);
+  assert.equal(snap.pendingCount, 1);
+  assert.deepEqual(snap.devices.map(d => [d.deviceId, d.deviceName]), [['me', 'Mini Program'], ['peer', 'Web']]);
+  engine.dispose();
+});
+
+test('stored and refreshed devices use platform labels without renaming records or conflating IDs', async () => {
+  const kv = createMemoryKeyValue(), transport = createFakeTransport(), scheduler = new FakeTimerScheduler();
+  const base = {createdAtMs: 1, lastSeenAtMs: 2, isCurrent: false};
+  const devices = [
+    {...base, deviceId: 'me', platform: 'wechat', deviceName: 'Old Phone', isCurrent: true},
+    {...base, deviceId: 'peer', platform: 'wechat', deviceName: 'Tablet'},
+    {...base, deviceId: 'browser', platform: 'web', deviceName: 'Chrome on macOS'},
+    {...base, deviceId: 'other', platform: 'web', deviceName: 'Web Browser'},
+    {...base, deviceId: 'native', platform: 'ipad', deviceName: 'My iPad'},
+    {...base, deviceId: 'future', platform: 'unknown', deviceName: 'My Device'},
+  ];
+  const labels = ['Mini Program','Mini Program','Web','Web','My iPad','My Device'];
+  const names = (rows: readonly SyncDeviceSummary[]) => rows.map(d => d.deviceName);
+  kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify({
+    groupId: 'g', deviceId: 'me', deviceToken: '1'.repeat(64), deviceName: 'Old Phone', devices,
+  }));
+  let renames = 0;
+  transport.renameSelf = async () => { renames++; throw new Error('unexpected rename'); };
+  transport.listDevices = async () => ({devices, serverTimeMs: 10});
+  const engine = new SyncEngine({kv, transport, bridge: new FakeProgressBridge(),
+    setTimer: scheduler.setTimer, clearTimer: scheduler.clearTimer});
+  const cached = engine.init();
+  assert.equal(cached.deviceName, 'Mini Program');
+  assert.deepEqual(names(cached.devices), labels);
+  assert.deepEqual(names(await engine.refreshDevices()), labels);
+  assert.deepEqual(JSON.parse(kv.data.get(SYNC_STATE_STORAGE_KEY)!).devices, devices);
+  assert.equal(JSON.parse(kv.data.get(SYNC_STATE_STORAGE_KEY)!).deviceName, 'Old Phone');
+  transport.listDevices = async () => { throw new Error('offline'); };
+  assert.deepEqual(names(await engine.refreshDevices()), labels);
+  assert.equal(await engine.removeDevice('other'), true);
+  assert.deepEqual(transport.revokedTargets, ['other']);
+  assert.deepEqual(engine.getSnapshot().devices.map(d => d.deviceId), ['me','peer','browser','native','future']);
+  assert.equal(renames, 0);
+  engine.dispose();
+});
+
+test('new create and claim ignore the cached host name, including when the ticket was consumed by web', async () => {
+  const kv = createMemoryKeyValue(), transport = createFakeTransport(), scheduler = new FakeTimerScheduler();
+  kv.set(SYNC_STATE_STORAGE_KEY, JSON.stringify({
+    groupId: 'g', deviceId: 'dev-wechat-1', deviceToken: '1'.repeat(64), deviceName: 'Old Phone',
+  }));
+  const sent: string[] = [];
+  const create = transport.pairCreate, claim = transport.pairClaim, status = transport.pairStatus;
+  transport.pairCreate = async p => { sent.push(p.deviceName); return create(p); };
+  transport.pairClaim = async p => { sent.push(p.deviceName); return claim(p); };
+  transport.pairStatus = async p => ({...await status(p), status: 'consumed',
+    claimedDevice: {deviceId: 'web-1', deviceName: 'Edge', platform: 'web', consumedAtMs: 1}});
+  let counter = 0;
+  transport.makePairAttemptKey = async () => (++counter).toString().padStart(64, '0');
+  const engine = new SyncEngine({kv, transport, bridge: new FakeProgressBridge(),
+    setTimer: scheduler.setTimer, clearTimer: scheduler.clearTimer});
+  await engine.createPairingCode();
+  assert.equal(engine.getSnapshot().lastClaimedDevice?.deviceName, 'Web');
+  assert.equal(await engine.claimPairingCode('23456789'), true);
+  assert.deepEqual(sent, ['Mini Program', 'Mini Program']);
+  assert.deepEqual(engine.getSnapshot().devices.map(d => d.deviceName), ['Mini Program', 'iPad Pro']);
+  engine.dispose();
+});
+
+for (const action of ['create', 'claim'] as const) {
+  test('pre-upgrade ' + action + ' recovery replays the original name without displaying it', async () => {
+    const kv = createMemoryKeyValue(), transport = createFakeTransport(), scheduler = new FakeTimerScheduler();
+    const attemptKey = 'e'.repeat(64), deviceName = 'Legacy model', now = 1_760_000_000_000;
+    const extra = action === 'claim' ? {code: 'K7M9P2XR', confirmation: 'consent'} : {};
+    kv.set('ep_sync_pair_attempt_v1', JSON.stringify({
+      action, callerId: '', deviceName, code: '', ...extra, attemptKey, createdAtMs: now - 10,
+    }));
+    const sent: unknown[] = [];
+    const create = transport.pairCreate, claim = transport.pairClaim;
+    transport.makePairAttemptKey = async () => { throw new Error('unexpected new attempt'); };
+    transport.pairCreate = async p => { sent.push(p); return create(p); };
+    transport.pairClaim = async p => { sent.push(p); return claim(p); };
+    const engine = new SyncEngine({kv, transport, bridge: new FakeProgressBridge(), now: () => now,
+      setTimer: scheduler.setTimer, clearTimer: scheduler.clearTimer});
+    engine.init();
+    await engine.recoverPendingPairing();
+    assert.deepEqual(sent, [{token: undefined, platform: 'wechat', deviceName, attemptKey, ...extra}]);
+    assert.equal(kv.get('ep_sync_pair_attempt_v1'), '');
+    assert.equal(engine.getSnapshot().deviceName, 'Mini Program');
+    assert.equal(engine.getSnapshot().devices[0].deviceName, 'Mini Program');
+    engine.dispose();
+  });
+}
 
 test('lost create response reopens Refresh and reuses the persisted request', async () => {
   const kv = createMemoryKeyValue(), bridge = new FakeProgressBridge();

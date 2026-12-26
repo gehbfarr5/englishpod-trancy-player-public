@@ -25,7 +25,6 @@ import {
   SyncPushRequest,
   SyncPushResult,
   SyncTransport,
-  sanitizeDeviceName,
 } from '../../core/syncModels';
 
 export interface SyncGatewayEnvelope {
@@ -54,27 +53,6 @@ export type CloudCallFn = (args: {
 export interface WechatSyncTransportOptions {
   readonly callFunction?: CloudCallFn;
   readonly functionName?: string;
-}
-
-/** 采集可读且脱敏的微信宿主设备名称（最长 32 字符）。 */
-export function detectWechatDeviceName(): string {
-  try {
-    if (typeof wx !== 'undefined' && typeof wx.getDeviceInfo === 'function') {
-      const info = wx.getDeviceInfo();
-      const clean = (value: unknown): string => typeof value === 'string' && !['unknown','undefined','null'].includes(value.trim().toLowerCase()) ? value.trim() : '';
-      const brand = clean(info?.brand);
-      const model = clean(info?.model);
-      const combined = model && brand && !model.toLowerCase().startsWith(brand.toLowerCase())
-        ? `${brand} ${model}`
-        : model || brand;
-      if (combined) {
-        return sanitizeDeviceName(combined, 'WeChat Mini Program');
-      }
-    }
-  } catch {
-    // 降级兜底
-  }
-  return 'WeChat Mini Program';
 }
 
 function defaultWxCallFunction(args: {

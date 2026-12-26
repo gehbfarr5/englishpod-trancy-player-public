@@ -5,8 +5,8 @@
     "build": 50
   },
   "miniprogram": {
-    "version": "0.3.35",
-    "highest_observed_platform_version": "0.3.27"
+    "version": "0.3.36",
+    "highest_observed_platform_version": "0.3.35"
   },
   "web_preview": {
     "distribution": "prototype",

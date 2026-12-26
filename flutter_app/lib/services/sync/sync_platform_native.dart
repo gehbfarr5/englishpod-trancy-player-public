@@ -36,13 +36,14 @@ String defaultSyncDeviceName(String platform) {
     case 'android':
       return 'Android device';
     default:
-      return 'EnglishPod Device';
+      return fixedSyncDeviceName(platform) ?? 'EnglishPod Device';
   }
 }
 
 /// Optional host adapter: only a user-readable model, never serials or IDs.
 Future<String> resolveSyncDeviceName(String platform) async {
   final fallback = defaultSyncDeviceName(platform);
+  if (!hasDeviceModelPlatform(platform)) return fallback;
   try {
     final name = await _qrScannerChannel.invokeMethod<String>('deviceDisplayName');
     return sanitizeSyncDisplayName(name, fallback);

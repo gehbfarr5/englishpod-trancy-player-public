@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:englishpod_trancy/services/sync/pair_attempt_journal.dart';
 import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
 import 'package:englishpod_trancy/services/sync/sync_models.dart';
@@ -34,12 +35,48 @@ SyncDeviceSummary _self(String name,
       isCurrent: true,
     );
 
-class _Devices extends FakeSyncApiClient {
+class _Devices extends FakeSyncApiClient implements SyncPairingConsentApi {
   final updates = <String>[];
+  final requests = <(String, String, String, String?)>[];
   final entered = Completer<void>();
   Completer<void>? pending;
   bool offline = false;
   int reads = 0;
+  @override
+  Future<SyncPairingTicket> createRecoverablePairingTicket({
+    String? bearerToken,
+    required String deviceName,
+    required String platform,
+    String? attemptKey,
+  }) {
+    requests.add(('create', platform, deviceName, attemptKey));
+    return createPairingTicket(
+        bearerToken: bearerToken, deviceName: deviceName, platform: platform);
+  }
+
+  @override
+  Future<SyncPairInspection> inspectPairingCode(
+          {String? bearerToken, required String code}) async =>
+      SyncPairInspection(
+          kind: SyncPairKind.newConnection, expiresAtMs: serverTimeMs + 300000);
+
+  @override
+  Future<SyncClaimResult> claimInspectedPairingTicket({
+    String? bearerToken,
+    required String code,
+    required String deviceName,
+    required String platform,
+    String? confirmation,
+    String? attemptKey,
+  }) {
+    requests.add(('claim', platform, deviceName, attemptKey));
+    return claimPairingTicket(
+        bearerToken: bearerToken,
+        code: code,
+        deviceName: deviceName,
+        platform: platform);
+  }
+
   @override
   Future<(int, List<SyncDeviceSummary>)> listDevices(
       {required String bearerToken}) async {
@@ -155,13 +192,11 @@ void main() {
     expect(api.updates, [_model]);
   });
 
-  test(
-      'existing custom names, web and missing models never trigger an automatic rename',
+  test('existing custom names and missing models never trigger an automatic rename',
       () async {
     for (final (platform, old, model) in [
       ('harmonyos', '书房的 HarmonyOS', _model),
       ('ios', 'My iPhone', 'iPhone 16'),
-      ('web', 'HarmonyOS', _model),
       ('android', 'Android', 'Android device'),
       ('ios', 'iPhone', 'iPhone'),
       ('harmonyos', 'HarmonyOS', 'unknown'),
@@ -175,6 +210,58 @@ void main() {
       expect(api.updates, isEmpty);
     }
   });
+
+  test('legacy Web names stay stored without a remote rename', () async {
+    await seed('Chrome on Tesla', platform: 'web');
+    final e = await load(platform: 'web');
+    expect(e.deviceName, 'Web');
+    await e.refreshModelIfNeeded();
+    expect(api.reads, 0);
+    await e.refreshDevices();
+    expect(e.deviceName, 'Web');
+    expect(e.deviceId, 'me');
+    expect(e.lastServerSeq, 14);
+    expect(api.updates, isEmpty);
+    final stored = jsonDecode((await cache.read(kSyncStorageKey))!);
+    expect(stored['deviceName'], 'Chrome on Tesla');
+    expect(stored['deviceToken'], 'fixture');
+  });
+
+  for (final action in ['create', 'claim']) {
+    test('new Web $action ignores a cached browser label', () async {
+      await seed('Safari on Mac', platform: 'web', linked: false);
+      final e = await load(platform: 'web');
+      if (action == 'create') {
+        await e.generatePairingCode();
+      } else {
+        await e.claimPairingCode('K7M9P2XR');
+      }
+      final (kind, platform, name, key) = api.requests.single;
+      expect((kind, platform, name), (action, 'web', 'Web'));
+      expect(key, isNotEmpty);
+      expect(e.isLinked, isTrue);
+    });
+
+    test('pending Web $action replays its original name and key once', () async {
+      final journal = PairAttemptJournal(cache);
+      final pending = await journal.begin(
+          action: action,
+          callerId: '',
+          deviceName: 'Chrome on Tesla',
+          platform: 'web',
+          code: action == 'claim' ? 'K7M9P2XR' : '');
+      final e = await load(platform: 'web');
+      await e.recoverPendingPairing();
+      expect(api.requests.single,
+          (action, 'web', 'Chrome on Tesla', pending['attemptKey']));
+      expect(await journal.read(), isNull);
+      expect(e.deviceName, 'Web');
+      expect(e.isLinked, isTrue);
+      await e.generatePairingCode(regenerate: true);
+      expect(api.requests.last.$3, 'Web');
+      expect(api.requests.last.$4, isNot(pending['attemptKey']));
+    });
+  }
 
   test('an explicit default-looking name stays custom across reload', () async {
     await seed('My phone');
@@ -259,11 +346,16 @@ void main() {
     final mock =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     addTearDown(() => mock.setMockMethodCallHandler(channel, null));
+    var calls = 0;
     mock.setMockMethodCallHandler(channel, (call) async {
+      calls++;
       expect(call.method, 'deviceDisplayName');
       return '  iPhone  16 Pro ';
     });
+    expect(await native.resolveSyncDeviceName('web'), 'Web');
+    expect(calls, 0);
     expect(await native.resolveSyncDeviceName('ios'), 'iPhone 16 Pro');
+    expect(calls, 1);
     mock.setMockMethodCallHandler(channel, (call) async => null);
     expect(await native.resolveSyncDeviceName('android'), 'Android device');
   });
