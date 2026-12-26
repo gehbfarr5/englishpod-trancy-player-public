@@ -231,6 +231,8 @@ interface PageCustom {
    * 该不该发声」。加载期间用户点了暂停 → 本字段 false → 迟到的加载完成不得覆盖它。
    */
   playRequested?: boolean;
+  /** play() 已交给适配器，尚未收到本轮播放结果。与切课时继承的播放意图分开。 */
+  playPending?: boolean;
   /** 本轮加载的入口意图（§2 行为矩阵）；仅供诊断与自身判断，不参与位置决策。 */
   loadMode?: EntryMode;
   /** 分享入口冷开课尚未开始播放时延迟写入 lastOpenedLessonId。 */
@@ -591,10 +593,15 @@ Page<PageData, PageCustom>({
       ? playbackSession.isLessonActive(this.currentLessonId, this.data.activeTrack)
       : { isActive: false, isPlaying: false, currentTime: 0, duration: 0 };
     if (isThisLessonActive.isActive && isThisLessonActive.isPlaying) {
+      this.playPending = false;
       this.setData({ isPlaying: true, isAudioLoading: false });
       this.startTick();
     } else if (this.data.isAudioLoading) {
-      this.setData({ isPlaying: false });
+      // 退到后台时系统可能暂停且漏发 onPause。仍在换源或等候开播时保留加载提示。
+      const paused = this.detail && !this.progressSuspended && !this.playPending &&
+        !playbackSession.isAudioLoading() && this.audio?.isPaused();
+      this.setData({ isPlaying: false, isAudioLoading: !paused });
+      if (paused) this.stopTick();
     }
     // 回前台时以引擎真实状态校准「播放意图」与 UI 播放态：后台可能被通知栏/系统暂停过。
     // 首次 onShow 时 detail 尚未就绪（加载进行中），不能据此覆盖 onLoad 的初始意图。
@@ -734,6 +741,7 @@ Page<PageData, PageCustom>({
         this.tick();
       },
       onPlay: () => {
+        this.playPending = false;
         this.localDiagnostics?.playEvent();
         this.setData({ isPlaying: true, isAudioLoading: false, playerErrorMsg: '' });
         playbackHaptic.confirm('play');
@@ -742,8 +750,10 @@ Page<PageData, PageCustom>({
         this.startTick();
       },
       onPause: () => {
+        this.playPending = false;
         this.localDiagnostics?.pauseEvent();
-        this.setData({ isPlaying: false });
+        // 旧音轨的暂停回调不能取消正在进行的切课。已就绪的音轨则立即结束缓冲。
+        this.setData({ isPlaying: false, isAudioLoading: !!this.progressSuspended && this.data.isAudioLoading });
         playbackHaptic.confirm('pause');
         this.setKeepScreenOn(false);
         this.commitProgress('pause');
@@ -751,6 +761,7 @@ Page<PageData, PageCustom>({
         this.stopTick();
       },
       onEnded: () => {
+        this.playPending = false;
         playbackHaptic.cancel();
         this.handleEnded();
       },
@@ -764,16 +775,20 @@ Page<PageData, PageCustom>({
         if (this.audioLoadToken !== undefined) {
           playbackSession.endAudioLoad(this.audioLoadToken);
         }
-        if (!this.playRequested) {
+        if (!this.playRequested || (this.data.isPlaying && !this.playPending)) {
           this.setData({ isAudioLoading: false });
         }
         this.localDiagnostics?.canplay();
       },
       onWaiting: () => {
         this.localDiagnostics?.waiting();
-        this.setData({ isAudioLoading: true });
+        // BAM 暂停后仍可能发 waiting，且不会再发 canplay。首次加载和切轨自行设置加载态。
+        if ((this.data.isPlaying || this.playPending) && !this.data.isAudioLoading) {
+          this.setData({ isAudioLoading: true });
+        }
       },
       onError: (err) => {
+        this.playPending = false;
         playbackHaptic.cancel();
         if (this.audioLoadToken !== undefined) {
           playbackSession.endAudioLoad(this.audioLoadToken);
@@ -2015,14 +2030,28 @@ Page<PageData, PageCustom>({
     if (this.machine) {
       this.audio.setPlaybackRate(this.machine.getRate());
     }
-    this.audio.play();
+    this.playPending = true;
+    try {
+      this.audio.play();
+    } catch (error) {
+      this.playPending = false;
+      throw error;
+    }
     this.startTick();
   },
 
   pause(): void {
     // 加载期间点暂停同样有效：意图置 false，迟到的加载完成不得再发声（F15 / S05）。
     this.playRequested = false;
+    this.playPending = false;
     this.audio?.pause();
+    // 未开播时 pause() 可能不会再触发 onPause。
+    if (!this.data.isPlaying && this.data.isAudioLoading &&
+        !this.progressSuspended && !playbackSession.isAudioLoading()) {
+      playbackHaptic.cancel();
+      this.setData({ isAudioLoading: false });
+      this.stopTick();
+    }
   },
 
   togglePlay(): void {
@@ -2031,7 +2060,7 @@ Page<PageData, PageCustom>({
       this.restartFromEnd();
       return;
     }
-    if (this.data.isPlaying) {
+    if (this.data.isPlaying || this.playPending) {
       this.pause();
     } else {
       this.play();
@@ -2318,7 +2347,7 @@ Page<PageData, PageCustom>({
       // F04 / R5：这是显式 Seek 到末尾后的引擎回调，不是自然结束——
       // 不置完成、不自动连播、也**不置 ended**（避免把 Seek 说成「已播完」）。
       this.playRequested = false;
-      this.setData({ isPlaying: false });
+      this.setData({ isPlaying: false, isAudioLoading: false });
       return;
     }
 
@@ -2342,7 +2371,7 @@ Page<PageData, PageCustom>({
       // §3.2 / F05：DG 自然结束即停止，不自动切课、不回到 PB；主按钮显示 ↺。
       this.playRequested = false;
       this.setKeepScreenOn(false);
-      this.setData({ isPlaying: false, ended: true });
+      this.setData({ isPlaying: false, isAudioLoading: false, ended: true });
       return;
     }
     if (this.detail) {
@@ -2408,7 +2437,7 @@ Page<PageData, PageCustom>({
       return;
     }
     if (!this.data.ended && this.audio && this.detail) {
-      playbackHaptic.expect(this.data.isPlaying ? 'pause' : 'play');
+      playbackHaptic.expect(this.data.isPlaying || this.playPending ? 'pause' : 'play');
     }
     try {
       this.togglePlay();

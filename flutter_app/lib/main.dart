@@ -4528,6 +4528,12 @@ class _EnglishPodAnimatedSplashOverlay extends StatelessWidget {
   }
 }
 
+bool shouldShowPlayerBuffering(PlayerState state) {
+  final processing = transportProcessingState(state);
+  return processing == ProcessingState.loading ||
+      processing == ProcessingState.buffering;
+}
+
 class ImmersivePlayerScreen extends StatefulWidget {
   final ContractPlayer? webPlayer;
   final AppThemePreference initialPreference;
@@ -6391,10 +6397,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           st.playing && st.processingState != ProcessingState.completed;
       final wasPlaying = _isPlaying;
       if (!nowPlaying) _pendingPlayTap = null;
-      final bool nowBuffering =
-          st.processingState == ProcessingState.loading ||
-          st.processingState == ProcessingState.buffering;
-      _isAudioBuffering = nowBuffering;
+      _isAudioBuffering = shouldShowPlayerBuffering(st);
       _syncNativeAudioLoadingIndicator();
       if (mounted) {
         setState(() {
