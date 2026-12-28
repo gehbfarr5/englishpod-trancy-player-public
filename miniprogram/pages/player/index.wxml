@@ -93,20 +93,6 @@
           bind:toggleBox="onToggleBox"
         />
 
-        <!-- 试听截断引导卡片（仅付费锁定课显示，与台本自然紧凑衔接） -->
-        <view wx:if="{{isLessonLocked}}" class="pl__trial-lock-card" id="trialLockCard">
-          <view class="pl__trial-lock-icon"></view>
-          <text class="pl__trial-lock-title">当前课程试听已结束</text>
-          <text class="pl__trial-lock-desc">解锁全套 335 门课程，终身畅听完整音频与台本</text>
-          <button
-            class="pl__trial-lock-btn"
-            hover-class="none"
-            bindtap="onOpenUnlockModal"
-          >
-            <text class="pl__trial-lock-btn-text">立即解锁 · ¥{{priceYuan}}</text>
-          </button>
-        </view>
-
         <view class="pl__body-pad"></view>
       </scroll-view>
     </view>
@@ -129,8 +115,7 @@
     progress-pct="{{playerProgressPct}}"
     is-playing="{{isPlaying}}"
     playback-error="{{playerErrorMsg}}"
-    is-loading="{{!isTrialPaused && (isAudioLoading || playerLoading)}}"
-    is-unlock="{{isTrialPaused}}"
+    is-loading="{{isAudioLoading || playerLoading}}"
     ended="{{ended}}"
     single-sentence-loop="{{singleSentenceLoop}}"
     repeat-episode="{{repeatEpisode}}"
@@ -147,15 +132,5 @@
     bind:scrubMove="onScrubMove"
     bind:scrubEnd="onScrubEnd"
     bind:scrubCancel="onScrubCancel"
-  />
-
-  <!-- 课程解锁收银台底弹窗 -->
-  <unlock-modal
-    visible="{{showUnlockModal}}"
-    loading="{{isUnlocking}}"
-    feedback="{{unlockFeedback}}"
-    price-yuan="{{priceYuan}}"
-    bind:close="onCloseUnlockModal"
-    bind:unlock="onConfirmUnlock"
   />
 </view>

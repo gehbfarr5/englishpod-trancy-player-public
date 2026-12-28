@@ -190,10 +190,8 @@ test('scrub preview follows the latest finger location without moving the playba
   assert.deepEqual(commits, [80000]);
   assert.deepEqual(rows, [1,6,8]);
 
-  page.data.isLessonLocked = true;
-  page.maxAllowedSegIdx = 5;
   wxs.touchstart(touch(98), owner);
-  assert.equal(page.data.scrubPreview.segIdx, 5);
+  assert.equal(page.data.scrubPreview.segIdx, 9, 'scrubbing reaches the final sentence');
   wxs.touchmove(touch(10), owner);
   wxs.touchcancel(touch(0), owner);
   await new Promise(resolve => setTimeout(resolve, 50));
