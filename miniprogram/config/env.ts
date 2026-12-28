@@ -72,9 +72,6 @@ export const CLOUD_STORAGE_FILEID_PREFIX: string =
 export const CLOUD_FUNCTION_NAMES = {
   getLessonIndex: 'getLessonIndex',
   getLessonDetail: 'getLessonDetail',
-  getEntitlement: 'getEntitlement',
-  virtualPaySign: 'virtualPaySign',
-  virtualPayDeliver: 'virtualPayDeliver',
   syncGateway: 'syncGateway',
 } as const;
 

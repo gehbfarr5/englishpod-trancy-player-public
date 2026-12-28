@@ -2,8 +2,7 @@
   "navigationStyle": "custom",
   "usingComponents": {
     "transcript": "/components/transcript/index",
-    "control-dock": "/components/control-dock/index",
-    "unlock-modal": "/components/unlock-modal/index"
+    "control-dock": "/components/control-dock/index"
   },
   "disableScroll": true
 }

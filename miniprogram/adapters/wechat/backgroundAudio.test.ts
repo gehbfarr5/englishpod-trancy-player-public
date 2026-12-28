@@ -543,7 +543,7 @@ test('transport taps buzz once on accepted audio events only, including Continue
   player.setData = (patch: object) => Object.assign(player.data, patch);
   Object.assign(player, {
     detail: {}, startTick:noop, stopTick:noop, setKeepScreenOn:noop, commitProgress:noop,
-    refreshTrackUnderline:noop, scrollToTrialLockCard:noop, saveLocalDiagnostics:noop,
+    refreshTrackUnderline:noop, saveLocalDiagnostics:noop,
   });
   player.setupAudio();
   shared.handlers.onPlay!(); // Automatic playback
@@ -560,15 +560,11 @@ test('transport taps buzz once on accepted audio events only, including Continue
   shared.handlers.onPause!();
   assert.deepEqual(taps, ['light','light']);
 
-  player.data.isTrialPaused = true;
-  player.onToggle();
-  assert.equal(player.data.showUnlockModal,true);
   shared.handlers.onPlay!();
-  player.data.isTrialPaused = false;
   player.onToggle();
   shared.handlers.onStop!();
   shared.handlers.onPause!();
-  assert.equal(taps.length, 2, 'unlock and system stop are not transport responses');
+  assert.equal(taps.length, 2, 'system stop is not a transport response');
 
   const play = shared.bam.play;
   shared.bam.play = () => { throw new Error('audio unavailable'); };

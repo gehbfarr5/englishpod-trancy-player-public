@@ -13,7 +13,6 @@
 import { WechatCloudAdapter } from '../../adapters/wechat/cloud';
 import { playbackHaptic } from '../../adapters/wechat/playbackHaptic';
 import { APP_DISPLAY_NAME, ENABLE_MULTI_DEVICE_SYNC, USE_MOCK_DATA } from '../../config/env';
-import { isLessonLocked } from '../../core/entitlement';
 import {
   countByFilter,
   deriveCardStatus,
@@ -26,7 +25,6 @@ import {
   ProgressMap,
 } from '../../core/types';
 import { MockCloudAdapter } from '../../mock/index';
-import { entitlementService } from '../../services/entitlementService';
 import { playbackSession } from '../../services/playbackSession';
 import { progressJournal } from '../../services/progressJournal';
 import { syncService } from '../../services/syncService';
@@ -46,7 +44,6 @@ interface LessonCardModel {
   level: string;
   statusLabel: string;
   isDone: boolean;
-  isLocked: boolean;
   isCurrent: boolean;
   highlight: boolean;
   barValue: number;
@@ -94,7 +91,6 @@ interface PageCustom {
   unsubscribeProgress?: () => void;
   unsubscribeLessonChange?: () => void;
   unsubscribeState?: () => void;
-  unsubscribeEntitlement?: () => void;
   unsubscribeSync?: () => void;
   unsubscribeJournalChange?: () => void;
 
@@ -177,13 +173,6 @@ Page<PageData, PageCustom>({
       }
     });
 
-    // 订阅用户 VIP 权益变更：解锁时即时刷新列表锁标
-    this.unsubscribeEntitlement = entitlementService.subscribe(() => {
-      if (this.isPageVisible) {
-        this.refreshLibraryView();
-      }
-    });
-
     // 订阅多端进度同步状态与远端合并：仅在多设备同步启用时挂载
     if (ENABLE_MULTI_DEVICE_SYNC) {
       const initialSync = syncService.init();
@@ -256,7 +245,6 @@ Page<PageData, PageCustom>({
     this.unsubscribeProgress?.();
     this.unsubscribeLessonChange?.();
     this.unsubscribeState?.();
-    this.unsubscribeEntitlement?.();
     this.unsubscribeSync?.();
     this.unsubscribeJournalChange?.();
   },
@@ -377,7 +365,6 @@ Page<PageData, PageCustom>({
     const lessons = this.lessons || [];
     const recs = this.records || {};
     const lastId = this.lastPlayedId || (lessons[0] && lessons[0].lessonId);
-    const isVip = entitlementService.isVip();
 
     const result: LessonCardModel[] = [];
     let displaySeq = 1;
@@ -385,7 +372,6 @@ Page<PageData, PageCustom>({
       const rec = recs[item.lessonId];
       const status = deriveCardStatus(rec);
       const isCurrent = item.lessonId === lastId;
-      const isLocked = isLessonLocked(item.lessonId, isVip);
       result.push({
         lessonId: item.lessonId,
         indexText: zeroPad2(displaySeq++),
@@ -393,7 +379,6 @@ Page<PageData, PageCustom>({
         level: item.level,
         statusLabel: status.statusLabel,
         isDone: status.isDone,
-        isLocked,
         isCurrent,
         highlight: isCurrent || status.highlight,
         barValue: status.barValue,
@@ -443,9 +428,6 @@ Page<PageData, PageCustom>({
         }
         if (old.statusLabel !== updated.statusLabel) {
           patch[`renderedLessons[${i}].statusLabel`] = updated.statusLabel;
-        }
-        if (old.isLocked !== updated.isLocked) {
-          patch[`renderedLessons[${i}].isLocked`] = updated.isLocked;
         }
         if (old.barPercent !== updated.barPercent) {
           patch[`renderedLessons[${i}].barPercent`] = updated.barPercent;
