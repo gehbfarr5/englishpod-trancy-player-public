@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:englishpod_trancy/main.dart';
+import 'package:englishpod_trancy/services/sync/pairing_clipboard.dart';
 import 'package:englishpod_trancy/services/sync/sync_engine.dart';
 import 'package:englishpod_trancy/services/sync/sync_api_client.dart';
 import 'package:englishpod_trancy/services/sync/sync_models.dart';
@@ -161,7 +162,191 @@ Future<void> systemBack(WidgetTester tester) async {
   await result;
 }
 
+class _PasteHost implements PairingClipboard {
+  Rect? bounds;
+  int hides = 0;
+  void Function(String, String)? result;
+
+  @override
+  Future<void> writeCode(String formattedCode) async => fail('Unexpected copy');
+
+  @override
+  void showPaste(
+      Rect fraction, bool dark, void Function(String, String)? onResult) {
+    result = onResult;
+    bounds = fraction;
+  }
+
+  @override
+  void hidePaste() {
+    result = null;
+    bounds = null;
+    hides++;
+  }
+}
+
 void main() {
+  testWidgets('Harmony Paste keeps one idle icon through entry, scan and merge',
+      (tester) async {
+    final host = _PasteHost();
+    PairingClipboard.debugHost = host;
+    addTearDown(() => PairingClipboard.debugHost = null);
+    final api = _MergeApi();
+    late Completer<String?> scan;
+    final engine = await openSync(tester, api: api, scanner: (_) {
+      scan = Completer<String?>();
+      return scan.future;
+    });
+    addTearDown(engine.dispose);
+    Finder key(String name) => find.byKey(ValueKey(name));
+    final paste = key('sync_paste_code_btn');
+    final icon = key('paste_icon');
+    final input = key('sync_code_text_field');
+    String code() => tester.widget<TextField>(input).controller!.text;
+    void checkGlyph() {
+      expect(icon, findsNothing,
+          reason: 'Only ArkUI can supply the idle glyph');
+      if (key('paste_check').evaluate().isNotEmpty) {
+        expect(host.bounds, isNull, reason: 'No native icon behind the check');
+      } else if (paste.evaluate().isNotEmpty) {
+        expect(host.bounds, isNotNull, reason: 'Keep the visible native slot');
+      }
+    }
+
+    Future<void> frames(int count) async {
+      for (var i = 0; i < count; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        checkGlyph();
+      }
+    }
+
+    Future<void> backThroughFrames() async {
+      final result = tester.binding.handlePopRoute();
+      await tester.pump();
+      checkGlyph();
+      await frames(24);
+      await result;
+    }
+
+    Future<void> tap(String name) async {
+      await tester.tap(key(name));
+      await tester.pump();
+      checkGlyph();
+      await frames(20);
+      await pumpSheet(tester);
+    }
+
+    expect(host.bounds, isNull);
+    await tap('sync_enter_code_btn');
+    final frame = tester.getRect(paste);
+    final slot = host.bounds;
+    void idle({required bool interactive}) {
+      expect(tester.getRect(paste), frame);
+      expect(key('Paste'), findsOneWidget);
+      expect(key('paste_check'), findsNothing);
+      checkGlyph();
+      expect(host.bounds, slot);
+      expect(host.result != null, interactive);
+      final ink = find.descendant(of: paste, matching: find.byType(InkWell));
+      expect(tester.widget<InkWell>(ink).onTap, isNull);
+      expect(api.claimCalls, 0);
+    }
+
+    idle(interactive: true);
+    final hides = host.hides;
+    final stale = host.result!;
+    await tap('sync_scan_qr_btn');
+    idle(interactive: false);
+    stale('pasted', 'K7M9P2XR');
+    await frames(2);
+    expect(code(), isEmpty);
+    scan.complete(null);
+    await frames(20);
+    await pumpSheet(tester);
+    idle(interactive: true);
+    expect(host.hides, hides, reason: 'No teardown on scan and cancel');
+    await tap('sync_scan_qr_btn');
+    await backThroughFrames();
+    expect(host.result, isNull);
+    await frames(20);
+    expect(paste, findsNothing);
+    expect(host.bounds, isNull);
+    await tap('sync_enter_code_btn');
+    scan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await pumpSheet(tester);
+    expect(api.inspectCalls, 0, reason: 'expired scan after re-entry');
+    expect(code(), isEmpty);
+    idle(interactive: true);
+
+    await tap('sync_scan_qr_btn');
+    final beforeFill = host.hides;
+    scan.complete('epsync://v1/pair?c=K7M9P2XR');
+    await frames(20);
+    await pumpSheet(tester);
+    expect(host.hides, beforeFill);
+    expect(code().replaceAll('-', ''), 'K7M9P2XR');
+    expect(api.inspectCalls, 1);
+    expect(key('sync_merge_confirmation'), findsOneWidget);
+    expect(host.result, isNull);
+    idle(interactive: false);
+    await backThroughFrames();
+    await frames(20);
+    expect(key('sync_merge_confirmation'), findsNothing);
+    idle(interactive: true);
+
+    await tester.enterText(input, 'A2C3E4G5');
+    await pumpSheet(tester);
+    expect(code(), 'A2C3-E4G5');
+    idle(interactive: true);
+    await tap('sync_submit_claim_btn');
+    expect(api.inspectCalls, 2);
+    expect(key('sync_merge_confirmation'), findsOneWidget);
+    idle(interactive: false);
+    await tap('sync_merge_cancel_btn');
+    idle(interactive: true);
+    host.result!('invalid', '');
+    await pumpSheet(tester);
+    expect(capsuleLabel('Invalid pairing code'), findsOneWidget);
+    idle(interactive: true);
+    await tap('sync_key_delete');
+    expect(code(), isEmpty);
+    idle(interactive: true);
+
+    host.result!('pasted', 'K7M9P2XR');
+    await tester.pump();
+    checkGlyph();
+    expect(host.result, isNull, reason: 'The first check frame is passive');
+    await frames(11);
+    await tester.pump(const Duration(milliseconds: 14));
+    expect(host.bounds, isNull);
+    expect(key('paste_check'), findsOneWidget);
+    expect(icon, findsNothing);
+    await frames(19);
+    expect(code(), 'K7M9-P2XR');
+    expect(key('Pasted'), findsOneWidget);
+    await frames(100);
+    await pumpSheet(tester);
+    idle(interactive: true);
+
+    // Editing during a second fill invalidates the delayed characters.
+    host.result!('pasted', 'A2C3E4G5');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.enterText(input, 'K7');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await pumpSheet(tester);
+    expect(code(), 'K7');
+    idle(interactive: true);
+    await tap('sync_key_delete');
+    await tap('sync_key_delete');
+    expect(code(), isEmpty);
+    expect(api.inspectCalls, 2);
+    idle(interactive: true);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(host.bounds, isNull);
+  });
+
   testWidgets('a native timeout appears inside Connect and accepts a retry',
       (tester) async {
     const channel = MethodChannel('com.englishpod.trancy/qr_scanner');

@@ -31,6 +31,7 @@ class _ArkClipboard implements PairingClipboard {
   int _sequence = 0;
   String _pendingId = '';
   Completer<bool>? _pending;
+
   String _pasteId = '';
   Rect? _bounds;
   bool? _dark;
@@ -57,12 +58,17 @@ class _ArkClipboard implements PairingClipboard {
 
   @override
   void showPaste(
-      Rect fraction, bool dark, void Function(String, String) onResult) {
+      Rect fraction, bool dark, void Function(String, String)? onResult) {
+    final interactive = onResult != null;
+    final changed = interactive != (_pasteHandler != null);
     _pasteHandler = onResult;
-    if (_bounds == fraction && _dark == dark) return;
-    if (_pasteId.isEmpty) _pasteId = (++_sequence).toString();
-    _setBounds(_pasteId, fraction, dark);
-    _bounds = fraction;
+    if (!changed && _bounds == fraction && _dark == dark) return;
+    // Numeric request IDs are never reused after locking. The display-only
+    // marker keeps the native component mounted and cannot receive a result.
+    if (_pasteId.isEmpty || changed) {
+      _pasteId = interactive ? (++_sequence).toString() : 'display';
+    }
+    _bounds = _setBounds(_pasteId, fraction, dark) ? fraction : null;
     _dark = dark;
   }
 
@@ -75,8 +81,9 @@ class _ArkClipboard implements PairingClipboard {
     _setBounds('', Rect.zero, false);
   }
 
-  void _setBounds(String id, Rect r, bool dark) {
-    _bridge.callMethodVarArgs<JSAny?>('setPasteBounds'.toJS, [
+  bool _setBounds(String id, Rect r, bool dark) {
+    final accepted =
+        _bridge.callMethodVarArgs<JSBoolean?>('setPasteBounds'.toJS, [
       id.toJS,
       r.left.toJS,
       r.top.toJS,
@@ -84,5 +91,7 @@ class _ArkClipboard implements PairingClipboard {
       r.height.toJS,
       dark.toJS,
     ]);
+    // Older hosts performed the operation but returned void.
+    return accepted?.toDart ?? true;
   }
 }

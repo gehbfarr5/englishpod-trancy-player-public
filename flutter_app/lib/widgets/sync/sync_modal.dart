@@ -667,13 +667,7 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     final anchor = _pasteAnchor.currentContext;
     final box = anchor?.findRenderObject();
     final route = ModalRoute.of(context);
-    if (_mode != _ModalViewMode.enterCode ||
-        !_nativePasteEnabled ||
-        _busy ||
-        _scanActive ||
-        _pasteConfirmed ||
-        route?.isCurrent != true ||
-        route?.animation?.isCompleted != true ||
+    if (route?.isCurrent != true ||
         box is! RenderBox ||
         !box.attached ||
         !box.hasSize) {
@@ -696,17 +690,26 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
       bridge.hidePaste();
       return;
     }
+    // Scanning, confirmation and the outgoing page can retain the same
+    // visible anchor. Suspend reads without tearing down the system icon.
+    final interactive = _mode == _ModalViewMode.enterCode &&
+        _nativePasteEnabled &&
+        !_pasteConfirmed &&
+        !_busy &&
+        !_scanActive &&
+        route?.animation?.isCompleted == true;
     bridge.showPaste(
         Rect.fromLTWH(rect.left / screen.width, rect.top / screen.height,
             rect.width / screen.width, rect.height / screen.height),
         widget.tokens.isDark,
-        _onNativePaste);
+        interactive ? _onNativePaste : null);
   }
 
   void _onNativePaste(String status, String payload) {
     if (!mounted ||
         _mode != _ModalViewMode.enterCode ||
         !_nativePasteEnabled ||
+        _pasteConfirmed ||
         _busy ||
         _scanActive ||
         ModalRoute.of(context)?.isCurrent != true) {
@@ -757,8 +760,6 @@ class _ProgressSyncDialogState extends State<_ProgressSyncDialog> {
     _clearPasteDismissGuard();
     final own = _isOwnPairingCode(code);
     _pasteFeedbackTimer?.cancel();
-    // Retire ArkUI's idle icon before painting the confirmation frame.
-    PairingClipboard.host?.hidePaste();
     setState(() {
       _clearNotice();
       _pasteConfirmed = true;

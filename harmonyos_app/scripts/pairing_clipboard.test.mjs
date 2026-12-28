@@ -60,6 +60,9 @@ test('native paste authorization stays full-size while Flutter owns label and an
   const page = source('pages/MainShellPage.ets');
   const button = page.match(/PasteButton\(\{[\s\S]*?\.onClick\(/)?.[0];
   assert.ok(button);
+  assert.equal(page.match(/\bPasteButton\(\{/g).length, 1);
+  assert.match(page, /\.enabled\(!!this\.store\.pasteBounds\?\.id\)/);
+  assert.match(page, /\.accessibilityLevel\(this\.store\.pasteBounds\?\.id \? 'auto' : 'no-hide-descendants'\)/);
   assert.match(button, /icon: PasteIconStyle\.LINES/);
   assert.doesNotMatch(button, /text: PasteDescription\.PASTE|\.opacity/);
   assert.match(button, /\.width\('100%'\)\s*\.height\('100%'\)/);
@@ -83,7 +86,7 @@ test('only two methods are exposed to the local player and neither reads clipboa
       'https://app.englishpod.local:8443/index.html',
       'https://app.englishpod.local.example/index.html', 'http://app.englishpod.local/index.html']) {
       state[location] = address;
-      show('1');
+      assert.equal(show('1'), false);
       api.copyPairingCode('2', 'K7M9-P2XR');
       state[location] = player;
     }
@@ -91,13 +94,53 @@ test('only two methods are exposed to the local player and neither reads clipboa
   assert.equal(state.bounds, null);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.replies, []);
-  show('3');
+  assert.equal(show('3'), true);
   assert.deepEqual({ ...state.bounds }, { id: '3', left: .35, top: .48, width: .3, height: .05, dark: false });
   assert.equal(state.reads, 0);
-  api.setPasteBounds('3', NaN, 0, 1, 1, true);
+  assert.equal(api.setPasteBounds('3', NaN, 0, 1, 1, true), false);
   assert.equal(state.bounds, null);
   api.setPasteBounds('4', 0, .9, .2, .2, true);
   assert.equal(state.bounds, null);
+});
+
+test('after a rejected slot the readiness check cannot display or authorize a paste', async () => {
+  const { api, state, show } = fixture();
+  const probe = () => api.setPasteBounds('5', .35, .48, .3, .05, false, true);
+  api.setSheetVisible(false);
+  assert.equal(show('5'), false);
+  assert.equal(probe(), false);
+  api.setSheetVisible(true);
+  assert.equal(probe(), true);
+  assert.equal(state.bounds, null);
+  await api.onNativePaste('5', 0);
+  assert.equal(state.reads, 0);
+  assert.equal(show('5'), true);
+  assert.equal(state.bounds.id, '5');
+});
+
+test('scanning keeps the native glyph in place without authorizing a read', async () => {
+  const { api, state, board, show } = fixture();
+  assert.equal(show('7'), true);
+  const bounds = { ...state.bounds };
+  const read = Promise.withResolvers();
+  board.getData = () => { state.reads++; return read.promise; };
+  const pending = api.onNativePaste('7', 0);
+  await flush();
+  assert.equal(show('display'), true);
+  assert.deepEqual({ ...state.bounds }, { ...bounds, id: '' });
+  for (const id of ['7', 'display', state.bounds.id]) await api.onNativePaste(id, 0);
+  assert.equal(state.reads, 1);
+  assert.equal(show('8'), true);
+  assert.deepEqual({ ...state.bounds }, { ...bounds, id: '8' });
+  read.resolve({ getPrimaryText: () => 'K7M9-P2XR' });
+  await pending;
+  assert.deepEqual(state.replies, []);
+  await api.onNativePaste('8', 0);
+  assert.deepEqual(state.replies, [['8', 'pasted', 'K7M9P2XR']]);
+  assert.equal(show('display'), true);
+  api.setSheetVisible(false);
+  assert.equal(state.bounds, null);
+  assert.equal(show('display'), false);
 });
 
 test('copy writes only a valid formatted pairing code and acknowledges successful writes without reading', async () => {
