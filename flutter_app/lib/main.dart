@@ -4863,7 +4863,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   Timer? _webLoadingIndicatorTimer;
   bool _webShowAudioLoading = false;
   static const _webLoadingIndicatorDelay = Duration(milliseconds: 400);
-  final GlobalKey _webTranscriptKey = GlobalKey();
+  GlobalKey _webTranscriptKey = GlobalKey();
+  String? _webEntryLessonId;
   double _webTextSize = 22;
 
   // Smart 5s Return Banner state
@@ -5966,6 +5967,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
     final identityChanged = _currentLesson?.lessonId != w.lesson?.lessonId || _currentTrack != w.track;
     final changedSentence = _activeSegIndex != w.activeIndex;
+    // Retire the entry guard on delivery of the requested detail (before
+    // audio is ready), or when another navigation supplies a new identity.
+    if (identityChanged ||
+        (w.lesson?.lessonId == _webEntryLessonId && w.track == 'pb' && w.tab == 'pb')) {
+      _webEntryLessonId = null;
+    }
     if (identityChanged || (_playerTab == 'vocab' && w.tab != 'vocab')) {
       // Outgoing transcripts remain mounted for the original page-slide animation.
       // Give a new media identity its own list controller, never a resized window.
@@ -6157,8 +6164,39 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     style: TextStyle(color: p.textPassed, fontSize: 11, fontWeight: FontWeight.w700,
       fontFeatures: const [FontFeature.tabularFigures()]));
 
+  static const _webTranscriptPadding = EdgeInsets.fromLTRB(32, 24, 32, 80);
+
+  // Moving the transcript beyond either end makes the list spring back.
+  // When only the controls changed height, the previous row measurements
+  // are still valid in pixels, even for a partially clipped last sentence.
+  double _webResizeAlignment(int index, double width, double height) {
+    if (index == 0) return 0;
+    if (width != _webLastWidth || _webTextSize != _webLastFont || height <= 0) {
+      return .28;
+    }
+    final rows = _itemPositionsListener.itemPositions.value;
+    final target = rows.where((row) => row.index == index).firstOrNull;
+    if (target == null) return .28;
+    final first = rows.where((row) => row.index == 0).firstOrNull;
+    final end = _activeSegments.length - 1;
+    final last = rows.where((row) => row.index == end).firstOrNull;
+    var offset = .28 * height;
+    if (last != null) {
+      final tail = (last.itemTrailingEdge - target.itemLeadingEdge) * _webLastHeight;
+      offset = math.max(offset, height - tail - _webTranscriptPadding.bottom);
+    }
+    if (first != null) {
+      final head = (target.itemLeadingEdge - first.itemLeadingEdge) * _webLastHeight;
+      offset = math.min(offset, head + _webTranscriptPadding.top);
+    }
+    return offset / height;
+  }
+
   Widget _buildWebPlayer(AppPalette p) {
     final w = _web;
+    // The old detail stays in ContractPlayer while a new lesson is read.
+    // Keep it on the library card, never on the incoming player surface.
+    final awaitingDetail = _webEntryLessonId != null;
     return ColoredBox(key: const ValueKey('web_player'), color: p.bgWell,
       child: LayoutBuilder(builder: (context, box) {
         final wide = box.maxWidth >= 1000;
@@ -6189,12 +6227,22 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         _webTextSize = (readWidth / (immersive ? 25 : 30)).clamp(22,38).toDouble();
         if (_webLastWidth != 0 && (_webLastWidth != readWidth || _webLastFont != _webTextSize || _webLastHeight != readHeight)) {
           final index = _showReturnBanner ? _webReadIndex : _displaySegment;
-          final alignment = _showReturnBanner ? _webReadAlignment : .28;
+          final alignment = _showReturnBanner
+              ? _webReadAlignment
+              : _webResizeAlignment(_displaySegment, readWidth, readHeight);
           _webRestoringAnchor = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          void restore() {
             if (mounted && index != null && _itemScrollController.isAttached && _playerTab != 'vocab') {
               _itemScrollController.jumpTo(index: index.clamp(0, math.max(0, _activeSegments.length-1)), alignment: alignment);
             }
+          }
+          // Apply the anchor to the existing descendant before it lays out.
+          // Otherwise it paints one frame scaled to the old anchor first.
+          final resizeInPlace = !_showReturnBanner && _webLastWidth == readWidth &&
+              _webLastFont == _webTextSize && _itemScrollController.isAttached;
+          if (resizeInPlace) restore();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!resizeInPlace) restore();
             _webRestoringAnchor = false;
           });
         }
@@ -6208,7 +6256,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               child: KeyedSubtree(key: _webTranscriptKey,
                 child: ScrollConfiguration(
                   behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                  child: _currentLesson == null ? Center(child: CircularProgressIndicator(color: p.accent)) : _buildTranscriptBody(p))))),
+                  child: _currentLesson == null || awaitingDetail
+                      ? Center(child: w?.error == null
+                          ? CircularProgressIndicator(color: p.accent)
+                          : null)
+                      : _buildTranscriptBody(p))))),
           // The first gesture reveals controls only; it never reaches a sentence.
           if (hidden) Positioned.fill(child: Semantics(button: true, label: 'Show player controls',
             onTap: _webTouch, child: GestureDetector(key: const ValueKey('web_reveal_controls'),
@@ -6225,7 +6277,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
               decoration: BoxDecoration(color: p.bottomBg,
                 border: Border(left: BorderSide(color: p.deckBorder))),
               child: Column(children: [
-                _buildLessonInlineHeaderIfAvailable(p),
+                Visibility(
+                  visible: !awaitingDetail,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: _buildLessonInlineHeaderIfAvailable(p),
+                ),
                 const SizedBox(height: 16), SizedBox(height: 58, child: _webHero(p)),
                 const SizedBox(height: 12), _webScrubber(p), _webTime(p), const SizedBox(height: 16),
                 Expanded(child: SingleChildScrollView(child: _webOptions(p, showImmersive: false))),
@@ -6887,6 +6945,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (_useWeb) {
       final w = _web;
       if (w == null) return;
+      // A cached resume can change tabs synchronously. Decide before open
+      // so only the outer slide animates entry, even on a cache hit.
+      _webEntryLessonId = null;
+      if (w.lesson?.lessonId != lessonId || w.tab != 'pb') {
+        _webTranscriptKey = GlobalKey();
+        _webEntryLessonId = lessonId;
+      }
       setState(_animateToPlayerScreen);
       final pending = w.open(lessonId, resume ? EntryIntent.resume : EntryIntent.library,
         requestPlay: resume ? (autoPlayIfPaused || startFromBeginning) : true);
@@ -9183,7 +9248,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                           initialScrollIndex: clampedInitialIdx,
                           initialAlignment: _transcriptAlignment(clampedInitialIdx, segs.length),
                           padding: _useWeb
-                              ? const EdgeInsets.fromLTRB(32, 24, 32, 80)
+                              ? _webTranscriptPadding
                               : const EdgeInsets.fromLTRB(18, 16, 18, 6),
                           itemCount: segs.length,
                           itemBuilder: (context, index) {
