@@ -136,7 +136,10 @@
   <!-- Let the loader select CanvasKit. Overlap only known Web inputs with
        engine startup. Flutter fetches fonts as bytes, not CSS font resources. -->
   <script>
-    if (location.hostname !== 'app.englishpod.local' &&
+    // WebKit transfers these bytes again on Flutter's subsequent fetch
+    // with must-revalidate. Use the same WebKit check as Flutter's engine.
+    if (navigator.vendor !== 'Apple Computer, Inc.' &&
+        location.hostname !== 'app.englishpod.local' &&
         new URLSearchParams(location.search).get('epHost') !== 'harmonyos') {
       for (const path of [
         'assets/FontManifest.json',
