@@ -46,16 +46,85 @@
     #loading ~ #build { visibility: hidden; }
     #build { display: none; position: fixed; right: 6px; bottom: 4px; z-index: 10;
       font: 10px system-ui; color: #888; text-decoration: none; }
+    /* Match the Flutter painter's 108-unit artboard, phase order and size.
+       Only expose the mark after the document can own the handoff. */
+    #launch-mark { display: none; overflow: visible; }
+    #loading.drawing #launch-mark { display: block; }
+    #loading.drawing { transition: color 144ms, background-color 144ms; }
+    #loading.drawing .stroke {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      animation: draw var(--duration) cubic-bezier(.215,.61,.355,1) var(--delay) forwards;
+    }
+    #loading.drawing .head { animation-timing-function: cubic-bezier(.455,.03,.515,.955); }
+    #loading.drawing #ink { animation: bloom 64ms 576ms forwards; }
+    @keyframes draw { to { stroke-dashoffset: 0; } }
+    @keyframes bloom { to { filter: drop-shadow(0 0 8px color-mix(in srgb, currentColor 35%, transparent)); } }
   </style>
 </head>
 <body>
-  <div id="loading" role="status" aria-label="Loading EnglishPod"></div>
+  <div id="loading" role="status" aria-label="Loading EnglishPod">
+    <svg id="launch-mark" aria-hidden="true" width="160" height="160" viewBox="0 0 108 108">
+      <defs>
+        <mask id="drawHead">
+          <path class="stroke head" style="--duration:282ms;--delay:0ms"
+                pathLength="1" stroke="white" stroke-width="6" fill="none" d="M52 29C36 25 26 53 35 69C45 86 75 80 76 56C76 35 60 24 49 34L40 46"/>
+        </mask>
+        <mask id="drawLeftEye">
+          <path class="stroke lefteye" style="--duration:90ms;--delay:282ms"
+                pathLength="1" stroke="white" stroke-width="6" fill="none" d="M46 46L53 60"/>
+        </mask>
+        <mask id="drawRightEye">
+          <path class="stroke righteye" style="--duration:89ms;--delay:372ms"
+                pathLength="1" stroke="white" stroke-width="6" fill="none" d="M51 43L59 58"/>
+        </mask>
+        <mask id="drawSmile">
+          <path class="stroke smile" style="--duration:179ms;--delay:461ms"
+                pathLength="1" stroke="white" stroke-width="8" fill="none" d="M41 56C47 76 67 64 67 50"/>
+        </mask>
+      </defs>
+      <!-- Filled outlines from _HandDrawnSmileyPainter in lib/main.dart. -->
+      <g id="ink" fill="currentColor" fill-rule="evenodd">
+        <path mask="url(#drawHead)" d="M47.21 27.11C48.52 26.86 49.60 27.00 50.59 27.41C51.59 27.81 52.21 29.30 53.18 29.54C54.15 29.77 55.18 28.88 56.41 28.81C57.64 28.74 58.93 28.68 60.56 29.14C62.19 29.61 64.62 30.63 66.19 31.61C67.76 32.59 68.82 33.73 69.97 35.03C71.12 36.33 72.01 37.29 73.09 39.41C74.17 41.53 75.74 45.46 76.46 47.74C77.17 50.03 77.23 51.52 77.39 53.11C77.54 54.70 77.54 55.75 77.39 57.29C77.23 58.83 76.96 60.61 76.46 62.36C75.96 64.11 75.23 66.13 74.40 67.80C73.57 69.47 72.55 71.00 71.47 72.37C70.38 73.73 69.71 74.71 67.87 75.97C66.02 77.22 63.02 79.07 60.41 79.91C57.80 80.75 54.61 81.03 52.21 80.99C49.81 80.95 47.79 80.26 46.01 79.69C44.23 79.12 42.61 78.19 41.51 77.59C40.40 77.00 40.48 77.17 39.38 76.12C38.28 75.07 36.10 72.95 34.91 71.29C33.71 69.64 32.82 67.58 32.21 66.19C31.60 64.80 31.56 64.39 31.24 62.96C30.93 61.52 30.47 59.23 30.31 57.59C30.16 55.95 30.21 54.60 30.31 53.11C30.42 51.62 30.48 50.63 30.94 48.64C31.41 46.66 32.25 43.40 33.11 41.21C33.97 39.02 35.19 36.99 36.11 35.51C37.03 34.03 37.52 33.42 38.62 32.32C39.73 31.22 41.28 29.78 42.71 28.91C44.14 28.04 45.90 27.36 47.21 27.11ZM50.57 30.50C50.42 30.30 47.82 31.03 46.31 31.91C44.79 32.79 42.78 34.48 41.48 35.78C40.18 37.08 39.50 38.00 38.51 39.71C37.51 41.41 36.27 43.97 35.51 46.01C34.75 48.05 34.31 49.96 33.94 51.94C33.58 53.93 33.32 55.96 33.32 57.90C33.32 59.84 33.50 61.66 33.94 63.56C34.39 65.46 35.10 67.65 36.00 69.30C36.91 70.94 38.19 72.36 39.38 73.42C40.56 74.49 41.46 75.04 43.10 75.70C44.75 76.35 47.48 77.07 49.24 77.36C51.01 77.64 51.95 77.64 53.69 77.39C55.43 77.14 58.13 76.38 59.67 75.87C61.20 75.35 61.55 75.25 62.89 74.29C64.23 73.33 66.51 71.41 67.72 70.12C68.94 68.84 69.25 68.45 70.20 66.60C71.16 64.76 72.81 60.86 73.46 59.06C74.10 57.25 73.98 57.43 74.09 55.79C74.19 54.15 74.44 51.56 74.09 49.21C73.74 46.86 72.69 43.56 72.00 41.70C71.31 39.84 70.78 39.17 69.97 38.03C69.15 36.90 67.97 35.68 67.09 34.91C66.21 34.14 65.68 33.82 64.69 33.41C63.70 33.00 62.67 32.49 61.16 32.44C59.64 32.39 57.46 32.48 55.61 33.11C53.76 33.74 52.52 34.22 50.03 36.23C47.55 38.25 42.40 43.72 40.72 45.22C39.04 46.73 39.92 45.91 39.95 45.24C39.98 44.57 40.43 42.46 40.91 41.21C41.39 39.96 41.79 39.09 42.83 37.73C43.88 36.38 45.89 34.28 47.18 33.08C48.47 31.87 50.71 30.69 50.57 30.50Z"/>
+        <path mask="url(#drawLeftEye)" d="M46.36 47.86C46.53 47.65 46.88 47.58 47.28 47.82C47.68 48.06 48.00 47.71 48.79 49.31C49.58 50.91 51.75 56.12 52.04 57.44C52.32 58.75 50.96 57.48 50.51 57.19C50.05 56.90 50.01 57.04 49.31 55.69C48.61 54.34 46.80 50.39 46.31 49.09C45.82 47.79 46.20 48.08 46.36 47.86Z"/>
+        <path mask="url(#drawRightEye)" d="M51.77 45.16C51.56 43.92 52.91 45.09 53.47 45.53C54.02 45.98 54.39 46.24 55.09 47.81C55.79 49.38 57.47 53.79 57.65 54.96C57.84 56.12 56.70 55.12 56.21 54.79C55.72 54.46 55.46 54.59 54.72 52.98C53.98 51.38 51.97 46.40 51.77 45.16Z"/>
+        <path mask="url(#drawSmile)" d="M66.75 51.17C67.12 50.52 68.00 51.56 68.47 52.13C68.93 52.71 69.49 53.30 69.56 54.64C69.63 55.99 69.55 58.36 68.89 60.19C68.24 62.02 66.69 64.24 65.62 65.62C64.55 67.00 63.57 67.67 62.47 68.47C61.36 69.26 60.55 69.85 58.99 70.39C57.43 70.93 55.00 71.71 53.10 71.70C51.20 71.68 49.21 71.14 47.60 70.30C45.99 69.46 44.57 68.08 43.43 66.67C42.30 65.25 41.39 63.16 40.80 61.80C40.21 60.44 39.98 59.42 39.91 58.49C39.84 57.56 40.13 56.40 40.39 56.23C40.66 56.07 40.88 56.12 41.50 57.50C42.12 58.88 43.30 62.95 44.10 64.50C44.90 66.05 45.31 66.19 46.31 66.79C47.31 67.39 48.98 67.89 50.10 68.10C51.23 68.31 52.02 68.22 53.06 68.06C54.09 67.89 54.97 67.72 56.29 67.09C57.61 66.46 59.67 65.32 60.97 64.27C62.27 63.22 63.21 62.16 64.09 60.79C64.97 59.42 65.81 57.66 66.26 56.06C66.70 54.46 66.39 51.83 66.75 51.17Z"/>
+      </g>
+    </svg>
+  </div>
   <a id="build" href="build-info.json" target="_blank" rel="noopener">Build details</a>
   <script>
     (function () {
       try {
         var params = new URLSearchParams(window.location.search);
         var isHarmony = window.location.hostname === 'app.englishpod.local' || params.get('epHost') === 'harmonyos';
+        if (!isHarmony && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+            typeof Element.prototype.animate === 'function') {
+          const loading = document.getElementById('loading');
+          const mark = document.getElementById('launch-mark');
+          loading.classList.add('drawing');
+          const started = performance.now();
+          const skip = new Promise(resolve => loading.addEventListener('click', resolve, {once: true}));
+          // A cached Dart entry that does not claim the splash still owns
+          // its regular Flutter animation and first-frame handoff.
+          window.epClaimSplash = dark => {
+            delete window.epClaimSplash;
+            loading.style.color = dark ? '#1ED760' : '#CC785C';
+            loading.style.backgroundColor = dark ? '#070709' : '#F2EDE2';
+            window.epRevealLibrary = async () => {
+              const remaining = 640 - (performance.now() - started);
+              if (remaining > 0) {
+                await Promise.race([skip, new Promise(resolve => setTimeout(resolve, remaining))]);
+              }
+              const timing = {duration: 160, easing: 'cubic-bezier(.25,.46,.45,.94)', fill: 'forwards'};
+              mark.animate({transform: ['scale(1)', 'scale(3.8)']}, timing);
+              document.querySelector('flutter-view')?.animate(
+                {transform: ['scale(.95)', 'scale(1)']}, {...timing, fill: 'none'});
+              await loading.animate({opacity: [1, 0]}, timing).finished;
+            };
+            return true;
+          };
+        }
         if (!isHarmony && params.get('debug') === '1') {
           var b = document.getElementById('build');
           if (b) b.style.display = 'block';
@@ -63,6 +132,30 @@
       } catch (e) {}
     })();
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>{{flutter_bootstrap_js}}</script>
+  <!-- Let the loader select CanvasKit. Overlap only known Web inputs with
+       engine startup. Flutter fetches fonts as bytes, not CSS font resources. -->
+  <script>
+    // WebKit transfers these bytes again on Flutter's subsequent fetch
+    // with must-revalidate. Use the same WebKit check as Flutter's engine.
+    if (navigator.vendor !== 'Apple Computer, Inc.' &&
+        location.hostname !== 'app.englishpod.local' &&
+        new URLSearchParams(location.search).get('epHost') !== 'harmonyos') {
+      for (const path of [
+        'assets/FontManifest.json',
+        'assets/assets/fonts/EpCjkFallback.ttf',
+        'assets/assets/lessons_safe/index.json',
+        'assets/fonts/MaterialIcons-Regular.otf',
+        'assets/fonts/fallback/Roboto-Regular.ttf',
+      ]) {
+        const link = document.createElement('link');
+        link.rel = 'preload';
+        link.href = path;
+        link.as = 'fetch';
+        link.crossOrigin = 'anonymous';
+        document.head.appendChild(link);
+      }
+    }
+  </script>
 </body>
 </html>

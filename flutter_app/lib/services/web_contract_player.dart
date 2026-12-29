@@ -44,11 +44,13 @@ class LearningRecord {
 /// generation; persistence snapshots are serialized in revision order.
 class ContractPlayer extends ChangeNotifier {
   ContractPlayer({required this.audioFactory, required this.readLesson, required this.write,
+    this.beforeFirstEntryPlay,
     this.retryDelay = const Duration(milliseconds: 500), this.loadTimeout = const Duration(seconds: 20)});
   final ContractAudio Function() audioFactory;
   final Future<LessonDetail> Function(String) readLesson;
   final Future<void> Function(String) write;
   final Duration retryDelay, loadTimeout;
+  final Future<void> Function()? beforeFirstEntryPlay;
   void Function(String lessonId, String track, double positionSec,
       double durationSec, bool completed, String trigger)? onSyncCommit;
   void Function(String lessonId)? onSyncLastOpened;
@@ -67,6 +69,7 @@ class ContractPlayer extends ChangeNotifier {
   int _loopIndex = 0, _playIntent = 0, _seekIntent = 0;
   ContractAudio? _audio;
   bool _disposed = false, _advanced = false, _seeking = false;
+  int _mediaStart = 0;
   bool get advancedSinceSeek => _advanced;
   double? _previous;
   String? _lastCompleteCommitKey;
@@ -221,7 +224,7 @@ class ContractPlayer extends ChangeNotifier {
         unawaited(persist());
       }
       if (requestPlay && playIntent == _playIntent && !(keepPlayingSource && playing)) {
-        await setPlaying(true);
+        await _setPlaying(true, entering: true);
       }
       _notify(); return;
     }
@@ -309,7 +312,9 @@ class ContractPlayer extends ChangeNotifier {
     if (value == track) { tab = value; _notify(); return; }
     if (lesson != null) await open(lesson!.lessonId, EntryIntent.trackSwitch, targetTrack: value);
   }
-  Future<void> setPlaying(bool value) async {
+  Future<void> setPlaying(bool value) => _setPlaying(value);
+
+  Future<void> _setPlaying(bool value, {bool entering = false}) async {
     ++_playIntent;
     wantsPlay = value;
     waitingGesture = false;
@@ -321,9 +326,26 @@ class ContractPlayer extends ChangeNotifier {
     if (ended) { pendingZero = true; await seek(0, user: false); }
     if (my != generation || intent != _playIntent || !wantsPlay) return;
     playing = true; _previous = position; _notify();
+    // Loading a different source already gives the slide time to start.
+    // Only yield when entering with a prepared source for the first time.
+    final yieldFrame = beforeFirstEntryPlay;
+    if (entering && _mediaStart == 0 && yieldFrame != null) {
+      await yieldFrame();
+      // A seek may have changed the cue without cancelling playback. A
+      // replacement play, pause, end, or new source must win instead.
+      if (_disposed || my != generation || _mediaStart != 0 ||
+          !playing || !wantsPlay || !identical(audio, _audio)) {
+        return;
+      }
+    }
+    // A non-terminal seek changes the cue, not ownership of play() errors.
+    final start = ++_mediaStart;
     // just_audio play future completes when playback stops; never await it here.
     unawaited(audio.play().catchError((Object e) {
-      if (my != generation || intent != _playIntent || !identical(_audio, audio)) return;
+      if (my != generation || start != _mediaStart || !playing || !wantsPlay ||
+          !identical(_audio, audio)) {
+        return;
+      }
       playing = false; wantsPlay = false;
       waitingGesture = RegExp(r'NotAllowed|not allowed|user gesture|autoplay', caseSensitive: false).hasMatch(e.toString());
       error = waitingGesture ? null : 'Playback failed. Retry or return to library.'; _notify();
@@ -331,13 +353,15 @@ class ContractPlayer extends ChangeNotifier {
   }
   Future<void> restart({bool requestPlay = true}) async {
     if (loading || _audio == null) return;
-    final my = generation;
+    final my = generation, intent = _playIntent;
+    // Long-press entry can already have an unresolved play() on this audio.
+    final shouldStart = requestPlay && !playing;
     _lastCompleteCommitKey = null;
     pendingZero = true; manualZero = false;
     await seek(0, user: false);
     if (my != generation) return;
     _loopIndex = activeIndex;
-    if (requestPlay) await setPlaying(true);
+    if (shouldStart && intent == _playIntent) await setPlaying(true);
   }
   Future<void> seek(double value, {bool user = true}) async {
     if (loading || _audio == null || !value.isFinite) return;

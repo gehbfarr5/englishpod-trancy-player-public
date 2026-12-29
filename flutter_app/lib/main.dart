@@ -22,7 +22,11 @@ import 'services/playback_contract_policy.dart';
 import 'services/sentence_audio_handler.dart';
 import 'services/transcript_navigation.dart';
 import 'services/web_contract_player.dart';
+import 'services/launch_stub.dart'
+    if (dart.library.js_interop) 'services/launch_web.dart' as launch;
 import 'services/web_contract_audio.dart';
+import 'services/web_entry_frame_stub.dart'
+    if (dart.library.js_interop) 'services/web_entry_frame.dart';
 import 'services/playback_platform_web.dart'
     if (dart.library.io) 'services/playback_platform_native.dart' as playback_platform;
 import 'services/sync/sync_api_client.dart';
@@ -67,6 +71,9 @@ void _ensureAudioServicesInitialized() {
   unawaited(_initAudioServicesInBackground());
 }
 
+// Used only by the standalone Web entry while the HTML splash is drawing.
+typedef WebLaunchData = ({SharedPreferences? prefs, String index});
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) SemanticsBinding.instance.ensureSemantics();
@@ -74,8 +81,9 @@ Future<void> main() async {
 
   // Pre-read stored theme preference synchronously so frame 1 is 100% theme-accurate
   String? savedThemeStr;
+  SharedPreferences? prefs;
   try {
-    final prefs = await SharedPreferences.getInstance();
+    prefs = await SharedPreferences.getInstance();
     savedThemeStr = prefs.getString('user_theme_preference');
   } catch (_) {
     if (!kIsWeb) rethrow;
@@ -90,7 +98,25 @@ Future<void> main() async {
     initialPref = AppThemePreference.system;
   }
 
-  runApp(EnglishPodTrancyApp(initialPreference: initialPref));
+  WebLaunchData? launchData;
+  if (kIsWeb && !isHarmonyHost && launch.hasSplash) {
+    // Avoid rendering an empty library before the cached index resolves.
+    try {
+      // CachingAssetBundle also caches failed futures. Leave the regular
+      // player a fresh read if the speculative Web load fails.
+      final index = await rootBundle.loadString(
+        'assets/lessons_safe/index.json',
+        cache: false,
+      );
+      launchData = (prefs: prefs, index: index);
+    } catch (_) {
+      // Let the regular player initialization retry a failed preload.
+    }
+  }
+  runApp(EnglishPodTrancyApp(
+    initialPreference: initialPref,
+    launchData: launchData,
+  ));
 }
 
 Future<void> _initAudioServicesInBackground() async {
@@ -4007,10 +4033,12 @@ class TeslaWebScrollBehavior extends MaterialScrollBehavior {
 
 class EnglishPodTrancyApp extends StatelessWidget {
   final AppThemePreference initialPreference;
+  final WebLaunchData? launchData;
 
   const EnglishPodTrancyApp({
     super.key,
     this.initialPreference = AppThemePreference.system,
+    this.launchData,
   });
 
   @override
@@ -4060,7 +4088,10 @@ class EnglishPodTrancyApp extends StatelessWidget {
           child: child,
         );
       },
-      home: ImmersivePlayerScreen(initialPreference: initialPreference),
+      home: ImmersivePlayerScreen(
+        initialPreference: initialPreference,
+        launchData: launchData,
+      ),
     );
   }
 }
@@ -4566,6 +4597,7 @@ bool shouldShowPlayerBuffering(PlayerState state) {
 class ImmersivePlayerScreen extends StatefulWidget {
   final ContractPlayer? webPlayer;
   final AppThemePreference initialPreference;
+  final WebLaunchData? launchData;
   final SyncEngine? syncEngine;
   final QrScannerCallback? qrScanner;
 
@@ -4573,6 +4605,7 @@ class ImmersivePlayerScreen extends StatefulWidget {
     this.webPlayer,
     super.key,
     this.initialPreference = AppThemePreference.system,
+    this.launchData,
     this.syncEngine,
     this.qrScanner,
   });
@@ -4986,6 +5019,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   // Hand-Drawn Splash Screen Animation State
   late final AnimationController _splashAnimationController;
   bool _isSplashActive = true;
+  bool _deferPlayer = false;
   bool _splashHapticFired = false;
   late bool _shellMounted = !_isSplashActive;
   late final ValueNotifier<double> _splashRevealProgress =
@@ -5544,9 +5578,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       }
     });
 
+    // Only transfer the splash when this document has started the same
+    // animation. An old or blocked HTML entry keeps the Flutter fallback.
+    if (widget.launchData != null && launch.claimSplash(_isDarkTheme)) {
+      _isSplashActive = false;
+      _deferPlayer = true;
+    }
     _splashAnimationController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      // Library input stays locked through the reveal. Keep the same stroke,
+      // bloom and zoom sequence, with a shorter timeline on standalone Web.
+      duration: kIsWeb && !isHarmonyHost
+          ? const Duration(milliseconds: 800)
+          : const Duration(milliseconds: 1800),
     );
     _splashAnimationController.addListener(() {
       final double v = _splashAnimationController.value;
@@ -5911,12 +5955,18 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (supplied != null) {
       _web = supplied;
     } else {
-      try { storage = await SharedPreferences.getInstance(); } catch (_) {}
+      final data = widget.launchData;
+      if (data != null) {
+        storage = data.prefs;
+      } else {
+        try { storage = await SharedPreferences.getInstance(); } catch (_) {}
+      }
       final prefs = storage;
-      final raw = await rootBundle.loadString('assets/lessons_safe/index.json');
+      final raw = data?.index ?? await rootBundle.loadString('assets/lessons_safe/index.json');
       if (!mounted) return;
       _web = ContractPlayer(
         audioFactory: WebContractAudio.new,
+        beforeFirstEntryPlay: beforeFirstWebEntryPlay,
         readLesson: (id) async => LessonDetail.fromJson(jsonDecode(
           await rootBundle.loadString('assets/lessons_safe/lesson_$id.json')) as Map<String, dynamic>),
         write: (snapshot) async {
@@ -5938,6 +5988,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // Cold start shows the original library, never requests audio playback.
     // Loading a resume target supplies its PB card without deleting legacy data.
     final id = w.lessons.any((l) => l.lessonId == w.lastOpened) ? w.lastOpened : w.lessons.firstOrNull?.lessonId;
+    // HTML splash mounts the library immediately, bypassing the normal
+    // _ensureShellMounted callback. Restore the row before revealing it.
+    if (_deferPlayer && id != null && id == w.lastOpened) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _centerActiveLessonInLibrary(animate: false);
+      });
+    }
     if (id != null && w.lesson == null) await w.open(id, EntryIntent.preload, updateAnchor: w.lastOpened != null);
   }
 
@@ -6017,6 +6074,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       _webReadIndex = null;
     }
     setState(() {
+      // Mount the offstage player once its first media source is ready,
+      // or on immediate entry. Never tear it down on later track changes.
+      if (w.lesson != null && !w.loading) _deferPlayer = false;
       _lessons = w.lessons;
       _currentLesson = w.lesson;
       _lastOpenedLessonId = w.lastOpened;
@@ -6711,6 +6771,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _webTouch(); });
     }
     _isInteractivePopActive = false;
+    _deferPlayer = false;
     _activeScreen = 'player';
     _screenTransitionController
         .animateTo(
@@ -7014,7 +7075,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         requestPlay: resume ? (autoPlayIfPaused || startFromBeginning) : true);
       final my = w.generation;
       await pending;
-      if (my == w.generation && startFromBeginning && w.lesson?.lessonId == lessonId && !w.loading) {
+      if (my == w.generation && startFromBeginning && w.lesson?.lessonId == lessonId &&
+          !w.loading && w.wantsPlay && w.error == null && !w.waitingGesture) {
         await w.restart();
       }
       return;
@@ -8142,7 +8204,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // Defer building the offscreen Player layer until the splash finishes so
     // cold-start pre-rasterization only pays for the visible Library screen.
     final library = RepaintBoundary(child: _buildCourseLibraryScreen(p));
-    final Widget player = _isSplashActive
+    final Widget player = _isSplashActive || _deferPlayer
         ? const SizedBox.shrink()
         : RepaintBoundary(child: _buildImmersivePlayerScreen(p));
 

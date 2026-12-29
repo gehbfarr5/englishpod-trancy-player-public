@@ -18,14 +18,17 @@
 // once the frame has been submitted. Keep the matching artwork through paint.
 const firstFrame = new Promise(resolve => {
   window.addEventListener('flutter-first-frame', () => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    // Only a document with the real, populated first library frame can
+    // claim the Web reveal. Overlap its zoom with the compositor handoff.
+    const reveal = window.epRevealLibrary?.().catch(() => {});
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(reveal)));
   }, {once: true});
 });
 
 // Software WebGL can stall the first player transition while compiling
 // shaders. Keep CanvasKit's default on accelerated contexts and in the host.
 function webEngineOptions() {
-  if (window.location.hostname === 'app.englishpod.local' ||
+  if (!document.createElement || window.location.hostname === 'app.englishpod.local' ||
       new URLSearchParams(window.location.search).get('epHost') === 'harmonyos') {
     return {};
   }
@@ -44,6 +47,8 @@ _flutter.loader.load({
       const appRunner = await engineInitializer.initializeEngine(webEngineOptions());
       await appRunner.runApp();
       await firstFrame;
+      delete window.epRevealLibrary;
+      delete window.epClaimSplash;
       document.getElementById('loading')?.remove();
       window.englishpodBootComplete = true;
       window.epFrameReady?.();

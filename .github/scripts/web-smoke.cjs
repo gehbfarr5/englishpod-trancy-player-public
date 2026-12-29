@@ -38,7 +38,50 @@ const assert = require('node:assert/strict');
       undefined, { timeout: 60000 });
     assert.equal(await page.locator('flutter-view').count(), 1);
     await page.locator('flutter-view canvas').first().waitFor({state: 'visible'});
+    // The first canvas is the splash. The library excludes semantics and
+    // ignores input until the reveal ends, so wait for actionable controls.
+    await page.getByLabel(/^Open lesson /).first().waitFor({ state: 'visible' });
+    await page.getByLabel(/^Continue listening/).first().waitFor({ state: 'visible' });
+    const startup = await page.evaluate(() => ({
+      libraryMs: Math.round(performance.now()),
+      resources: performance.getEntriesByType('resource').map(entry => ({
+        path: new URL(entry.name).pathname,
+        bytes: entry.transferSize,
+        status: entry.responseStatus,
+      })),
+    }));
+    const hints = await page.locator('link[rel=preload]').evaluateAll(
+      links => links.map(link => new URL(link.href).pathname));
+    assert.ok(hints.includes('/assets/assets/lessons_safe/index.json'));
+    assert.ok(!startup.resources.some(row => row.path === '/flutter_bootstrap.js'),
+      'Bootstrap must be included in the document');
+    for (const hint of hints) {
+      const requests = startup.resources.filter(row => row.path === hint && row.bytes > 0);
+      assert.equal(requests.length, 1, 'Expected one cold transfer for ' + hint);
+      assert.equal(requests[0].status, 200, 'Missing startup asset ' + hint);
+    }
+    console.log('WEB_STARTUP', JSON.stringify(startup));
     assert.equal(await page.evaluate(() => window.englishpodBootError), undefined);
+    // Use a real, initially off-screen row to exercise the HTML splash path.
+    const saved = await page.evaluate(async () => {
+      const lessons = await (await fetch('/assets/assets/lessons_safe/index.json')).json();
+      return lessons[99]?.lesson_id;
+    });
+    if (saved) {
+      // Seed the new document after the previous page saves its own state.
+      await page.addInitScript(id => {
+        const state = JSON.stringify({schema: 1, lastOpened: id, records: {}});
+        localStorage.setItem('flutter.ep_web_learning_v2', JSON.stringify(state));
+      }, saved);
+      await page.reload();
+      await page.waitForFunction(id => {
+        const row = document.querySelector('[aria-label^="Open lesson ' + id + '"]');
+        if (!row || !window.englishpodBootComplete) return false;
+        const rect = row.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight;
+      }, saved, {timeout: 15000});
+      console.log('PASS: library restores the saved lesson in view.');
+    }
     assert.deepEqual(errors, [], 'Uncaught browser runtime error');
     console.log('PASS: compiled Flutter Web runApp completes and visible canvas renders. Real audio/device behavior NOT TESTED.');
   } catch (error) {
