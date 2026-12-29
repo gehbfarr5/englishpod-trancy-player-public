@@ -6195,12 +6195,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     style: TextStyle(color: p.textPassed, fontSize: 11, fontWeight: FontWeight.w700,
       fontFeatures: const [FontFeature.tabularFigures()]));
 
-  static const _webTranscriptPadding = EdgeInsets.fromLTRB(32, 24, 32, 80);
+  static const _webBasePadding = EdgeInsets.fromLTRB(32, 24, 32, 80);
+  EdgeInsets _webTranscriptPadding = _webBasePadding;
 
   // Moving the transcript beyond either end makes the list spring back.
   // When only the controls changed height, the previous row measurements
   // are still valid in pixels, even for a partially clipped last sentence.
-  double _webResizeAlignment(int index, double width, double height) {
+  double _webResizeAlignment(int index, double width, double height, double bottomPadding) {
     if (index == 0 && !_showReturnBanner) return 0;
     if (width != _webLastWidth || _webTextSize != _webLastFont || height <= 0) {
       return _showReturnBanner ? _webReadAlignment : _transcriptAlignment(index, _activeSegments.length);
@@ -6216,7 +6217,10 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     var offset = _showReturnBanner ? _webReadAlignment * _webLastHeight : .28 * height;
     if (last != null) {
       final tail = (last.itemTrailingEdge - target.itemLeadingEdge) * _webLastHeight;
-      offset = math.max(offset, height - tail - _webTranscriptPadding.bottom);
+      final endOffset = height - tail - bottomPadding;
+      final atEnd = ((1 - last.itemTrailingEdge) * _webLastHeight -
+          _webTranscriptPadding.bottom).abs() < 1;
+      offset = _showReturnBanner && atEnd ? endOffset : math.max(offset, endOffset);
     }
     if (first != null) {
       final head = (target.itemLeadingEdge - first.itemLeadingEdge) * _webLastHeight;
@@ -6257,12 +6261,17 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         final right = wide && !hidden ? 276.0 : 0.0;
         final top = hidden ? pad.top : topBarH;
         final bottom = !wide && !hidden ? bottomBarH : pad.bottom;
+        // The reading area fills the screen in immersion. Keep its last
+        // line above the floating play button and the Return banner.
+        final padding = hidden
+            ? _webBasePadding.copyWith(bottom: _webBasePadding.bottom + bottomBarH - pad.bottom)
+            : _webBasePadding;
         final readWidth = box.maxWidth - right;
         final readHeight = box.maxHeight - top - bottom;
         _webTextSize = (readWidth / (immersive ? 25 : 30)).clamp(22,38).toDouble();
         if (_webLastWidth != 0 && (_webLastWidth != readWidth || _webLastFont != _webTextSize || _webLastHeight != readHeight)) {
           final index = _showReturnBanner ? _webReadIndex : _displaySegment;
-          final alignment = _webResizeAlignment(index ?? _displaySegment, readWidth, readHeight);
+          final alignment = _webResizeAlignment(index ?? _displaySegment, readWidth, readHeight, padding.bottom);
           _webRestoringAnchor = true;
           void restore() {
             if (mounted && index != null && _itemScrollController.isAttached && _playerTab != 'vocab') {
@@ -6278,6 +6287,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
             _webRestoringAnchor = false;
           });
         }
+        _webTranscriptPadding = padding;
         _webLastWidth = readWidth;
         _webLastHeight = readHeight;
         _webLastFont = _webTextSize;

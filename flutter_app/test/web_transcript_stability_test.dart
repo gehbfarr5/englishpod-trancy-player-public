@@ -56,10 +56,16 @@ void main() {
       final player = make();
       await start(t, player, play: true, platform: platform);
       await browse(t, distance);
+      final lastY = distance > 1000 ? t.getCenter(cue(9)).dy : null;
       final anchor = List.generate(10, cue).firstWhere((f) =>
           f.evaluate().isNotEmpty &&
           t.getRect(reading).contains(t.getCenter(f)));
       Future<void> check() async {
+        if (lastY != null) {
+          expect(t.getCenter(cue(9)).dy, closeTo(lastY, 1));
+          expect(t.getBottomLeft(cue(9)).dy,
+              lessThan(t.getTopLeft(find.text('Return')).dy));
+        }
         final y = t.getTopLeft(anchor).dy;
         expect(t.getRect(reading).contains(t.getCenter(anchor)), isTrue);
         for (var i = 0; i < 40; i++) {
