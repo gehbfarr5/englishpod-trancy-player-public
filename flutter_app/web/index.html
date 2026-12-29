@@ -63,6 +63,27 @@
       } catch (e) {}
     })();
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>{{flutter_bootstrap_js}}</script>
+  <!-- Let the loader select CanvasKit. Overlap only known Web inputs with
+       engine startup. Flutter fetches fonts as bytes, not CSS font resources. -->
+  <script>
+    if (location.hostname !== 'app.englishpod.local' &&
+        new URLSearchParams(location.search).get('epHost') !== 'harmonyos') {
+      for (const path of [
+        'assets/FontManifest.json',
+        'assets/assets/fonts/EpCjkFallback.ttf',
+        'assets/assets/lessons_safe/index.json',
+        'assets/fonts/MaterialIcons-Regular.otf',
+        'assets/fonts/fallback/Roboto-Regular.ttf',
+      ]) {
+        const link = document.createElement('link');
+        link.rel = 'preload';
+        link.href = path;
+        link.as = 'fetch';
+        link.crossOrigin = 'anonymous';
+        document.head.appendChild(link);
+      }
+    }
+  </script>
 </body>
 </html>

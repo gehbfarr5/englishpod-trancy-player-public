@@ -5546,7 +5546,11 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
 
     _splashAnimationController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      // Library input stays locked through the reveal. Keep the same stroke,
+      // bloom and zoom sequence, with a shorter timeline on standalone Web.
+      duration: kIsWeb && !isHarmonyHost
+          ? const Duration(milliseconds: 800)
+          : const Duration(milliseconds: 1800),
     );
     _splashAnimationController.addListener(() {
       final double v = _splashAnimationController.value;
