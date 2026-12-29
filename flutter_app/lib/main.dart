@@ -100,7 +100,12 @@ Future<void> main() async {
   if (kIsWeb && !isHarmonyHost && launch.hasSplash) {
     // Avoid rendering an empty library before the cached index resolves.
     try {
-      final index = await rootBundle.loadString('assets/lessons_safe/index.json');
+      // CachingAssetBundle also caches failed futures. Leave the regular
+      // player a fresh read if the speculative Web load fails.
+      final index = await rootBundle.loadString(
+        'assets/lessons_safe/index.json',
+        cache: false,
+      );
       launchData = (prefs: prefs, index: index);
     } catch (_) {
       // Let the regular player initialization retry a failed preload.
