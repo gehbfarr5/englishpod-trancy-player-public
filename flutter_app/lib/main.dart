@@ -6250,7 +6250,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         final topBarH = 60.0 + pad.top;
         final immersive = !wide && (w?.immersive ?? false);
         final hidden = immersive && _webChromeHidden && _webCanHide;
-        final stackMobileBar = !wide && !hidden && box.maxWidth < 520;
+        // Immersion hides the secondary controls, not the phone layout.
+        // Keep the same play target through pointer down, pause and reveal.
+        final stackMobileBar = !wide && box.maxWidth < 520;
         final bottomBarH = (stackMobileBar ? 104.0 : 66.0) + pad.bottom;
         final right = wide && !hidden ? 276.0 : 0.0;
         final top = hidden ? pad.top : topBarH;
@@ -6328,18 +6330,25 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                   ? Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Row(children: [
-                          Expanded(child: _webScrubber(p)),
-                          const SizedBox(width: 8),
-                          _webTime(p),
-                        ]),
+                        Visibility(
+                          visible: !hidden,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Row(children: [
+                            Expanded(child: _webScrubber(p)),
+                            const SizedBox(width: 8),
+                            _webTime(p),
+                          ]),
+                        ),
                         const SizedBox(height: 2),
                         SizedBox(
                           height: 54,
                           child: Row(children: [
                             Expanded(child: _webHero(p)),
                             const SizedBox(width: 8),
-                            _webButton('More', Icons.more_horiz_rounded, p, () => _showWebMore(p)),
+                            if (hidden) const SizedBox(width: 48)
+                            else _webButton('More', Icons.more_horiz_rounded, p, () => _showWebMore(p)),
                           ]),
                         ),
                       ],
