@@ -25,6 +25,8 @@ import 'services/web_contract_player.dart';
 import 'services/launch_stub.dart'
     if (dart.library.js_interop) 'services/launch_web.dart' as launch;
 import 'services/web_contract_audio.dart';
+import 'services/web_entry_frame_stub.dart'
+    if (dart.library.js_interop) 'services/web_entry_frame.dart';
 import 'services/playback_platform_web.dart'
     if (dart.library.io) 'services/playback_platform_native.dart' as playback_platform;
 import 'services/sync/sync_api_client.dart';
@@ -5964,6 +5966,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       if (!mounted) return;
       _web = ContractPlayer(
         audioFactory: WebContractAudio.new,
+        beforeFirstEntryPlay: beforeFirstWebEntryPlay,
         readLesson: (id) async => LessonDetail.fromJson(jsonDecode(
           await rootBundle.loadString('assets/lessons_safe/lesson_$id.json')) as Map<String, dynamic>),
         write: (snapshot) async {
@@ -7065,7 +7068,8 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         requestPlay: resume ? (autoPlayIfPaused || startFromBeginning) : true);
       final my = w.generation;
       await pending;
-      if (my == w.generation && startFromBeginning && w.lesson?.lessonId == lessonId && !w.loading) {
+      if (my == w.generation && startFromBeginning && w.lesson?.lessonId == lessonId &&
+          !w.loading && w.wantsPlay && w.error == null && !w.waitingGesture) {
         await w.restart();
       }
       return;

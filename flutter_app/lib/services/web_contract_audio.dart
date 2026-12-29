@@ -14,6 +14,7 @@ class WebContractAudio implements ContractAudio {
   final bool _isShared;
   bool _disposed = false;
   bool _loaded = false;
+  int _playRequest = 0;
   ProcessingState? _previousState;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   void Function(double)? _position;
@@ -79,7 +80,19 @@ class WebContractAudio implements ContractAudio {
   @override
   Future<void> seek(double seconds) => _player.seek(Duration(milliseconds: (seconds * 1000).round()));
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    final request = ++_playRequest;
+    try {
+      await _player.play();
+    } catch (_) {
+      // just_audio marks the source playing before HTMLMediaElement.play()
+      // resolves. Reset its latch so a user retry reaches the browser.
+      if (!_disposed && request == _playRequest && _player.playing) {
+        await _player.pause();
+      }
+      rethrow;
+    }
+  }
   @override
   Future<void> pause() => _player.pause();
   @override
