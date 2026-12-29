@@ -22,10 +22,26 @@ const firstFrame = new Promise(resolve => {
   }, {once: true});
 });
 
+// Software WebGL can stall the first player transition while compiling
+// shaders. Keep CanvasKit's default on accelerated contexts and in the host.
+function webEngineOptions() {
+  if (window.location.hostname === 'app.englishpod.local' ||
+      new URLSearchParams(window.location.search).get('epHost') === 'harmonyos') {
+    return {};
+  }
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  const options = {failIfMajorPerformanceCaveat: true};
+  const gl = probe.getContext('webgl2', options) || probe.getContext('webgl', options);
+  if (!gl) return {canvasKitForceCpuOnly: true};
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return {};
+}
+
 _flutter.loader.load({
   onEntrypointLoaded: async engineInitializer => {
     try {
-      const appRunner = await engineInitializer.initializeEngine();
+      const appRunner = await engineInitializer.initializeEngine(webEngineOptions());
       await appRunner.runApp();
       await firstFrame;
       document.getElementById('loading')?.remove();
