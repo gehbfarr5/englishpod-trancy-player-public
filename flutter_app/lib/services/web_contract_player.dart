@@ -198,7 +198,14 @@ class ContractPlayer extends ChangeNotifier {
     if (!lessons.any((x) => x.lessonId == id)) return;
     final target = (intent == EntryIntent.preload || intent == EntryIntent.library || intent == EntryIntent.resume || intent == EntryIntent.autoNext)
         ? 'pb' : targetTrack ?? track;
-    if (intent == EntryIntent.resume && lesson?.lessonId == id && track == 'pb' && !loading && error == null) {
+    // Reopening an already prepared PB through the list must not pause,
+    // seek and restart the same media underneath the page transition.
+    final samePodcast = lesson?.lessonId == id && track == 'pb' && !loading && error == null;
+    final keepPlayingSource = samePodcast && intent == EntryIntent.library &&
+        requestPlay && !_seeking && !manualZero && !ended && !record(id).completed &&
+        (!pendingZero || _resumePosition(id, 'pb', entry: true) == position);
+    if (samePodcast && (intent == EntryIntent.resume || keepPlayingSource)) {
+      if (keepPlayingSource) unawaited(checkpoint(trigger: 'switch'));
       final playIntent = _playIntent;
       if (manualZero || ended) {
         pendingZero = true;
@@ -213,7 +220,9 @@ class ContractPlayer extends ChangeNotifier {
         onSyncLastOpened?.call(id);
         unawaited(persist());
       }
-      if (requestPlay && playIntent == _playIntent) await setPlaying(true);
+      if (requestPlay && playIntent == _playIntent && !(keepPlayingSource && playing)) {
+        await setPlaying(true);
+      }
       _notify(); return;
     }
     // Capture outgoing valid state before changing identity; do not await storage

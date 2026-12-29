@@ -1883,6 +1883,35 @@ class _HoldToReplayHeroButtonState extends State<_HoldToReplayHeroButton>
 
 const _libraryRowHeight = 88.0;
 const _libraryHeaderHeight = 24.0;
+const _libraryTopPadding = 14.0;
+
+/// Track the first full row by lesson. PageStorage's pixel offset alone would
+/// double the lesson number when the list gains its second column.
+class _WebLibraryController extends ScrollController {
+  _WebLibraryController() : super(keepScrollOffset: false) {
+    addListener(() {
+      final pixels = positions.last.pixels;
+      _atEnd = maxOffset > 0 && pixels >= maxOffset - .5;
+      final row = ((pixels - _libraryTopPadding - _libraryHeaderHeight) /
+              _libraryRowHeight)
+          .ceil();
+      _lesson = row * columns;
+      _offsetInRow = pixels - row * _libraryRowHeight;
+    });
+  }
+
+  int columns = 1;
+  double maxOffset = 0;
+  bool _atEnd = false;
+  int _lesson = 0;
+  double _offsetInRow = 0;
+
+  @override
+  double get initialScrollOffset => _atEnd
+      ? maxOffset
+      : ((_lesson ~/ columns) * _libraryRowHeight + _offsetInRow)
+          .clamp(0.0, maxOffset);
+}
 
 /// Course List Card with Hold-to-Replay (Scheme A1 Refined):
 /// - Option 1: No press-down shrink (`scale = 1.0`) so normal taps open the Player screen crisply
@@ -4562,9 +4591,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
   ItemScrollController _itemScrollController = ItemScrollController();
   ItemPositionsListener _itemPositionsListener =
       ItemPositionsListener.create();
-  final _libraryControllers = {
+  late final _libraryControllers = {
     for (final filter in ['all', 'in_progress', 'completed'])
-      filter: ScrollController(),
+      filter: _useWeb ? _WebLibraryController() : ScrollController(),
   };
   ScrollController get _libraryScrollController =>
       _libraryControllers[_libraryFilter]!;
@@ -5967,10 +5996,12 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     }
     final identityChanged = _currentLesson?.lessonId != w.lesson?.lessonId || _currentTrack != w.track;
     final changedSentence = _activeSegIndex != w.activeIndex;
-    // Retire the entry guard on delivery of the requested detail (before
-    // audio is ready), or when another navigation supplies a new identity.
+    // Replaying a completed course may load a new detail with the same ID.
+    // Do not release the old cue on the initial loading notification.
+    final entering = _webEntryLessonId != null;
     if (identityChanged ||
-        (w.lesson?.lessonId == _webEntryLessonId && w.track == 'pb' && w.tab == 'pb')) {
+        (w.lesson?.lessonId == _webEntryLessonId && w.track == 'pb' && w.tab == 'pb' &&
+            (!identical(_currentLesson, w.lesson) || (!w.loading && w.error == null)))) {
       _webEntryLessonId = null;
     }
     if (identityChanged || (_playerTab == 'vocab' && w.tab != 'vocab')) {
@@ -6015,7 +6046,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     if (startedPlaying) _webTouch();
     // The new list already mounts at initialScrollIndex. Only follow
     // subsequent changes within the same track.
-    if (!identityChanged && changedSentence && !_webRestoringAnchor) {
+    if (!entering && !identityChanged && changedSentence && !_webRestoringAnchor) {
       _followPlayback();
     }
   }
@@ -6164,15 +6195,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     style: TextStyle(color: p.textPassed, fontSize: 11, fontWeight: FontWeight.w700,
       fontFeatures: const [FontFeature.tabularFigures()]));
 
-  static const _webTranscriptPadding = EdgeInsets.fromLTRB(32, 24, 32, 80);
+  static const _webBasePadding = EdgeInsets.fromLTRB(32, 24, 32, 80);
+  EdgeInsets _webTranscriptPadding = _webBasePadding;
 
   // Moving the transcript beyond either end makes the list spring back.
   // When only the controls changed height, the previous row measurements
   // are still valid in pixels, even for a partially clipped last sentence.
-  double _webResizeAlignment(int index, double width, double height) {
-    if (index == 0) return 0;
+  double _webResizeAlignment(int index, double width, double height, double bottomPadding) {
+    if (index == 0 && !_showReturnBanner) return 0;
     if (width != _webLastWidth || _webTextSize != _webLastFont || height <= 0) {
-      return .28;
+      return _showReturnBanner ? _webReadAlignment : _transcriptAlignment(index, _activeSegments.length);
     }
     final rows = _itemPositionsListener.itemPositions.value;
     final target = rows.where((row) => row.index == index).firstOrNull;
@@ -6180,10 +6212,15 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final first = rows.where((row) => row.index == 0).firstOrNull;
     final end = _activeSegments.length - 1;
     final last = rows.where((row) => row.index == end).firstOrNull;
-    var offset = .28 * height;
+    // When reading manually preserve the pixel inset unless the viewport
+    // now extends beyond the last line. Clamp before the browser can bounce.
+    var offset = _showReturnBanner ? _webReadAlignment * _webLastHeight : .28 * height;
     if (last != null) {
       final tail = (last.itemTrailingEdge - target.itemLeadingEdge) * _webLastHeight;
-      offset = math.max(offset, height - tail - _webTranscriptPadding.bottom);
+      final endOffset = height - tail - bottomPadding;
+      final atEnd = ((1 - last.itemTrailingEdge) * _webLastHeight -
+          _webTranscriptPadding.bottom).abs() < 1;
+      offset = _showReturnBanner && atEnd ? endOffset : math.max(offset, endOffset);
     }
     if (first != null) {
       final head = (target.itemLeadingEdge - first.itemLeadingEdge) * _webLastHeight;
@@ -6217,19 +6254,24 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
         final topBarH = 60.0 + pad.top;
         final immersive = !wide && (w?.immersive ?? false);
         final hidden = immersive && _webChromeHidden && _webCanHide;
-        final stackMobileBar = !wide && !hidden && box.maxWidth < 520;
+        // Immersion hides the secondary controls, not the phone layout.
+        // Keep the same play target through pointer down, pause and reveal.
+        final stackMobileBar = !wide && box.maxWidth < 520;
         final bottomBarH = (stackMobileBar ? 104.0 : 66.0) + pad.bottom;
         final right = wide && !hidden ? 276.0 : 0.0;
         final top = hidden ? pad.top : topBarH;
         final bottom = !wide && !hidden ? bottomBarH : pad.bottom;
+        // The reading area fills the screen in immersion. Keep its last
+        // line above the floating play button and the Return banner.
+        final padding = hidden
+            ? _webBasePadding.copyWith(bottom: _webBasePadding.bottom + bottomBarH - pad.bottom)
+            : _webBasePadding;
         final readWidth = box.maxWidth - right;
         final readHeight = box.maxHeight - top - bottom;
         _webTextSize = (readWidth / (immersive ? 25 : 30)).clamp(22,38).toDouble();
         if (_webLastWidth != 0 && (_webLastWidth != readWidth || _webLastFont != _webTextSize || _webLastHeight != readHeight)) {
           final index = _showReturnBanner ? _webReadIndex : _displaySegment;
-          final alignment = _showReturnBanner
-              ? _webReadAlignment
-              : _webResizeAlignment(_displaySegment, readWidth, readHeight);
+          final alignment = _webResizeAlignment(index ?? _displaySegment, readWidth, readHeight, padding.bottom);
           _webRestoringAnchor = true;
           void restore() {
             if (mounted && index != null && _itemScrollController.isAttached && _playerTab != 'vocab') {
@@ -6238,14 +6280,14 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
           }
           // Apply the anchor to the existing descendant before it lays out.
           // Otherwise it paints one frame scaled to the old anchor first.
-          final resizeInPlace = !_showReturnBanner && _webLastWidth == readWidth &&
-              _webLastFont == _webTextSize && _itemScrollController.isAttached;
+          final resizeInPlace = _itemScrollController.isAttached;
           if (resizeInPlace) restore();
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!resizeInPlace) restore();
             _webRestoringAnchor = false;
           });
         }
+        _webTranscriptPadding = padding;
         _webLastWidth = readWidth;
         _webLastHeight = readHeight;
         _webLastFont = _webTextSize;
@@ -6298,18 +6340,25 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                   ? Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Row(children: [
-                          Expanded(child: _webScrubber(p)),
-                          const SizedBox(width: 8),
-                          _webTime(p),
-                        ]),
+                        Visibility(
+                          visible: !hidden,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: Row(children: [
+                            Expanded(child: _webScrubber(p)),
+                            const SizedBox(width: 8),
+                            _webTime(p),
+                          ]),
+                        ),
                         const SizedBox(height: 2),
                         SizedBox(
                           height: 54,
                           child: Row(children: [
                             Expanded(child: _webHero(p)),
                             const SizedBox(width: 8),
-                            _webButton('More', Icons.more_horiz_rounded, p, () => _showWebMore(p)),
+                            if (hidden) const SizedBox(width: 48)
+                            else _webButton('More', Icons.more_horiz_rounded, p, () => _showWebMore(p)),
                           ]),
                         ),
                       ],
@@ -6948,11 +6997,19 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
       // A cached resume can change tabs synchronously. Decide before open
       // so only the outer slide animates entry, even on a cache hit.
       _webEntryLessonId = null;
-      if (w.lesson?.lessonId != lessonId || w.tab != 'pb') {
+      final resetsPosition = w.ended || w.manualZero ||
+          (!resume && w.position > 0 && w.records[lessonId]?.completed == true);
+      if (w.lesson?.lessonId != lessonId || w.tab != 'pb' || resetsPosition) {
         _webTranscriptKey = GlobalKey();
         _webEntryLessonId = lessonId;
       }
       setState(_animateToPlayerScreen);
+      // The offstage list does not follow background ticks. Restore the cue
+      // before sliding it onscreen, without moving a visible sentence.
+      if (_webEntryLessonId == null && _itemScrollController.isAttached &&
+          !_isActiveSegmentVisibleInViewport()) {
+        _scrollTranscript(_activeSegIndex, _TranscriptMove.immediate);
+      }
       final pending = w.open(lessonId, resume ? EntryIntent.resume : EntryIntent.library,
         requestPlay: resume ? (autoPlayIfPaused || startFromBeginning) : true);
       final my = w.generation;
@@ -8282,7 +8339,7 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     final idx = filtered.indexWhere((l) => l.lessonId == targetLessonId);
     if (idx < 0) return 0.0;
 
-    const double topPad = 14.0;
+    const double topPad = _libraryTopPadding;
     const double headerH = _libraryHeaderHeight;
     const double cardStride = _libraryRowHeight;
     const double cardBodyH = 79.0;
@@ -8624,7 +8681,16 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                 Widget card(int index) =>
                     _buildCourseCard(filteredLessons[index], p);
 
+                final bottomPad = 28 + MediaQuery.paddingOf(context).bottom;
+                if (scroll is _WebLibraryController) {
+                  scroll.columns = cols;
+                  final contentHeight = _libraryTopPadding + _libraryHeaderHeight +
+                      rowCount * _libraryRowHeight + bottomPad;
+                  scroll.maxOffset = math.max(0.0, contentHeight - constraints.maxHeight);
+                }
                 final list = RawScrollbar(
+                  // A column change needs the remapped offset in its first frame.
+                  key: _useWeb ? ValueKey(cols) : null,
                   controller: scroll,
                   thumbColor: p.scrollbarThumb,
                   radius: const Radius.circular(9999),
@@ -8661,9 +8727,9 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
                           controller: scroll,
                           padding: EdgeInsets.fromLTRB(
                             listSidePad,
-                            14,
+                            _libraryTopPadding,
                             listSidePad,
-                            28 + MediaQuery.paddingOf(context).bottom,
+                            bottomPad,
                           ),
                           // Jump directly to the stored viewport instead of
                           // building and laying out every intervening lesson.

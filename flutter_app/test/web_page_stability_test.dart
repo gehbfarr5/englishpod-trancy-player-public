@@ -41,11 +41,13 @@ void main() {
       expect(player.playing, isTrue);
       double inset() => t.getTopLeft(first).dy - t.getTopLeft(reading).dy;
       final initial = inset();
+      final buttonRect = t.getRect(hero);
       Future<void> checkFrames() async {
         // A settled-only assertion misses the jump followed by a spring back.
         for (var i = 0; i < 42; i++) {
           await t.pump(const Duration(milliseconds: 16));
           expect(inset(), closeTo(initial, 0.5), reason: 'frame $i');
+          expect(t.getRect(hero), buttonRect, reason: 'frame $i');
         }
       }
 
@@ -53,8 +55,14 @@ void main() {
         await t.pump(const Duration(seconds: 4));
         expect(t.getTopLeft(reading).dy, 0);
         await checkFrames();
-        await t.tap(hero);
+        expect(find.byTooltip('More'), findsNothing);
+        final finger = await t.startGesture(buttonRect.center);
+        await t.pump(const Duration(milliseconds: 50));
+        expect(t.getRect(hero), buttonRect);
+        expect(t.getTopLeft(reading).dy, 0);
+        await finger.up();
         await t.pump();
+        expect(t.getRect(hero), buttonRect);
         expect(player.playing, isFalse);
         expect(t.getTopLeft(reading).dy, 60);
         await checkFrames();

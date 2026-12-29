@@ -232,7 +232,20 @@ function wav(){
       if(refined)await page.getByRole('button',{name:'Change appearance',exact:true}).waitFor();
       if(v13){
         await page.waitForTimeout(2200);await resume.click({force:true});
+        // The card body inherits pause. Its separate play target starts audio.
+        await play.waitFor();
+        const library=page.getByRole('button',{name:'Library',exact:true}).first();
+        // Flutter's semantic node is covered by the canvas during the slide.
+        // Wait for the route to settle before clicking through to Flutter.
+        await page.waitForTimeout(500);
+        assert.equal(await page.evaluate(()=>window.acceptanceMedia.some(a=>!a.paused)),false,'Resume body emitted audio');
+        await library.click({force:true});
+        await resume.waitFor();await page.waitForTimeout(650);
+        const card=await resume.boundingBox();
+        await page.mouse.click(card.x+card.width-34,card.y+card.height-44);
         await page.getByRole('button',{name:'Pause',exact:true}).first().waitFor({timeout:30000});
+        await page.waitForFunction(()=>window.acceptanceMedia.some(a=>!a.paused&&a.currentTime>0));
+        await page.waitForTimeout(600);
         await more();
         assert.equal(await page.getByLabel('Immersive mode',{exact:true}).last().getAttribute('aria-checked'),'false');
         assert.equal(await page.getByLabel('Track loop',{exact:true}).last().getAttribute('aria-checked'),'true');
