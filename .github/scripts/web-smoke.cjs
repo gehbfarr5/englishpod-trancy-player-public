@@ -62,6 +62,26 @@ const assert = require('node:assert/strict');
     }
     console.log('WEB_STARTUP', JSON.stringify(startup));
     assert.equal(await page.evaluate(() => window.englishpodBootError), undefined);
+    // Use a real, initially off-screen row to exercise the HTML splash path.
+    const saved = await page.evaluate(async () => {
+      const lessons = await (await fetch('/assets/assets/lessons_safe/index.json')).json();
+      const id = lessons[99]?.lesson_id;
+      if (id) {
+        const state = JSON.stringify({schema: 1, lastOpened: id, records: {}});
+        localStorage.setItem('flutter.ep_web_learning_v2', JSON.stringify(state));
+      }
+      return id;
+    });
+    if (saved) {
+      await page.reload();
+      await page.waitForFunction(id => {
+        const row = document.querySelector('[aria-label^="Open lesson ' + id + '"]');
+        if (!row || !window.englishpodBootComplete) return false;
+        const rect = row.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight;
+      }, saved, {timeout: 15000});
+      console.log('PASS: library restores the saved lesson in view.');
+    }
     assert.deepEqual(errors, [], 'Uncaught browser runtime error');
     console.log('PASS: compiled Flutter Web runApp completes and visible canvas renders. Real audio/device behavior NOT TESTED.');
   } catch (error) {

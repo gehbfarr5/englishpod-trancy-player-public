@@ -5988,6 +5988,13 @@ class _ImmersivePlayerScreenState extends State<ImmersivePlayerScreen>
     // Cold start shows the original library, never requests audio playback.
     // Loading a resume target supplies its PB card without deleting legacy data.
     final id = w.lessons.any((l) => l.lessonId == w.lastOpened) ? w.lastOpened : w.lessons.firstOrNull?.lessonId;
+    // HTML splash mounts the library immediately, bypassing the normal
+    // _ensureShellMounted callback. Restore the row before revealing it.
+    if (_deferPlayer && id != null && id == w.lastOpened) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _centerActiveLessonInLibrary(animate: false);
+      });
+    }
     if (id != null && w.lesson == null) await w.open(id, EntryIntent.preload, updateAnchor: w.lastOpened != null);
   }
 
