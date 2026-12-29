@@ -124,6 +124,9 @@ struct MainShellPage {
           void this.store.pairingClipboard.onNativePaste(this.store.pasteBounds?.id ?? '', result);
         })
     }
+    // Lock the container, leaving PasteButton's native icon and styling intact.
+    .enabled(!!this.store.pasteBounds?.id)
+    .accessibilityLevel(this.store.pasteBounds?.id ? 'auto' : 'no-hide-descendants')
     .width(`${(this.store.pasteBounds?.width ?? 0) * 100}%`)
     .height(`${(this.store.pasteBounds?.height ?? 0) * 100}%`)
     .position({

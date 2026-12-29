@@ -9,6 +9,8 @@ export const PAIRING_PERMISSION =
 const PAGE = 'https://app.englishpod.local/index.html';
 const CODE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/;
 const DISPLAY_CODE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
+// Never a numeric request ID. A display-only slot owns no paste session.
+const DISPLAY_ONLY = 'display';
 const REQUEST = /^[0-9]{1,20}$/;
 
 export interface PasteBounds {
@@ -110,20 +112,24 @@ export class PairingClipboard {
     await this.reply(id, status, '');
   }
 
-  setPasteBounds(id: string, left: number, top: number, width: number, height: number, dark: boolean): void {
-    if (!this.isLocalPlayer(true)) return;
-    if (typeof id !== 'string' || !REQUEST.test(id) || typeof dark !== 'boolean' ||
+  setPasteBounds(id: string, left: number, top: number, width: number, height: number, dark: boolean,
+    probe: boolean = false): boolean {
+    if (!this.isLocalPlayer(true)) return false;
+    if (typeof id !== 'string' || (id !== DISPLAY_ONLY && !REQUEST.test(id)) || typeof dark !== 'boolean' ||
       !Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) || !Number.isFinite(height) ||
       left < 0 || top < 0 || width <= 0 || height <= 0 || left + width > 1 || top + height > 1) {
       this.hidePaste();
-      return;
+      return false;
     }
-    if (id !== this.pasteId) {
+    if (probe) return true;
+    const activeId = id === DISPLAY_ONLY ? '' : id;
+    if (activeId !== this.pasteId) {
       this.pasteSession++;
       this.reading = false;
-      this.pasteId = id;
+      this.pasteId = activeId;
     }
-    this.showBounds({ id, left, top, width, height, dark });
+    this.showBounds({ id: activeId, left, top, width, height, dark });
+    return true;
   }
 
   // Deliberately excluded from the JavaScript proxy. Only the visible system

@@ -73,7 +73,10 @@ void main() {
         await tester.pump();
         expect(taps, native ? 0 : 1);
         await tester.pumpWidget(build(true));
-        if (native) expect(find.byKey(anchor!), findsNothing);
+        if (native) {
+          expect(find.byKey(anchor!), reduced ? findsNothing : findsOneWidget);
+          expect(part('paste_check'), reduced ? findsOneWidget : findsNothing);
+        }
         List<double>? halfway;
         if (!reduced) {
           await tester.pump(const Duration(milliseconds: 190));

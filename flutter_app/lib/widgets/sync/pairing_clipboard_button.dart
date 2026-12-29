@@ -148,7 +148,9 @@ class _PairingClipboardButtonState extends State<PairingClipboardButton>
                   return Stack(
                     alignment: Alignment.center,
                     children: [
-                      if (anchor != null && !widget.confirmed && !showDone)
+                      // On the first confirmation frame the check still has
+                      // zero progress. Keep the passive native slot until it paints.
+                      if (anchor != null && !showDone)
                         Positioned.fill(child: SizedBox(key: anchor)),
                       Positioned(
                         left: 21,
