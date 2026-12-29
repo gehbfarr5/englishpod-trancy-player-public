@@ -65,14 +65,14 @@ const assert = require('node:assert/strict');
     // Use a real, initially off-screen row to exercise the HTML splash path.
     const saved = await page.evaluate(async () => {
       const lessons = await (await fetch('/assets/assets/lessons_safe/index.json')).json();
-      const id = lessons[99]?.lesson_id;
-      if (id) {
-        const state = JSON.stringify({schema: 1, lastOpened: id, records: {}});
-        localStorage.setItem('flutter.ep_web_learning_v2', JSON.stringify(state));
-      }
-      return id;
+      return lessons[99]?.lesson_id;
     });
     if (saved) {
+      // Seed the new document after the previous page saves its own state.
+      await page.addInitScript(id => {
+        const state = JSON.stringify({schema: 1, lastOpened: id, records: {}});
+        localStorage.setItem('flutter.ep_web_learning_v2', JSON.stringify(state));
+      }, saved);
       await page.reload();
       await page.waitForFunction(id => {
         const row = document.querySelector('[aria-label^="Open lesson ' + id + '"]');
